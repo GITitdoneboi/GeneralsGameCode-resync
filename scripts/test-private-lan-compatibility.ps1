@@ -40,6 +40,8 @@ if($DifferentFile -or $SameCameraHeight){
     $runtime=$otherRuntime;$exe=$otherExe
   }
 }
+$envVars=@('GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE')
+$saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $env:GENERALS_RESYNC_TEST_COMPAT_LOBBY='1'
 $env:GENERALS_RESYNC_TEST_GRAPHICAL='1'
 $env:GENERALS_RESYNC_TEST_PLAYERS="$Players"
@@ -85,5 +87,9 @@ try{
   }
   Write-Host "$actual players=$Players"
 }finally{
-  $procs|Where-Object {!$_.HasExited}|Stop-Process -Force
+  foreach($proc in $procs){
+    try { if(!$proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue};if(!$proc.WaitForExit(15000)){Write-Warning "Test process $($proc.Id) did not exit"} }
+    finally {$proc.Dispose()}
+  }
+  foreach($v in $envVars){[Environment]::SetEnvironmentVariable($v,$saved[$v],'Process')}
 }

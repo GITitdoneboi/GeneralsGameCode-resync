@@ -32,6 +32,7 @@
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include <windows.h>
 
 #include "Common/BitFlagsIO.h"
 #include "Common/GameAudio.h"
@@ -251,7 +252,12 @@ void OpenContain::addOrRemoveObjFromWorld(Object* obj, Bool add)
 			("object shouldn't become an occupant of a dead or destroyed container object"));
 
 		// remove object from its group (if any)
-		obj->leaveGroup();
+		// Restoring an existing passenger is not a new containment event.
+		// The private checkpoint owns its exact saved group membership.
+		if (!(TheGameState && TheGameState->isInLoadGame() && GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0)))
+			obj->leaveGroup();
+		else if (obj->getGroup() && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0))
+			fprintf(stderr,"RECOVERY_CONTAIN_GROUP_PRESERVED object=%u\n",(unsigned)obj->getID());
 
 		// remove rider from partition manager
 		ThePartitionManager->unRegisterObject( obj );

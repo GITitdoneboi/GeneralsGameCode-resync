@@ -115,6 +115,56 @@ simulation minutes at 30 Hz). A planned case is not a passed case.
     & scripts/run-private-lan-stress.ps1 -Profile marathon
     & scripts/run-private-lan-stress.ps1 -Case recover-2,lobby-custom-camera-3
 
+
+Development evidence (recorded independently of the previous release):
+
+- Fallen Empire, seed 12345, two humans and two brutal AI (Nuke, Stealth,
+  Air Force and Toxin): 172 objects at injection, recovery at frame 3606,
+  901 matching samples through 4506, about 1.8 seconds.
+- Twilight Flame, three humans plus five brutal AI at frame 9000 (494
+  objects): first live recovery saved successfully but reloaded CRC
+  5ABADFD1 instead of 1161E143; RNG 8DC0417D was unchanged.
+  The original checkpoint was replayed from disk. All 499 saved object
+  diagnostics, partition and pathfinder state, and player checksums matched.
+  The failure was isolated to AI groups: 33 saved, 30 reconstructed.
+  Stock TunnelTracker and OpenContain restored existing passengers by
+  removing their AI group membership. Private recovery now preserves that
+  membership during loading. Replay preserved 30 contained memberships,
+  restored all 33 groups, and restored the authoritative CRC/RNG on all
+  three independent peers.
+- A fresh live attempt reached frame 9011 and verified the host reload,
+  but the host took about 79 seconds and guests expired after 15 seconds.
+  Snapshot bytes are now sent before the host reload so peers can reconstruct
+  concurrently. Authenticated snapshot operations receive a separate
+  180-second timeout; authentication/decision timeouts remain unchanged.
+  A successful restore on every survivor is still required before resume.
+- Third live Twilight Flame attempt passed: three human peers and five brutal
+  AI, 494 objects at injected frame 9000; recovery at 9024, payload 5899006
+  bytes, host CRC 4894F24C / RNG A04553DD, all authenticated ACKs received.
+  Recovery took 76687 ms with all three peers on one PC. All 1801 frame,
+  CRC and RNG samples through 10824 agreed, and all snapshot SHA256s matched.
+  The live snapshot had a naturally occurring ID gap (saved 1892, next
+  surviving ID 1891), also retained after reload.
+- Deliberately delayed host and guest restores (25 seconds each, separate
+  rendered three-peer tests) both passed with 301 matching continuation frames.
+- Eight rendered peers running concurrently with the large battlefield test
+  exited before a native mismatch, after the F8 message was posted. This is
+  not a recovery pass; retest independently of the eight-AI workload.
+- Object ID counter: the existing saved map block contains the original
+  high-water counter, but stock load recomputed it from the live objects.
+  Recovery now retains the original counter after reconstruction and rejects
+  any overlap with surviving IDs. No new save format is required.
+- The graphical matrix passed F8 (2), actual kick confirmation (3),
+  identical lobby (8), different executable (3), different INI (8) and
+  shared camera height 600 (3). The last three required a retry after
+  fixing the harness to wait for its own processes to exit and restoring
+  its environment between cases.
+
+Use slow host/guest delay cases to check that a paused peer cannot timeout
+at the previous 15-second threshold:
+
+    & scripts/run-private-lan-stress.ps1 -Case slow-host-restore,slow-guest-restore
+
 Only one simultaneous suite per staged runtime: each test copies the binary to
 its own test executable in that runtime. Do not edit installed game data, and do
 not publish a test package unless the relevant cases have succeeded.

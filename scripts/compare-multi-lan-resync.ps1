@@ -5,6 +5,9 @@ param(
   [ValidateRange(1,100000)][int]$Frame=120,
   [ValidateRange(0,6)][int]$AIPlayers=0,
   [ValidateRange(60,7200)][int]$TimeoutSeconds=240,
+  [ValidateRange(0,100000)][int]$ObjectIDGap=0,
+  [ValidateRange(0,60)][int]$HostRestoreDelaySeconds=0,
+  [ValidateRange(0,60)][int]$GuestRestoreDelaySeconds=0,
   [ValidateRange(0,2147483647)][int]$Seed=0,
   [ValidatePattern('^(Random|Faction[A-Za-z0-9]+)$')][string[]]$Factions,
   [string]$LoadOnlySnapshot,
@@ -19,6 +22,7 @@ param(
   [switch]$ExerciseHostDialog
 )
 $ErrorActionPreference='Stop'
+if($ObjectIDGap -and (!$LateToken -or $KeyFault -or $LoadOnlySnapshot -or $WrongToken -or $RepeatDecision)){throw 'ObjectIDGap requires a normal native fault with LateToken.'}
 if(($ExpectedLoadCRC -or $ExpectedLoadRNG) -and (!$LoadOnlySnapshot -or !$ExpectedLoadCRC -or !$ExpectedLoadRNG)){throw 'ExpectedLoadCRC and ExpectedLoadRNG require each other and LoadOnlySnapshot.'}
 if($LoadOnlySnapshot -and (!$LateToken -or $RepeatDecision -or $KeyFault -or $WrongToken -or $Frame -lt 21)){throw "Load-only requires LateToken, no alternate fault options and Frame >= 21."}
 if($RepeatDecision -and (!$LateToken -or $WrongToken -or $FollowFrames -lt 600)){throw 'RepeatDecision requires -LateToken, valid tokens and at least 600 follow frames.'}
@@ -57,12 +61,15 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
     if($n+$AIPlayers -gt 8){throw "Too many total players: $n humans + $AIPlayers AI"}
     if($Factions -and $Factions.Count -ne ($n+$AIPlayers)){throw 'Specify exactly one faction per occupied slot.'}
+    $env:GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS="$($HostRestoreDelaySeconds*1000)"
+    $env:GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS="$($GuestRestoreDelaySeconds*1000)"
+    $env:GENERALS_RESYNC_TEST_OBJECT_ID_GAP="$ObjectIDGap"
     $env:GENERALS_RESYNC_TEST_SEED="$Seed"
     $env:GENERALS_RESYNC_TEST_FACTIONS=if($Factions){$Factions -join ','}else{$null}
     $env:GENERALS_RESYNC_TEST_AI_PLAYERS="$AIPlayers"
@@ -146,6 +153,15 @@ try{
         $result=Join-Path $run "slot$i\checkpoint-result.txt"
         if(!(Test-Path $result)){throw "Slot $i never reached native mismatch; logs $run"}
         $logs+=Get-Content $result -Raw
+        $delay=if($i -eq 0){$HostRestoreDelaySeconds}else{$GuestRestoreDelaySeconds}
+        $role=if($i -eq 0){'HOST'}else{'GUEST'}
+        if($delay -and $logs[-1] -notmatch "TEST_$($role)_RESTORE_DELAY_MS=$($delay*1000)"){throw "Slot $i did not exercise requested restore delay"}
+
+        if($ObjectIDGap){
+          $errors=Get-Content (Join-Path $run "slot$i\stderr.txt") -Raw
+          if($errors -notmatch 'RECOVERY_OBJECT_ID_COUNTER saved=(\d+) in_use_next=(\d+)'){throw "Slot $i missing object counter audit"}
+          if([int64]$Matches[1] -le [int64]$Matches[2]){throw "Slot $i had no live-ID gap at recovery"}
+        }
         if($Factions){
           $trace=Get-Content (Join-Path $run "slot$i\startup-trace.txt") -Raw
           for($j=0;$j -lt $Factions.Count;$j++){
@@ -267,6 +283,11 @@ try{
         if($Graphical -and $dumps.Count){throw "Slot $i created graphical crash dump"}
       }
       Write-Host "MULTI_RECOVERY_PASS players=$n matching_frames=$($ref.Count) frames=$detected-$($detected+$FollowFrames) identical_snapshot_sha256=$sha"
-    }finally{foreach($p in $procs){if(!$p.HasExited){Stop-Process -Id $p.Id -Force}}}
+    }finally{
+        foreach($p in $procs){
+          try{if(!$p.HasExited){Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue};if(!$p.WaitForExit(15000)){Write-Warning "Test process $($p.Id) did not exit"}}
+          finally{$p.Dispose()}
+        }
+    }
   }
 }finally{foreach($v in $envVars){[Environment]::SetEnvironmentVariable($v,$saved[$v],'Process')}}

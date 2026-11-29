@@ -26,6 +26,9 @@ foreach($n in 2,8){
 foreach($n in 3..8){
   Add-Case "kick-$n" 'quick' $multi @{Players=$n;LateToken=$true;RepeatDecision='kick';FollowFrames=600}
 }
+Add-Case 'object-id-gap' 'quick' $multi @{Players=3;LateToken=$true;ObjectIDGap=1024;FollowFrames=300}
+Add-Case 'slow-host-restore' 'quick' $multi @{Players=3;LateToken=$true;HostRestoreDelaySeconds=25;FollowFrames=300}
+Add-Case 'slow-guest-restore' 'quick' $multi @{Players=3;LateToken=$true;GuestRestoreDelaySeconds=25;FollowFrames=300}
 Add-Case 'retry-3' 'quick' $multi @{Players=3;LateToken=$true;RepeatDecision='retry';FollowFrames=600}
 Add-Case 'split-outlier-abort' 'quick' $multi @{Players=3;LateToken=$true;RepeatDecision='abort';SecondFaultSlot=0;FollowFrames=600}
 Add-Case 'post-kick-third-recovery' 'quick' $multi @{Players=3;LateToken=$true;RepeatDecision='kick';PostKickFaultSlot=1;FollowFrames=1100}

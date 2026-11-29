@@ -5506,6 +5506,7 @@ void GameLogic::xfer( Xfer *xfer )
 // ------------------------------------------------------------------------------------------------
 /** Load post process entry point */
 // ------------------------------------------------------------------------------------------------
+extern ObjectID privateLanLoadedObjectIDCounter();
 void GameLogic::loadPostProcess()
 {
 
@@ -5521,7 +5522,20 @@ void GameLogic::loadPostProcess()
 	Object *obj;
 	for( obj = getFirstObject(); obj; obj = obj->getNextObject() )
 		if( obj->getID() >= m_nextObjID )
-			m_nextObjID = (ObjectID)((UnsignedInt)obj->getID() + 1);
+            m_nextObjID = (ObjectID)((UnsignedInt)obj->getID() + 1);
+
+    if (checkpointUpdateOrderPending)
+    {
+        const ObjectID savedCounter = privateLanLoadedObjectIDCounter();
+        if (savedCounter == INVALID_ID || savedCounter < m_nextObjID)
+        {
+            fprintf(stderr,"RECOVERY_OBJECT_ID_INVALID saved=%u in_use_next=%u\n",(unsigned)savedCounter,(unsigned)m_nextObjID);
+            throw SC_INVALID_DATA;
+        }
+        if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0))
+            fprintf(stderr,"RECOVERY_OBJECT_ID_COUNTER saved=%u in_use_next=%u\n",(unsigned)savedCounter,(unsigned)m_nextObjID);
+        m_nextObjID=savedCounter;
+    }
 
 	// blow away the sleepy update and normal update module lists
 	for (std::vector<UpdateModulePtr>::iterator it = m_sleepyUpdates.begin(); it != m_sleepyUpdates.end(); ++it)
