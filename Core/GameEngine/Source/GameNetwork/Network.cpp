@@ -365,6 +365,17 @@ void Network::init()
 
 void Network::setSawCRCMismatch()
 {
+#if RTS_ZEROHOUR && defined(_WIN32)
+    // Experimental, headless-only private LAN regression. Defer the reload
+    // until GameEngine's frame boundary; never reload from the command dispatcher.
+    if (TheGlobalData->m_headless &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN",nullptr,0) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0))
+    {
+        SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_REQUESTED","1");
+        return;
+    }
+#endif
 	m_sawCRCMismatch = TRUE;
 
 	TheScriptActions->closeWindows( TRUE );

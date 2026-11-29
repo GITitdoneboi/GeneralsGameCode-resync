@@ -75,6 +75,22 @@ UnsignedInt GetGameLogicRandomSeedCRC()
 	return c.get();
 }
 
+
+GameLogicRandomState GetGameLogicRandomState()
+{
+	GameLogicRandomState state;
+	state.baseSeed = theGameLogicBaseSeed;
+	for (int i = 0; i < 6; ++i)
+		state.seed[i] = theGameLogicSeed[i];
+	return state;
+}
+
+void RestoreGameLogicRandomState(const GameLogicRandomState &state)
+{
+	theGameLogicBaseSeed = state.baseSeed;
+	for (int i = 0; i < 6; ++i)
+		theGameLogicSeed[i] = state.seed[i];
+}
 static void seedRandom(UnsignedInt SEED, UnsignedInt (&seed)[6])
 {
 	UnsignedInt ax;
@@ -264,6 +280,20 @@ Real GetGameClientRandomValueReal( Real lo, Real hi, const char *file, int line 
 //
 // Integer random value
 //
+static void checkpointTraceRandomCall(const char *file, int line, double lo, double hi, double value)
+{
+    if (!TheGameLogic || TheGameLogic->getFrame() < 350 || TheGameLogic->getFrame() > 362) return;
+    char dir[1024], path[1200];
+    DWORD dl = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir));
+    if (!dl || dl >= sizeof(dir)) return;
+    snprintf(path, sizeof(path), "%s\\checkpoint-rng-calls.txt", dir);
+    FILE *trace = fopen(path, "a");
+    if (trace)
+    {
+        fprintf(trace, "%u %s:%d %.9g %.9g %.9g %08X\n", (unsigned int)TheGameLogic->getFrame(), file ? file : "?", line, lo, hi, value, (unsigned int)GetGameLogicRandomSeedCRC());
+        fclose(trace);
+    }
+}
 Int GetGameLogicRandomValue( int lo, int hi, const char *file, int line )
 {
 #if RETAIL_COMPATIBLE_CRC
@@ -279,6 +309,7 @@ Int GetGameLogicRandomValue( int lo, int hi, const char *file, int line )
 
 	const Int rval = ((Int)(randomValue(theGameLogicSeed) % delta)) + lo;
 
+checkpointTraceRandomCall(file, line, lo, hi, rval);
 #ifdef DEBUG_RANDOM_LOGIC
 	DEBUG_LOG(( "%d: GetGameLogicRandomValue = %d (%d - %d), %s line %d",
 		TheGameLogic->getFrame(), rval, lo, hi, file, line ));
@@ -306,6 +337,7 @@ Real GetGameLogicRandomValueReal( Real lo, Real hi, const char *file, int line )
 
 	const Real rval = ((Real)(randomValue(theGameLogicSeed)) * theMultFactor) * delta + lo;
 
+checkpointTraceRandomCall(file, line, lo, hi, rval);
 #ifdef DEBUG_RANDOM_LOGIC
 	DEBUG_LOG(( "%d: GetGameLogicRandomValueReal = %f, %s line %d",
 		TheGameLogic->getFrame(), rval, file, line ));

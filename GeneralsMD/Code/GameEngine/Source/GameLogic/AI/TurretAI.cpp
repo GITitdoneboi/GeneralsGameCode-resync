@@ -688,6 +688,24 @@ void TurretAI::friend_notifyStateMachineChanged()
 DECLARE_PERF_TIMER(TurretAI)
 UpdateSleepTime TurretAI::updateTurretAI()
 {
+    if (TheGameLogic->getFrame() >= 121 && TheGameLogic->getFrame() <= 362)
+    {
+        char dir[1024], path[1200];
+        DWORD dl = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir));
+        if (dl && dl < sizeof(dir))
+        {
+            snprintf(path,sizeof(path),"%s\\checkpoint-turret-events.txt",dir);
+            FILE *trace = fopen(path,"a");
+            if (trace)
+            {
+                fprintf(trace,"%u id=%u turret=%d state=%u sleep=%u angle=%.9g pitch=%.9g enabled=%d\n",
+                    (unsigned int)TheGameLogic->getFrame(),(unsigned int)m_owner->getID(),(int)m_whichTurret,
+                    (unsigned int)m_turretStateMachine->getCurrentStateID(),(unsigned int)m_sleepUntil,
+                    m_angle,m_pitch,(int)m_enabled);
+                fclose(trace);
+            }
+        }
+    }
 	USE_PERF_TIMER(TurretAI)
 
 #if defined(RTS_DEBUG)

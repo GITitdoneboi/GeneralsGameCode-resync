@@ -1081,7 +1081,7 @@ static void populateRandomStartPosition( GameInfo *game )
 void GameLogic::updateLoadProgress( Int progress )
 {
 
-	if( m_loadScreen )
+	if( m_loadScreen && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0) )
 		m_loadScreen->update( progress );
 
 	if (TheGameEngine->getQuitting() || m_quitToDesktopAfterMatch)
@@ -2208,7 +2208,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	updateLoadProgress(LOAD_PROGRESS_END);
 
-	if(isInMultiplayerGame() && TheNetwork)
+	if(isInMultiplayerGame() && TheNetwork && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0))
 	{
 		TheNetwork->loadProgressComplete();
 		TheNetwork->liteupdate();
@@ -4185,7 +4185,17 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 		xferCRC->open(crcName);
 	}
 
-	// calculate CRCs
+	    FILE *checkpointCRCTrace = nullptr;
+    char phase[64], dir[1024], tracePath[1200];
+    DWORD pl = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase, sizeof(phase));
+    DWORD dl = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir));
+    if (pl && pl < sizeof(phase) && dl && dl < sizeof(dir))
+    {
+        snprintf(tracePath, sizeof(tracePath), "%s\\crc-%s.txt", dir, phase);
+        checkpointCRCTrace = fopen(tracePath, "w");
+    }
+
+    // calculate CRCs
 	Object *obj;
 	DEBUG_ASSERTCRASH(this == TheGameLogic, ("Not in GameLogic"));
 	if (isInGameLogicUpdate())
@@ -4197,7 +4207,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	xferCRC->xferAsciiString(&marker);
 	for( obj = m_objList; obj; obj=obj->getNextObject() )
 	{
-		xferCRC->xferSnapshot( obj );
+		xferCRC->xferSnapshot( obj ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "object %u %08X\n", (unsigned int)obj->getID(), (unsigned int)xferCRC->getCRC());
 	}
 	UnsignedInt seed = GetGameLogicRandomSeedCRC();
 	if (isInGameLogicUpdate())
@@ -4215,7 +4225,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	}
 	marker = "MARKER:ThePartitionManager";
 	xferCRC->xferAsciiString(&marker);
-	xferCRC->xferSnapshot( ThePartitionManager );
+	xferCRC->xferSnapshot( ThePartitionManager ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "ThePartitionManager %08X\n", (unsigned int)xferCRC->getCRC());
 	if (isInGameLogicUpdate())
 	{
 		CRCGEN_LOG(("CRC after partition manager for frame %d is 0x%8.8X", m_frame, xferCRC->getCRC()));
@@ -4237,7 +4247,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 
 	marker = "MARKER:ThePlayerList";
 	xferCRC->xferAsciiString(&marker);
-	xferCRC->xferSnapshot( ThePlayerList );
+	xferCRC->xferSnapshot( ThePlayerList ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "ThePlayerList %08X\n", (unsigned int)xferCRC->getCRC());
 	if (isInGameLogicUpdate())
 	{
 		CRCGEN_LOG(("CRC after PlayerList for frame %d is 0x%8.8X", m_frame, xferCRC->getCRC()));
@@ -4245,7 +4255,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 
 	marker = "MARKER:TheAI";
 	xferCRC->xferAsciiString(&marker);
-	xferCRC->xferSnapshot( TheAI );
+	xferCRC->xferSnapshot( TheAI ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "TheAI %08X\n", (unsigned int)xferCRC->getCRC());
 	if (isInGameLogicUpdate())
 	{
 		CRCGEN_LOG(("CRC after AI for frame %d is 0x%8.8X", m_frame, xferCRC->getCRC()));
@@ -4258,7 +4268,22 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 		TheGameState->friend_xferSaveDataForCRC(xferCRC, SNAPSHOT_DEEPCRC_LOGICONLY);
 	}
 
-	xferCRC->close();
+	    if (checkpointCRCTrace)
+    {
+        // Independent checksums avoid conflating a prior component's divergence.
+        Snapshot *components[] = { ThePartitionManager, ThePlayerList, TheAI };
+        const char *names[] = { "partition", "players", "ai" };
+        for (int i = 0; i != 3; ++i)
+        {
+            XferCRC independent;
+            independent.open("checkpointComponent");
+            independent.xferSnapshot(components[i]);
+            independent.close();
+            fprintf(checkpointCRCTrace, "independent %s %08X\n", names[i], (unsigned int)independent.getCRC());
+        }
+        fclose(checkpointCRCTrace);
+    }
+    xferCRC->close();
 
 	UnsignedInt theCRC = xferCRC->getCRC();
 
@@ -4606,7 +4631,7 @@ void GameLogic::processProgressComplete(Int playerId)
 Bool GameLogic::isProgressComplete()
 {
 	//If we're not in a network game, always return true
-	if(!isInMultiplayerGame() || !TheNetwork || m_forceGameStartByTimeOut)
+	if(!isInMultiplayerGame() || !TheNetwork || m_forceGameStartByTimeOut || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0))
 		return TRUE;
 
 	// Only loop on the Number of players we got in here
@@ -5002,16 +5027,35 @@ void GameLogic::prepareLogicForObjectLoad()
   * 11: TheSuperHackers @fix Save objects in reverse order so they load in correct order
 	*/
 // ------------------------------------------------------------------------------------------------
+namespace {
+struct CheckpointUpdateEntry
+{
+    ObjectID owner;
+    UnsignedInt moduleIndex;
+    UnsignedInt priority;
+};
+// No serialized pointers: these identifiers are resolved after the world has been loaded.
+static std::vector<CheckpointUpdateEntry> checkpointUpdateOrder;
+static bool checkpointUpdateOrderPending = false;
+}
 void GameLogic::xfer( Xfer *xfer )
 {
 
 	// version
 #if RETAIL_COMPATIBLE_XFER_SAVE
-	const XferVersion currentVersion = 10;
+	const XferVersion ordinaryVersion = 10;
 #else
-	const XferVersion currentVersion = 11;
+	const XferVersion ordinaryVersion = 11;
 #endif
-	XferVersion version = currentVersion;
+	    const bool checkpoint = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0;
+    const XferVersion currentVersion = checkpoint ? 12 : ordinaryVersion;
+    if (xfer->getXferMode() == XFER_LOAD)
+    {
+        checkpointUpdateOrder.clear();
+        checkpointUpdateOrderPending = false;
+    }
+    XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	// logic frame number
@@ -5359,6 +5403,44 @@ void GameLogic::xfer( Xfer *xfer )
   {
     m_superweaponRestriction = 0;
   }
+
+    // version 12: the heap layout itself determines ordering of equal-priority updates.
+    // Rebuilding it from the object list can assign random values to different objects.
+    if (version >= 12)
+    {
+        UnsignedInt count = (UnsignedInt)m_sleepyUpdates.size();
+        xfer->xferUnsignedInt(&count);
+        if (count > 1000000) throw SC_INVALID_DATA;
+        if (xfer->getXferMode() == XFER_SAVE)
+        {
+            for (UnsignedInt i = 0; i < count; ++i)
+            {
+                UpdateModulePtr update = m_sleepyUpdates[i];
+                const Object *owner = update->friend_getObject();
+                if (!owner) throw SC_INVALID_DATA;
+                CheckpointUpdateEntry entry = { owner->getID(), 0, update->friend_getPriority() };
+                BehaviorModule **module = owner->getBehaviorModules();
+                for (; *module; ++module, ++entry.moduleIndex)
+                    if ((*module)->getUpdate() == update) break;
+                if (!*module) throw SC_INVALID_DATA;
+                xfer->xferObjectID(&entry.owner);
+                xfer->xferUnsignedInt(&entry.moduleIndex);
+                xfer->xferUnsignedInt(&entry.priority);
+            }
+        }
+        else
+        {
+            checkpointUpdateOrder.resize(count);
+            for (UnsignedInt i = 0; i < count; ++i)
+            {
+                CheckpointUpdateEntry &entry = checkpointUpdateOrder[i];
+                xfer->xferObjectID(&entry.owner);
+                xfer->xferUnsignedInt(&entry.moduleIndex);
+                xfer->xferUnsignedInt(&entry.priority);
+            }
+            checkpointUpdateOrderPending = true;
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -5438,5 +5520,42 @@ void GameLogic::loadPostProcess()
 
 	// re-sort the priority queue all at once now that all modules are on it
 	remakeSleepyUpdate();
+    if (checkpointUpdateOrderPending)
+    {
+        checkpointUpdateOrderPending = false;
+        if (checkpointUpdateOrder.size() != m_sleepyUpdates.size())
+            throw SC_INVALID_DATA;
+        std::vector<UpdateModulePtr> restored;
+        restored.reserve(checkpointUpdateOrder.size());
+        std::vector<bool> seen(m_sleepyUpdates.size(), false);
+        for (const CheckpointUpdateEntry &entry : checkpointUpdateOrder)
+        {
+            Object *owner = findObjectByID(entry.owner);
+            if (!owner) throw SC_INVALID_DATA;
+            BehaviorModule **module = owner->getBehaviorModules();
+            UnsignedInt i = 0;
+            while (*module && i < entry.moduleIndex) { ++module; ++i; }
+            if (!*module) throw SC_INVALID_DATA;
+#ifdef DIRECT_UPDATEMODULE_ACCESS
+            UpdateModulePtr update = (UpdateModulePtr)((*module)->getUpdate());
+#else
+            UpdateModulePtr update = (*module)->getUpdate();
+#endif
+            if (!update) throw SC_INVALID_DATA;
+            int oldIndex = update->friend_getIndexInLogic();
+            if (oldIndex < 0 || (size_t)oldIndex >= seen.size() || seen[oldIndex] ||
+                m_sleepyUpdates[oldIndex] != update) throw SC_INVALID_DATA;
+            seen[oldIndex] = true;
+            update->friend_setNextCallFrame(entry.priority >> 2);
+            if (update->friend_getPriority() != entry.priority) throw SC_INVALID_DATA;
+            if (!restored.empty() && isLowerPriority(restored[(restored.size()-1)/2], update))
+                throw SC_INVALID_DATA;
+            restored.push_back(update);
+        }
+        m_sleepyUpdates.swap(restored);
+        for (size_t i = 0; i < m_sleepyUpdates.size(); ++i)
+            m_sleepyUpdates[i]->friend_setIndexInLogic((Int)i);
+        checkpointUpdateOrder.clear();
+    }
 
 }

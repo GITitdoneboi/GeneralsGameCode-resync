@@ -53,6 +53,7 @@
 #include "Common/DiscreteCircle.h"
 #include "Common/GameEngine.h"
 #include "Common/GameState.h"
+#include "Common/XferCRC.h"
 #include "Common/GameUtility.h"
 #include "Common/MessageStream.h"
 #include "Common/NameKeyGenerator.h"
@@ -4643,10 +4644,31 @@ Bool PartitionManager::isClearLineOfSightTerrain(const Object* obj, const Coord3
 void PartitionManager::crc( Xfer *xfer )
 {
 
-	for (Int i=0; i<m_totalCellCount; ++i)
-	{
-		m_cells[i].crc(xfer);
-	}
+    FILE *trace = nullptr;
+    char phase[64], dir[1024], path[1200];
+    if (xfer->getXferMode() == XFER_CRC &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase, sizeof(phase)) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir)))
+    {
+        snprintf(path, sizeof(path), "%s\\partition-%s.txt", dir, phase);
+        trace = fopen(path, "w");
+        if (trace) fprintf(trace, "cells=%d pending=%u frame=%u\n", m_totalCellCount,
+            (unsigned int)m_pendingUndoShroudReveals.size(), (unsigned int)TheGameLogic->getFrame());
+    }
+    XferCRC cellCRC;
+    for (Int i=0; i<m_totalCellCount; ++i)
+    {
+        m_cells[i].crc(xfer);
+        if (trace)
+        {
+            cellCRC.open("checkpointCell");
+            m_cells[i].crc(&cellCRC);
+            cellCRC.close();
+            fprintf(trace, "%d %d %08X\n", (int)m_cells[i].getCellX(), (int)m_cells[i].getCellY(),
+                (unsigned int)cellCRC.getCRC());
+        }
+    }
+    if (trace) fclose(trace);
 
 }
 
@@ -4657,6 +4679,18 @@ void PartitionManager::crc( Xfer *xfer )
 	* 2: m_pendingUndoShroudReveals stores Unlooks waiting to happen.
 	*/
 // ------------------------------------------------------------------------------------------------
+static void checkpointPartitionLoadTrace(PartitionManager *manager, const char *phase)
+{
+    char dir[1024];
+    if (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir))) return;
+    SetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase);
+    XferCRC trace;
+    trace.open("checkpointPartitionLoad");
+    trace.xferSnapshot(manager);
+    trace.close();
+    SetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", nullptr);
+}
+
 void PartitionManager::xfer( Xfer *xfer )
 {
 
@@ -4713,7 +4747,8 @@ void PartitionManager::xfer( Xfer *xfer )
 	if( xfer->getXferMode() == XFER_LOAD )
 	{
 
-		// tell partition manager to re-evaluate shroud things when next asked
+		checkpointPartitionLoadTrace(this, "load-cells");
+        // tell partition manager to re-evaluate shroud things when next asked
 		m_updatedSinceLastReset = FALSE;
 
 		// refresh the shroud for the local player which will update the radar and everything
@@ -4762,6 +4797,7 @@ void PartitionManager::xfer( Xfer *xfer )
 		// Version 1 save games will just not have any SightingInfos in the queue to be undone.
 	}
 
+    if (xfer->getXferMode() == XFER_LOAD) checkpointPartitionLoadTrace(this, "load-queue");
 }
 
 // ------------------------------------------------------------------------------------------------

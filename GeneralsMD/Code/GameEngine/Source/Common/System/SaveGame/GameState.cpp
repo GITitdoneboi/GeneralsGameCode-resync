@@ -55,6 +55,9 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GhostObject.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/AI.h"
+#include "GameLogic/AIPathfind.h"
+#include "Common/XferCRC.h"
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/SidesList.h"
 #include "GameLogic/TerrainLogic.h"
@@ -302,6 +305,45 @@ GameState::~GameState()
 // ------------------------------------------------------------------------------------------------
 /** Init the game state subsystem */
 // ------------------------------------------------------------------------------------------------
+namespace
+{
+bool isCheckpointTest()
+{
+    return GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 &&
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0;
+}
+
+class CheckpointRandomSnapshot final : public Snapshot
+{
+public:
+    void clear() { m_pending = false; }
+    void apply()
+    {
+        if (m_pending) RestoreGameLogicRandomState(m_state);
+        m_pending = false;
+    }
+
+protected:
+    void crc(Xfer *xfer) override {}
+    void xfer(Xfer *xfer) override
+    {
+        XferVersion version = 1;
+        xfer->xferVersion(&version, 1);
+        if (xfer->getXferMode() == XFER_SAVE) m_state = GetGameLogicRandomState();
+        xfer->xferUnsignedInt(&m_state.baseSeed);
+        for (int i = 0; i < 6; ++i) xfer->xferUnsignedInt(&m_state.seed[i]);
+        if (xfer->getXferMode() == XFER_LOAD) m_pending = true;
+    }
+    void loadPostProcess() override {}
+
+private:
+    GameLogicRandomState m_state = {};
+    bool m_pending = false;
+};
+
+CheckpointRandomSnapshot checkpointRandomSnapshot;
+}
+
 void GameState::init()
 {
 
@@ -324,7 +366,14 @@ void GameState::init()
 	addSnapshotBlock( "CHUNK_TerrainVisual",					TheTerrainVisual,					SNAPSHOT_SAVELOAD );
 	addSnapshotBlock( "CHUNK_GhostObject",						TheGhostObjectManager,		SNAPSHOT_SAVELOAD );
 
-	// add all the snapshot objects to our list of data blocks for deep CRCs of logic
+	    if (isCheckpointTest())
+    {
+        addSnapshotBlock("CHUNK_ResyncPathfinder", TheAI->pathfinder(), SNAPSHOT_SAVELOAD);
+        addSnapshotBlock("CHUNK_ResyncAI", TheAI, SNAPSHOT_SAVELOAD);
+        addSnapshotBlock("CHUNK_ResyncRandom", &checkpointRandomSnapshot, SNAPSHOT_SAVELOAD);
+    }
+
+    // add all the snapshot objects to our list of data blocks for deep CRCs of logic
 	addSnapshotBlock( "CHUNK_TeamFactory",						TheTeamFactory,						SNAPSHOT_DEEPCRC_LOGICONLY );
 	addSnapshotBlock( "CHUNK_Players",								ThePlayerList,						SNAPSHOT_DEEPCRC_LOGICONLY );
 	addSnapshotBlock( "CHUNK_GameLogic",							TheGameLogic,							SNAPSHOT_DEEPCRC_LOGICONLY );
@@ -672,6 +721,7 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 	TheGhostObjectManager->saveLockGhostObjects( TRUE );
 
 	LatchRestore<Bool> inLoadGame(m_isInLoadGame, TRUE);
+    checkpointRandomSnapshot.clear();
 
 	// load the save data
 	Bool error = FALSE;
@@ -1587,10 +1637,23 @@ void GameState::addPostProcessSnapshot( Snapshot *snapshot )
 // ------------------------------------------------------------------------------------------------
 /** Post process entry point after all game data has been xferd from disk */
 // ------------------------------------------------------------------------------------------------
+static void checkpointPostLoadPartitionTrace(const char *phase)
+{
+    char dir[1024];
+    if (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir))) return;
+    SetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase);
+    XferCRC trace;
+    trace.open("checkpointPartitionPostLoad");
+    trace.xferSnapshot(ThePartitionManager);
+    trace.close();
+    SetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", nullptr);
+}
+
 void GameState::gameStatePostProcessLoad()
 {
 
-	// post process each snapshot that registered with us
+	checkpointPostLoadPartitionTrace("pre-postprocess");
+    // post process each snapshot that registered with us
 	SnapshotListIterator it;
 	Snapshot *snapshot;
 	for( it = m_snapshotPostProcessList.begin(); it != m_snapshotPostProcessList.end(); /*emtpy*/ )
@@ -1611,7 +1674,22 @@ void GameState::gameStatePostProcessLoad()
 	m_snapshotPostProcessList.clear();
 
 	// evil... must ensure this is updated prior to the script engine running the first time.
-	ThePartitionManager->update();
+	    checkpointPostLoadPartitionTrace("pre-partition-update");
+    if (isCheckpointTest()) SetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", "1");
+    try
+    {
+        ThePartitionManager->update();
+    }
+    catch (...)
+    {
+        SetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr);
+        checkpointRandomSnapshot.clear();
+        throw;
+    }
+    SetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr);
+    if (isCheckpointTest()) TheAI->pathfinder()->applyResyncGrid();
+    checkpointRandomSnapshot.apply();
+    checkpointPostLoadPartitionTrace("post-partition-update");
 
 }
 

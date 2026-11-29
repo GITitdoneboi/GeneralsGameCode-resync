@@ -1049,6 +1049,17 @@ GlobalData::GlobalData()
 	// Set user data directory based on registry settings instead of INI parameters.
 	// This allows us to localize the leaf name.
 	m_userDataDir = BuildUserDataPathFromRegistry();
+
+	// Experimental checkpoint test: keep its saves and extracted maps isolated.
+	char resyncUserData[1024];
+	const DWORD resyncPathLen = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",
+		resyncUserData, sizeof(resyncUserData));
+	if (resyncPathLen > 0 && resyncPathLen < sizeof(resyncUserData))
+	{
+		m_userDataDir = resyncUserData;
+		if (!m_userDataDir.endsWith("\\"))
+			m_userDataDir.concat('\\');
+	}
 	CreateDirectory(m_userDataDir.str(), nullptr);
 
 	//-allAdvice feature

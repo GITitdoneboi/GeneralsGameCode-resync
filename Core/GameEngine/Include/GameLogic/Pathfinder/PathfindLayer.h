@@ -29,6 +29,7 @@ class PathfindZoneManager;
  */
 class PathfindLayer
 {
+    friend class ResyncPathGrid;
 public:
 	PathfindLayer();
 	~PathfindLayer();

@@ -33,6 +33,7 @@ typedef UnsignedShort zoneStorageType;
  */
 class ZoneBlock
 {
+    friend class ResyncPathGrid;
 public:
 	ZoneBlock();
 	~ZoneBlock();  // not virtual, please don't override without making virtual.  jba.

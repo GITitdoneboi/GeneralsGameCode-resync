@@ -33,6 +33,14 @@ extern void InitRandom( UnsignedInt seed );
 extern UnsignedInt GetGameLogicRandomSeed();   ///< Get the seed (used for replays)
 extern UnsignedInt GetGameLogicRandomSeedCRC();///< Get the seed (used for CRCs)
 
+
+struct GameLogicRandomState
+{
+	UnsignedInt baseSeed;
+	UnsignedInt seed[6];
+};
+GameLogicRandomState GetGameLogicRandomState();
+void RestoreGameLogicRandomState(const GameLogicRandomState &state);
 struct RandomValueClass
 {
 	virtual Int GetRandomValueInt( Int lo, Int hi, const char *file, Int line ) const = 0;

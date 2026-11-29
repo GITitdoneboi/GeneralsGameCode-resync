@@ -4972,7 +4972,16 @@ Bool Object::hasGhostObject() const
 /// We have moved a 'significant' amount, so do maintenance that can be considered 'cell-based'
 void Object::onPartitionCellChange()
 {
-	handlePartitionCellMaintenance();
+    // A checkpoint load already restored each object's visibility contribution
+    // and the partition counters. Rebuilding the cell index is not a movement.
+    if (TheGameState && TheGameState->isInLoadGame() &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr, 0))
+    {
+        handleValueMap();
+        handleThreatMap();
+        return;
+    }
+    handlePartitionCellMaintenance();
 }
 
 //-------------------------------------------------------------------------------------------------

@@ -460,7 +460,20 @@ AIGroupPtr AI::createGroup()
 	m_groupList.push_back( group.Peek() );
 #endif
 
-	return group;
+	    char dir[1024], path[1100];
+    if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir)))
+    {
+        snprintf(path, sizeof(path), "%s\\checkpoint-group-events.txt", dir);
+        FILE *trace = fopen(path, "a");
+        if (trace)
+        {
+            fprintf(trace, "frame=%u id=%u load=%d\n",
+                TheGameLogic ? (unsigned int)TheGameLogic->getFrame() : 0,
+                (unsigned int)m_nextGroupID, (int)(TheGameState && TheGameState->isInLoadGame()));
+            fclose(trace);
+        }
+    }
+    return group;
 }
 
 /**
@@ -1010,7 +1023,16 @@ void TAiData::loadPostProcess()
 void AI::crc( Xfer *xfer )
 {
 
-	xfer->xferSnapshot( m_pathfinder );
+	    xfer->xferSnapshot( m_pathfinder );
+    FILE *trace = nullptr;
+    char phase[64], dir[1024], path[1200];
+    if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase, sizeof(phase)) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir)))
+    {
+        snprintf(path, sizeof(path), "%s\\ai-%s.txt", dir, phase);
+        trace = fopen(path, "w");
+        if (trace) fprintf(trace, "pathfinder %08X groups=%u nextGroup=%u nextFormation=%d\n", (unsigned int)((XferCRC *)xfer)->getCRC(), (unsigned int)m_groupList.size(), (unsigned int)m_nextGroupID, (int)m_nextFormationID);
+    }
 	CRCGEN_LOG(("CRC after AI pathfinder for frame %d is 0x%8.8X", TheGameLogic->getFrame(), ((XferCRC *)xfer)->getCRC()));
 
 	AsciiString marker;
@@ -1019,7 +1041,7 @@ void AI::crc( Xfer *xfer )
 	{
 		marker = "MARKER:TAiData";
 		xfer->xferAsciiString(&marker);
-		xfer->xferSnapshot( aiData );
+		xfer->xferSnapshot( aiData ); if (trace) fprintf(trace, "data %08X\n", (unsigned int)((XferCRC *)xfer)->getCRC());
 		aiData = aiData->m_next;
 	}
 
@@ -1029,21 +1051,32 @@ void AI::crc( Xfer *xfer )
 		{
 			marker = "MARKER:AIGroup";
 			xfer->xferAsciiString(&marker);
-			xfer->xferSnapshot( (*groupIt) );
+			xfer->xferSnapshot( (*groupIt) ); if (trace) fprintf(trace, "group %08X\n", (unsigned int)((XferCRC *)xfer)->getCRC());
 		}
 	}
 
+    if (trace) fclose(trace);
 }
 
 //-----------------------------------------------------------------------------
 void AI::xfer( Xfer *xfer )
 {
+    XferVersion currentVersion = 2;
+    XferVersion version = currentVersion;
+    xfer->xferVersion(&version, currentVersion);
+    if (version < 2) return;
 
-	// version
-	XferVersion currentVersion = 1;
-	XferVersion version = currentVersion;
-	xfer->xferVersion( &version, currentVersion );
+    // Groups can reference transient paths and object ownership. Until those
+    // are serialized, explicitly reject checkpoints with live groups.
+    UnsignedInt activeGroups = (UnsignedInt)m_groupList.size();
+    xfer->xferUnsignedInt(&activeGroups);
+    if (activeGroups != 0 || !m_groupList.empty())
+        throw SC_INVALID_DATA;
 
+    xfer->xferUnsignedInt(&m_nextGroupID);
+    Int formation = (Int)m_nextFormationID;
+    xfer->xferInt(&formation);
+    if (xfer->getXferMode() == XFER_LOAD) m_nextFormationID = (FormationID)formation;
 }
 
 //-----------------------------------------------------------------------------

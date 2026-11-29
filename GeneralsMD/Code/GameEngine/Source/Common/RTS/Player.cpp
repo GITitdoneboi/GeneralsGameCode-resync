@@ -4047,7 +4047,9 @@ void Player::xfer( Xfer *xfer )
 {
 
 	// version
-	const XferVersion currentVersion = 8;
+	const bool checkpoint = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0;
+    const XferVersion currentVersion = checkpoint ? 9 : 8;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
@@ -4073,7 +4075,21 @@ void Player::xfer( Xfer *xfer )
 		xfer->xferScienceVec(&m_sciencesHidden);
 	}
 
-	// xfer upgrade instances
+	    // Retaliation is a logical setting. Restoring it avoids generating a
+    // redundant network message (and allocating a new AI group) on resume.
+    if (version >= 9)
+    {
+        xfer->xferBool(&m_logicalRetaliationModeEnabled);
+        char dir[1024], path[1100];
+        if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir)))
+        {
+            snprintf(path,sizeof(path),"%s\\checkpoint-player-xfer.txt",dir);
+            FILE *trace = fopen(path,"a");
+            if(trace) { fprintf(trace,"mode=%d player=%d local=%d retaliate=%d\n",(int)xfer->getXferMode(),(int)getPlayerIndex(),(int)(ThePlayerList->getLocalPlayer()==this),(int)m_logicalRetaliationModeEnabled); fclose(trace); }
+        }
+    }
+
+    // xfer upgrade instances
 	AsciiString upgradeName;
 	if( xfer->getXferMode() == XFER_SAVE )
 	{

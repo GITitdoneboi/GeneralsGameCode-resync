@@ -360,7 +360,9 @@ void InGameUI::crc( Xfer *xfer )
 void InGameUI::xfer( Xfer *xfer )
 {
 	// version
-	const XferVersion currentVersion = 3;
+	const bool checkpoint = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0;
+    const XferVersion currentVersion = checkpoint ? 4 : 3;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
@@ -405,7 +407,13 @@ void InGameUI::xfer( Xfer *xfer )
 	}
 
 	xfer->xferBool(&m_superweaponHiddenByScript);
-	//xfer->xferBool(&m_inputEnabled);	// no, don't save this yet. somewhat problematic.
+	    // Script-disabled input is part of the simulation's command gate.
+    if (version >= 4)
+    {
+        Bool inputEnabled = m_inputEnabled;
+        xfer->xferBool(&inputEnabled);
+        if (xfer->getXferMode() == XFER_LOAD) setInputEnabled(inputEnabled);
+    }
 
 	if (xfer->getXferMode() == XFER_SAVE)
 	{

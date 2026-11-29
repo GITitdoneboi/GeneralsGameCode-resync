@@ -37,6 +37,7 @@ typedef UnsignedShort zoneStorageType;
  */
 class PathfindCell
 {
+    friend class ResyncPathGrid;
 public:
 
 	enum CellType
