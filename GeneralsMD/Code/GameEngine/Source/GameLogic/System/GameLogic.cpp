@@ -4174,6 +4174,38 @@ void GameLogic::destroyObject( Object *obj )
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
 Bool inCRCGen = FALSE;
+
+// Recovery-time diagnostic only. Sorted object IDs let a host distinguish
+// individual object divergence from a different list order. The regular CRC
+// remains the authority for whether recovery can resume.
+void privateLanDescribeState(UnsignedInt out[4],std::vector<UnsignedInt> &objects)
+{
+    objects.clear();
+    std::map<UnsignedInt,UnsignedInt> objectHashes;
+    XferCRC all;
+    all.open("privateObjects");
+    for(Object *obj=TheGameLogic->getFirstObject();obj;obj=obj->getNextObject())
+    {
+        all.xferSnapshot(obj);
+        if(objectHashes.size()<65536){
+            XferCRC one;
+            one.open("privateObject");
+            one.xferSnapshot(obj);
+            one.close();
+            objectHashes[(UnsignedInt)obj->getID()]=one.getCRC();
+        }
+    }
+    all.close();out[0]=all.getCRC();
+    for(auto &entry:objectHashes){objects.push_back(entry.first);objects.push_back(entry.second);}
+    Snapshot *components[]={ThePlayerList,ThePartitionManager,TheAI};
+    for(int i=0;i<3;++i){
+        XferCRC one;
+        one.open("privateComponent");
+        one.xferSnapshot(components[i]);
+        one.close();
+        out[i+1]=one.getCRC();
+    }
+}
 UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 {
 	if (mode != CRC_RECALC)

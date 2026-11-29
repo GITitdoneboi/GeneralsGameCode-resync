@@ -544,6 +544,8 @@ void StartPressed()
 
 	if(isReady)
 	{
+        extern bool privateLanLobbyStartCheck();
+        if(!privateLanLobbyStartCheck())return;
 		for( i = 0; i < MAX_SLOTS; i++ )
 		{
 			LANGameSlot *slot = myGame->getLANSlot(i);

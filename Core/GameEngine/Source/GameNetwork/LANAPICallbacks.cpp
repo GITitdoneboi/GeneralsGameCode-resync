@@ -678,6 +678,13 @@ void LANAPI::OnInActive(UnsignedInt IP) {
 
 void LANAPI::OnChat( UnicodeString player, UnsignedInt ip, UnicodeString message, ChatType format )
 {
+#if RTS_ZEROHOUR && defined(_WIN32)
+    if(format==LANCHAT_SYSTEM){
+        extern void privateLanLogLobbyReport(const UnicodeString &,UnsignedInt);
+        privateLanLogLobbyReport(message,ip);
+    }
+#endif
+
 	GameWindow *chatWindow = nullptr;
 
 	if (m_inLobby)

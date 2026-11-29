@@ -19,20 +19,29 @@ In Multiplayer > Network, create or join a match.
 Host: turn Resync on mismatch ON, click Copy and share the generated 32-character session
 code PRIVATELY with all guests.
 Every guest: turn Resync on mismatch ON, copy that code on your PC and click Paste, then Accept.
-Host: Start the game normally. Host may need to allow inbound TCP 38088
+Host: press Start for a compatibility check. If all players pass, press Start again.
+A different executable, INI, script or selected map in the checked manifest blocks
+starting and the lobby reports the offending file(s) and player to everyone.
+See private-compatibility.txt. Host may need to allow inbound TCP 38088
 on the private network only. Do not port-forward it.
 During play, press F8 on ONE non-host player to deliberately inject an RNG
 mismatch. Do not press F8 on the host. A mismatch triggers recovery automatically
 when all players have opted in. Expect a short pause and recovery notification,
 then "Multiplayer mismatch recovered. Match resumed." Continue playing and check
-private-recovery.txt on every PC. If the recovery fails, stop the test and share
+private-recovery.txt on every PC, including the reported divergent state category.
+A rapid repeat mismatch stops the match rather than endlessly restoring it.
+Host removal of a recurring outlier is planned, not implemented in this build.
+If the recovery fails, stop the test and share
 the logs. To play without injected faults, simply do not press F8.
 Recovery is OFF on a fresh launch; verify all players opt in before each match.
 
-Automated independent loopback engines passed 3-8 player recovery, with 301
+The previous recovery version passed automated independent loopback 3-8 player recovery, with 301
 matching frames after the fault on every peer. Graphical 3 and 8 player F8
 tests also passed. Earlier two-player rendered RNG and player-state faults
-passed. Separate physical PCs, repeated mismatches, every map/mod and all
+passed. This revision passed 3- and 8-player diagnostic recovery regressions;
+a three-player GUI lobby passed matching files, and three- and eight-player
+lobbies detected deliberately incompatible files and blocked start. Physical PCs,
+rapid repeated mismatches, every map/mod and all
 possible mismatch causes are not yet verified.
 This is experimental, for trusted private LAN matches only. The recovery
 snapshot is authenticated, not encrypted. Do not use for public/online games.

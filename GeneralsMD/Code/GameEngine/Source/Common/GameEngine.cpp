@@ -993,9 +993,10 @@ static UnsignedInt checkpointCRC(const char *phase)
 
 // Live two-process recovery probe. Loopback only; not the retail LAN protocol.
 // Network I/O is bounded and executes at a frame boundary in the headless test.
+extern void privateLanDescribeState(UnsignedInt *,std::vector<UnsignedInt> &);
 namespace {
 const UnsignedInt RECOVERY_MAGIC = 0x5253594e; // RSYN
-const UnsignedInt RECOVERY_PROTOCOL = 1;
+const UnsignedInt RECOVERY_PROTOCOL = 2;
 const UnsignedInt RECOVERY_LIMIT = 64u * 1024u * 1024u;
 struct ResyncSocket
 {
@@ -1196,6 +1197,76 @@ static bool resyncConnect(ResyncSocket &peer, bool host, unsigned short port,
            !setsockopt(peer.value, SOL_SOCKET, SO_SNDTIMEO, (const char*)&timeout, sizeof(timeout));
 }
 
+struct PrivateStateDiagnostic
+{
+    UnsignedInt parts[5]={}; // object, player, partition, AI, object-word count
+    std::vector<UnsignedInt> objects;
+    void collect(){
+        privateLanDescribeState(parts,objects);
+        parts[4]=(UnsignedInt)objects.size();
+    }
+};
+static bool transferStateDiagnostic(SOCKET sock,ResyncAuth &auth,PrivateStateDiagnostic &d,bool sending)
+{
+    if(!resyncWords(sock,d.parts,5,sending))return false;
+    if(d.parts[4]>131072 || d.parts[4]%2)return false;
+    if(!sending)d.objects.resize(d.parts[4]);
+    size_t size=d.objects.size()*sizeof(UnsignedInt);
+    if(size && !resyncWords(sock,d.objects.data(),d.objects.size(),sending))return false;
+    // resyncWords preserves the host-order words. The HMAC binds the complete
+    // component and per-object checksums to the connection's random challenges.
+    if(!auth.tag(sock,5,d.parts,5,d.objects.data(),size,sending))return false;
+    if(!sending)for(size_t i=2;i<d.objects.size();i+=2)if(d.objects[i]<=d.objects[i-2])return false;
+    return true;
+}
+static void appendStateDiagnostic(std::string &report,int slot,UnsignedInt hostCRC,UnsignedInt hostRNG,
+                                  UnsignedInt peerCRC,UnsignedInt peerRNG,const PrivateStateDiagnostic &host,
+                                  const PrivateStateDiagnostic &peer)
+{
+    if(hostCRC==peerCRC && hostRNG==peerRNG)return;
+    char prefix[64];snprintf(prefix,sizeof(prefix),"Slot %d vs host: ",slot+1);
+    report+=prefix;
+    bool any=false;
+    auto add=[&](const char *name){if(any)report+=", ";report+=name;any=true;};
+    if(hostRNG!=peerRNG)add("random number state");
+    const char *labels[]={"objects/units/structures","player state","partition/pathfinding","AI state"};
+    for(int i=0;i<4;++i)if(host.parts[i]!=peer.parts[i])add(labels[i]);
+    if(!any)add("combined checksum (component not isolated)");
+    if(host.parts[0]!=peer.parts[0]){
+        size_t a=0,b=0;UnsignedInt id=0;
+        while(a<host.objects.size() && b<peer.objects.size()){
+            if(host.objects[a]!=peer.objects[b]){id=min(host.objects[a],peer.objects[b]);break;}
+            if(host.objects[a+1]!=peer.objects[b+1]){id=host.objects[a];break;}
+            a+=2;b+=2;
+        }
+        if(!id && a<host.objects.size())id=host.objects[a];
+        if(!id && b<peer.objects.size())id=peer.objects[b];
+        if(id){char obj[80];snprintf(obj,sizeof(obj)," (first differing object ID %u)",id);report+=obj;}
+    }
+    report+="\n";
+}
+static void showPrivateDiagnostic(FILE *log,const std::string &report)
+{
+    fprintf(log,"PRIVATE_LAN_DIAGNOSTIC_BEGIN\n%sPRIVATE_LAN_DIAGNOSTIC_END\n",report.c_str());fflush(log);
+    if(!TheGlobalData->m_headless && TheInGameUI){
+        size_t start=0;
+        while(start<report.size()){
+            size_t end=report.find('\n',start);if(end==std::string::npos)end=report.size();
+            UnicodeString line;line.translate(AsciiString(report.substr(start,end-start).c_str()));TheInGameUI->message(line);
+            start=end+1;
+        }
+    }
+}
+static bool transferPrivateDiagnostic(SOCKET sock,ResyncAuth &auth,std::string &report,bool sending)
+{
+    UnsignedInt length=sending?(UnsignedInt)report.size():0;
+    if(!resyncWords(sock,&length,1,sending)||!length||length>4096)return false;
+    if(!sending)report.resize(length);
+    if(!resyncTransfer(sock,&report[0],length,sending)||!auth.tag(sock,6,&length,1,report.data(),length,sending))return false;
+    if(!sending)for(unsigned char c:report)if(c!='\n'&&(c<32||c>126))return false;
+    return true;
+}
+
 // Host accepts and authenticates every human participant before serializing once.
 static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
                                 UnsignedInt frame, UnsignedInt crc, UnsignedInt rng)
@@ -1231,6 +1302,9 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
         fprintf(log,"LIVE_PEER_CONNECTED role=host frame=%u slot=%d\n",frame,slot); fflush(log);
     }
     listener.close();
+    PrivateStateDiagnostic hostState;
+    hostState.collect();
+    std::string diagnostic;
     for(int n=1;n<MAX_SLOTS;++n)
     {
         if(peers[n].value==INVALID_SOCKET) continue;
@@ -1240,8 +1314,17 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
            !auth[n].tag(peers[n].value,1,request,7,nullptr,0,false) ||
            request[0]!=RECOVERY_MAGIC || request[1]!=RECOVERY_PROTOCOL || request[2]!=frame) return false;
         fprintf(log,"LIVE_MISMATCH_CONFIRMED slot=%d peer_crc=%08X peer_rng=%08X\n",n,request[5],request[6]); fflush(log);
+        PrivateStateDiagnostic peerState;
+        if(!transferStateDiagnostic(peers[n].value,auth[n],peerState,false))return false;
+        appendStateDiagnostic(diagnostic,n,crc,rng,request[5],request[6],hostState,peerState);
+
     }
     fprintf(log,"PRIVATE_LAN_ALL_AUTHENTICATED peers=%d\n",accepted); fflush(log);
+    if(diagnostic.empty())diagnostic="Earlier sampled CRC differed; current state checksum matches host.\n";
+    showPrivateDiagnostic(log,diagnostic);
+    for(int n=1;n<MAX_SLOTS;++n)
+        if(peers[n].value!=INVALID_SOCKET && !transferPrivateDiagnostic(peers[n].value,auth[n],diagnostic,true))return false;
+
     const SaveResult saved=TheGameState->saveGame("resync-host.sav",UnicodeString(L"Live peer checkpoint"),SAVE_FILE_TYPE_NORMAL);
     if(saved.saveCode!=SC_OK || TheGameLogic->getFrame()!=frame ||
        TheGameLogic->getCRC(CRC_RECALC)!=crc || GetGameLogicRandomSeedCRC()!=rng) return false;
@@ -1376,6 +1459,13 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     fprintf(log,"LIVE_MISMATCH_INJECTED frame=%u crc=%08X rng=%08X\n",frame,badCRC,badRNG); fflush(log);
     UnsignedInt request[7] = {RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,crc,rng,badCRC,badRNG};
     if ((!privateMode && !resyncTransfer(peer.value,session,32,true)) || !resyncWords(peer.value,request,7,true) || (privateMode && !auth.tag(peer.value,1,request,7,nullptr,0,true))) return false;
+    if(privateMode){
+        PrivateStateDiagnostic state;state.collect();
+        if(!transferStateDiagnostic(peer.value,auth,state,true))return false;
+        std::string diagnostic;
+        if(!transferPrivateDiagnostic(peer.value,auth,diagnostic,false))return false;
+        showPrivateDiagnostic(log,diagnostic);
+    }
     UnsignedInt header[7] = {};
     if (!resyncWords(peer.value,header,7,false) ||
         header[0]!=RECOVERY_MAGIC || header[1]!=RECOVERY_PROTOCOL ||
@@ -1450,6 +1540,7 @@ struct PrivateCRCSample
 };
 static std::map<UnsignedInt,PrivateCRCSample> privateCRCSamples;
 static UnsignedInt privateCRCIgnoreThrough=0;
+static UnsignedInt privateLastSuccessfulRecovery=0;
 static void resetPrivateCRCSamples(UnsignedInt through)
 {
     privateCRCSamples.clear();
@@ -1508,6 +1599,7 @@ bool applyPrivateLanSessionCode(const char *code)
     if(!code || !*code)
     {
         resetPrivateCRCSamples(0);
+        privateLastSuccessfulRecovery=0;
         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr);
         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr);
         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr);
@@ -1524,6 +1616,7 @@ bool applyPrivateLanSessionCode(const char *code)
         else return false;
     }
     resetPrivateCRCSamples(0);
+    privateLastSuccessfulRecovery=0;
     SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr);
     SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr);
     return SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",normalized)!=0;
@@ -1600,6 +1693,17 @@ static void runPrivateLanRecovery()
     logPath.concat(regression?"checkpoint-result.txt":"private-recovery.txt");
     FILE *log=fopen(logPath.str(),"a");
     bool pass=false;
+    const UnsignedInt mismatchFrame=TheGameLogic->getFrame();
+    if(privateLastSuccessfulRecovery && mismatchFrame>=privateLastSuccessfulRecovery &&
+       mismatchFrame-privateLastSuccessfulRecovery<300)
+    {
+        if(log){fprintf(log,"PRIVATE_LAN_REPEATED_MISMATCH frame=%u previous=%u\n",mismatchFrame,privateLastSuccessfulRecovery);fclose(log);}
+        if(!TheGlobalData->m_headless && TheInGameUI)
+            TheInGameUI->message(UnicodeString(L"Repeated mismatch soon after recovery: persistent divergence. Match stopped; see recovery log."));
+        SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED","1");
+        TheGameEngine->setQuitting(TRUE);
+        return;
+    }
     if(regression && privateTestRecoveryDone)
     {
         if(log) { fprintf(log,"NATIVE_CRC_MISMATCH_AFTER_RESUME frame=%u\n",TheGameLogic->getFrame()); fclose(log); }
@@ -1633,7 +1737,7 @@ static void runPrivateLanRecovery()
         if(regression) fprintf(log,"%s\n",pass?"LIVE_RECOVERY_PASS":"LIVE_RECOVERY_FAILED");
         fclose(log);
     }
-    if(pass) resetPrivateCRCSamples(TheGameLogic->getFrame());
+    if(pass){privateLastSuccessfulRecovery=TheGameLogic->getFrame();resetPrivateCRCSamples(privateLastSuccessfulRecovery);}
     if(regression)
     {
         privateTestRecoveryDone=true;
@@ -1841,10 +1945,19 @@ static void runCheckpointRoundTripProbe()
 
 static void runPrivateLanGuiSmoke()
 {
-    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) ||
+    const bool compatTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0)!=0;
+    if(!compatTest && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0)) return;
+    if(
        TheGlobalData->m_headless || !TheShell || !TheWindowManager) return;
     static int stage=0;
     static DWORD last=0;
+    char slotText[16]={},countText[16]={};
+    if(compatTest){GetEnvironmentVariableA("GENERALS_RESYNC_TEST_SLOT",slotText,sizeof(slotText));GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PLAYERS",countText,sizeof(countText));}
+    int testSlot=atoi(slotText),testCount=atoi(countText);
+    auto testWrite=[](const char *name,const char *line){
+        AsciiString path=TheGlobalData->getPath_UserData();path.concat(name);
+        FILE *f=fopen(path.str(),"w");if(f){fprintf(f,"%s\n",line);fclose(f);}
+    };
     if(GetTickCount()-last<700) return;
     GameWindow *main=TheWindowManager->winGetWindowFromId(nullptr,TheNameKeyGenerator->nameToKey("MainMenu.wnd:MainMenuParent"));
     GameWindow *lobby=TheWindowManager->winGetWindowFromId(nullptr,TheNameKeyGenerator->nameToKey("LanLobbyMenu.wnd:LanLobbyMenuParent"));
@@ -1859,6 +1972,7 @@ static void runPrivateLanGuiSmoke()
     }
     if(stage==0 && main && !TheWindowManager->isHidden(main))
     {
+        if(compatTest)TheWritableGlobalData->m_defaultIP=0x7f000001u+testSlot;
         GameWindow *button=TheWindowManager->winGetWindowFromId(main,TheNameKeyGenerator->nameToKey("MainMenu.wnd:ButtonMultiplayer"));
         if(!button) return;
         TheWindowManager->winSendSystemMsg(main,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
@@ -1872,17 +1986,57 @@ static void runPrivateLanGuiSmoke()
     }
     else if(stage==1 && lobby && TheLAN && !TheWindowManager->isHidden(lobby))
     {
-        TheLAN->RequestGameCreate(L"",FALSE);
+        if(compatTest){
+            UnicodeString name;name.format(L"Compat%d",testSlot);TheLAN->RequestSetName(name);
+            if(testSlot==0)TheLAN->RequestGameCreate(L"CompatHost",TRUE);
+            else TheLAN->RequestGameJoinDirectConnect(0x7f000001u);
+        }else TheLAN->RequestGameCreate(L"",FALSE);
         stage=2; last=GetTickCount();
     }
     else if(stage==2 && options && !TheWindowManager->isHidden(options))
     {
+        if(compatTest){
+            auto game=TheLAN->GetMyGame();
+            if(!game)return;
+            if(testSlot==0){
+                for(int n=1;n<testCount;++n)if(!game->getLANSlot(n)->isHuman())game->getLANSlot(n)->setState(SLOT_OPEN);
+                game->setMap(AsciiString("Maps\\Twilight Flame\\Twilight Flame.map"));
+                TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+                testWrite("compat-lobby-ready.txt","HOST_READY");
+            }else testWrite("compat-lobby-ready.txt","GUEST_READY");
+            stage=4;last=GetTickCount();return;
+        }
         extern bool exercisePrivateLanLobbyControls();
         const bool ok=exercisePrivateLanLobbyControls();
         AsciiString path=TheGlobalData->getPath_UserData(); path.concat("gui-recovery-test.txt");
         FILE *file=fopen(path.str(),"w");
         if(file){fprintf(file,"%s\n",ok?"GUI_RECOVERY_TOGGLE_PASS":"GUI_RECOVERY_TOGGLE_FAILED");fclose(file);}
         stage=3;
+    }
+    else if(compatTest && stage==4 && TheLAN && TheLAN->GetMyGame()){
+        auto game=TheLAN->GetMyGame();
+        if(testSlot!=0){
+            if(!game->getMap().isEmpty())TheLAN->RequestAccept();
+            last=GetTickCount();
+        }else{
+            int humans=0,ready=0;
+            for(int n=0;n<MAX_SLOTS;++n)if(game->getSlot(n)->isHuman()){
+                ++humans;if(n==0 || game->getSlot(n)->isAccepted())++ready;
+            }
+            if(humans==testCount && ready==testCount){
+                extern bool privateLanLobbyStartCheck();
+                privateLanLobbyStartCheck();stage=5;
+            }
+        }
+    }
+    else if(compatTest && stage==5){
+        extern int privateLanLobbyCompatibilityStatus();
+        extern bool privateLanLobbyFinalCheck();
+        int result=privateLanLobbyCompatibilityStatus();
+        if(result>=2){
+            testWrite("compat-lobby-result.txt",result==2 && privateLanLobbyFinalCheck()?"COMPAT_PASS":"COMPAT_BLOCKED");
+            stage=6;
+        }
     }
 }
 

@@ -37,6 +37,10 @@
 #include "GameLogic/GameLogic.h"
 
 
+#if RTS_ZEROHOUR && defined(_WIN32)
+#include "PrivateLanCompatibility.inc"
+#endif
+
 static const UnsignedShort lobbyPort = 8086; ///< This is the UDP port used by all LANAPI communication
 
 AsciiString GetMessageTypeString(UnsignedInt type);
@@ -137,6 +141,10 @@ void LANAPI::init()
 
 void LANAPI::reset()
 {
+#if RTS_ZEROHOUR && defined(_WIN32)
+    privateLanLobbyCompatibilityReset();
+#endif
+
 	if (m_inLobby)
 	{
 		LANMessage msg;
@@ -399,6 +407,12 @@ void LANAPI::update()
 				break;
 
 				// Game options, chat, etc
+#if RTS_ZEROHOUR && defined(_WIN32)
+            case LANMessage::MSG_PRIVATE_COMPAT:
+                if(m_transport->m_inBuffer[i].length==sizeof(LANMessage))
+                    compatReceive(*msg,senderIP,[this](LANMessage &out,UnsignedInt ip){fillInLANMessage(&out);sendMessage(&out,ip);});
+                break;
+#endif
 			case LANMessage::MSG_SET_ACCEPT:					// I'm cool with everything as is.
 				handleSetAccept( msg, senderIP );
 				break;
@@ -436,6 +450,9 @@ void LANAPI::update()
 	}
 	if(LANbuttonPushed)
 		return;
+#if RTS_ZEROHOUR && defined(_WIN32)
+    compatTick([this](LANMessage &out,UnsignedInt ip){fillInLANMessage(&out);sendMessage(&out,ip);});
+#endif
 	// Send out periodic I'm Here messages
 	if (now > s_resendDelta + m_lastResendTime)
 	{
@@ -801,6 +818,15 @@ void LANAPI::RequestGameStart()
 {
 	if (m_inLobby || !m_currentGame || m_currentGame->getIP(0) != m_localIP)
 		return;
+#if RTS_ZEROHOUR && defined(_WIN32)
+    if(!privateLanLobbyFinalCheck()){
+        ResetGameStartTimer();
+        LANEnableStartButton(TRUE);
+        RequestChat(UnicodeString(L"Compatibility changed; check again before starting."),LANCHAT_SYSTEM);
+        return;
+    }
+#endif
+
 
 	LANMessage msg;
 	msg.messageType = LANMessage::MSG_GAME_START;
