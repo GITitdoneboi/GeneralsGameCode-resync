@@ -768,7 +768,40 @@ void GameEngine::init()
                     if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LATE_TOKEN",lateToken,sizeof(lateToken))==32)
                         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",lateToken);
                     game->setMap(TheGlobalData->m_initialFile);
-                    game->setSeed(0);
+                    char seedText[24]={};
+                    GetEnvironmentVariableA("GENERALS_RESYNC_TEST_SEED",seedText,sizeof(seedText));
+                    char *seedEnd=nullptr;
+                    const unsigned long testSeed=strtoul(seedText,&seedEnd,10);
+                    if(*seedEnd || testSeed>0x7ffffffful) throw 1;
+                    game->setSeed((Int)testSeed);
+                    char factionText[1024]={};
+                    DWORD factionLen=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FACTIONS",factionText,sizeof(factionText));
+                    if(factionLen>=sizeof(factionText)) throw 1;
+                    std::vector<Int> factionIndices;
+                    if(factionLen){
+                        std::string names(factionText);
+                        size_t offset=0;
+                        while(offset<names.size()){
+                            size_t end=names.find(',',offset);
+                            if(end==std::string::npos) end=names.size();
+                            const std::string name=names.substr(offset,end-offset);
+                            Int selected=PLAYERTEMPLATE_RANDOM;
+                            bool found=name=="Random";
+                            for(Int t=0;!found && t<ThePlayerTemplateStore->getPlayerTemplateCount();++t){
+                                const PlayerTemplate *pt=ThePlayerTemplateStore->getNthPlayerTemplate(t);
+                                if(pt && pt->isPlayableSide() && !pt->getName().compareNoCase(name.c_str())){
+                                    selected=t;found=true;
+                                }
+                            }
+                            if(!found) throw 1;
+                            factionIndices.push_back(selected);
+                            offset=end+1;
+                        }
+                        if(factionIndices.size()!=size_t(count+aiCount)) throw 1;
+                    }
+                    char matchAudit[128]={};
+                    snprintf(matchAudit,sizeof(matchAudit),"STRESS_MATCH seed=%lu humans=%d ai=%d",testSeed,count,aiCount);
+                    checkpointTrace(matchAudit);
                     for (int i=0; i<MAX_SLOTS; ++i)
                     {
                         LANGameSlot *slot = game->getLANSlot(i);
@@ -782,7 +815,12 @@ void GameEngine::init()
                             slot->setPort(port);
                         }
                         slot->setColor(i);
-                        slot->setPlayerTemplate(PLAYERTEMPLATE_RANDOM);
+                        slot->setPlayerTemplate(factionIndices.empty()?PLAYERTEMPLATE_RANDOM:factionIndices[i]);
+                        const PlayerTemplate *chosen=factionIndices.empty() || factionIndices[i]==PLAYERTEMPLATE_RANDOM
+                            ? nullptr : ThePlayerTemplateStore->getNthPlayerTemplate(factionIndices[i]);
+                        char factionAudit[160];
+                        snprintf(factionAudit,sizeof(factionAudit),"STRESS_FACTION slot=%d name=%s",i,chosen?chosen->getName().str():"Random");
+                        checkpointTrace(factionAudit);
                         slot->setStartPos(i+1);
                         slot->setTeamNumber(-1);
                         slot->setMapAvailability(true);

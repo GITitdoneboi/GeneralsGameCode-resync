@@ -5,6 +5,8 @@ param(
   [ValidateRange(1,100000)][int]$Frame=120,
   [ValidateRange(0,6)][int]$AIPlayers=0,
   [ValidateRange(60,7200)][int]$TimeoutSeconds=240,
+  [ValidateRange(0,2147483647)][int]$Seed=0,
+  [ValidatePattern('^(Random|Faction[A-Za-z0-9]+)$')][string[]]$Factions,
   [string]$LoadOnlySnapshot,
   [ValidatePattern('^[0-9A-Fa-f]{8}$')][string]$ExpectedLoadCRC,
   [ValidatePattern('^[0-9A-Fa-f]{8}$')][string]$ExpectedLoadRNG,
@@ -55,11 +57,14 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
     if($n+$AIPlayers -gt 8){throw "Too many total players: $n humans + $AIPlayers AI"}
+    if($Factions -and $Factions.Count -ne ($n+$AIPlayers)){throw 'Specify exactly one faction per occupied slot.'}
+    $env:GENERALS_RESYNC_TEST_SEED="$Seed"
+    $env:GENERALS_RESYNC_TEST_FACTIONS=if($Factions){$Factions -join ','}else{$null}
     $env:GENERALS_RESYNC_TEST_AI_PLAYERS="$AIPlayers"
     $env:GENERALS_RESYNC_TEST_LOAD_ONLY=if($LoadOnlySnapshot){(Resolve-Path -LiteralPath $LoadOnlySnapshot).Path}else{$null}
     $run=Join-Path $root ('build\multi-resync-tests\'+(Get-Date -Format 'yyyyMMdd-HHmmss')+"-$n-"+[Guid]::NewGuid().ToString('N').Substring(0,8))
@@ -90,7 +95,7 @@ try{
     $env:GENERALS_RESYNC_TEST_PEER_TOKEN=$token
     $env:GENERALS_RESYNC_PRIVATE_PORT="$port"
     $procs=@()
-    Write-Host "Starting $n independent peers, $AIPlayers brutal AI, fault slot $faultSlot, graphical=$Graphical, logs=$run"
+    Write-Host "Starting $n independent peers, $AIPlayers brutal AI, seed=$Seed, map=$Map, fault slot $faultSlot, graphical=$Graphical, logs=$run"
     try{
       for($i=0;$i -lt $n;$i++){
         $dir=Join-Path $run "slot$i"
@@ -141,6 +146,12 @@ try{
         $result=Join-Path $run "slot$i\checkpoint-result.txt"
         if(!(Test-Path $result)){throw "Slot $i never reached native mismatch; logs $run"}
         $logs+=Get-Content $result -Raw
+        if($Factions){
+          $trace=Get-Content (Join-Path $run "slot$i\startup-trace.txt") -Raw
+          for($j=0;$j -lt $Factions.Count;$j++){
+            if($trace -notmatch "STRESS_FACTION slot=$j name=$([regex]::Escape($Factions[$j]))\b"){throw "Slot $i did not use expected faction $j"}
+          }
+        }
       }
       if($LoadOnlySnapshot){
           $logs|Write-Host

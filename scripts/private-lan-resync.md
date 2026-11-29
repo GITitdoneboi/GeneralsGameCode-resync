@@ -92,6 +92,33 @@ The fixture creates independent engines with distinct loopback addresses and an 
 
 Observed kick regressions passed for 3, 4, 5, 6, 7 and 8 independent game instances with 500 or more matching continuation frames; a middle-slot removal and the actual graphical host confirmation also passed. A third induced mismatch after removal recovered with two survivors and 659 further identical frames. These tests use local network loopback, not separate computers. Physical cross-machine LAN matches, every map/mod, all possible mismatch causes, and removal of an unreachable peer remain unverified. Treat this as an experimental private-match build.
 
+
+## Extended stress matrix (development)
+
+The regression harness accepts a deterministic game seed and one exact playable
+PlayerTemplate name per occupied human/AI slot (or Random), and records the chosen
+templates on every peer. For example, run a rendered match on Fallen Empire with
+aircraft and GLA AI factions:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 2 -AIPlayers 2 -Graphical -LateToken -FaultPlayer -Map 'Maps\Fallen Empire\Fallen Empire.map' -Seed 12345 -Factions @('FactionChinaNukeGeneral','FactionGLAStealthGeneral','FactionAmericaAirForceGeneral','FactionGLAToxinGeneral') -Frame 3600 -FollowFrames 900 -TimeoutSeconds 600
+
+The repeatable matrix records an explicit result, source revision, whether tracked
+source was dirty, executable SHA-256, elapsed time and original logs for each case.
+Its quick profile covers 2-8 humans, repeated recovery and removal, authentication
+failure, delayed network CRC, graphical F8 and compatible/incompatible lobbies.
+Its active profile exercises populated matches, multiple maps and factions, and
+repeated recovery. Marathon includes 27,000 and 54,000-frame injections (15 and 30
+simulation minutes at 30 Hz). A planned case is not a passed case.
+
+    & scripts/run-private-lan-stress.ps1 -Profile quick
+    & scripts/run-private-lan-stress.ps1 -Profile active
+    & scripts/run-private-lan-stress.ps1 -Profile marathon
+    & scripts/run-private-lan-stress.ps1 -Case recover-2,lobby-custom-camera-3
+
+Only one simultaneous suite per staged runtime: each test copies the binary to
+its own test executable in that runtime. Do not edit installed game data, and do
+not publish a test package unless the relevant cases have succeeded.
+
 ## Packaging
 
 Commit source and build the tested GNU Windows executable, then run scripts/package-private-lan.ps1. It creates a ZIP with executable, redistributable winpthreads library and license, source.zip, checksums and installer. No original game assets or Microsoft SDK DLLs are distributed. The installer uses a separately obtained, exact-hash- and Authenticode-verified Microsoft SDK archive without executing the archive or installing DirectX system-wide. Optional legacy batch launchers remain for developer regression testing.
