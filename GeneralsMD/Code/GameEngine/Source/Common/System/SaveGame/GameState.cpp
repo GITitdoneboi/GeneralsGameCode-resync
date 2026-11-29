@@ -309,8 +309,7 @@ namespace
 {
 bool isCheckpointTest()
 {
-    return GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 &&
-           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0;
+    return (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN", nullptr, 0) != 0 || (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
 }
 
 class CheckpointRandomSnapshot final : public Snapshot

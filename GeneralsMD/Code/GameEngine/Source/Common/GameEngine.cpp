@@ -53,6 +53,7 @@
 #include "Common/RandomValue.h"
 #include "Common/crc.h"
 #include <winsock.h>
+#include <bcrypt.h>
 #include "Common/NameKeyGenerator.h"
 #include "Common/ModuleFactory.h"
 #include "Common/Debug.h"
@@ -723,7 +724,7 @@ void GameEngine::init()
 
 				// send a message to the logic for a new game
 				GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_NEW_GAME );
-				if (TheGlobalData->m_headless && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN", nullptr, 0))
+				if ((TheGlobalData->m_headless || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GRAPHICAL", nullptr, 0)) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN", nullptr, 0))
                 {
                     class CheckpointLAN : public LANAPI
                     {
@@ -751,6 +752,7 @@ void GameEngine::init()
                     CheckpointLAN *lan = new CheckpointLAN;
                     TheLAN = lan;
                     LANGameInfo *game = lan->setup(ips[host ? 0 : 1], UnicodeString(host ? L"RecoveryHost" : L"RecoveryClient"));
+                    TheGameInfo = game; // Normal LAN setup performs this in FileTransfer.
                     game->setMap(TheGlobalData->m_initialFile);
                     game->setSeed(0);
                     for (int i=0; i<MAX_SLOTS; ++i)
@@ -1023,11 +1025,109 @@ static bool resyncWords(SOCKET sock, UnsignedInt *words, int count, bool sendDat
     for (int i=0;i<count;++i) words[i] = ntohl(words[i]);
     return true;
 }
-static bool resyncConnect(ResyncSocket &peer, bool host, unsigned short port)
+struct PrivateLanRecoveryConfig
+{
+    bool host = false;
+    UnsignedInt localIP = 0;
+    UnsignedInt remoteIP = 0;
+    unsigned short port = 38088;
+    char token[33] = {};
+};
+
+static bool privateAddress(UnsignedInt ip)
+{
+    return (ip >> 24) == 10 || (ip >> 24) == 127 ||
+        (ip & 0xFFF00000u) == 0xAC100000u ||
+        (ip & 0xFFFF0000u) == 0xC0A80000u ||
+        (ip & 0xFFC00000u) == 0x64400000u ||
+        (ip & 0xFFFF0000u) == 0xA9FE0000u;
+}
+
+static bool privateLanConfig(PrivateLanRecoveryConfig &cfg)
+{
+    if (!TheNetwork || !TheLAN || TheGameLogic->getGameMode()!=GAME_LAN ||
+        GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",cfg.token,sizeof(cfg.token))!=32)
+        return false;
+    for (int n=0;n<32;++n)
+        if (!((cfg.token[n]>='0'&&cfg.token[n]<='9') ||
+              (cfg.token[n]>='a'&&cfg.token[n]<='f') ||
+              (cfg.token[n]>='A'&&cfg.token[n]<='F'))) return false;
+    LANGameInfo *game=TheLAN->GetMyGame();
+    if (!game) return false;
+    const int local=game->getLocalSlotNum();
+    if (local<0 || !game->getConstLANSlot(0)->isHuman()) return false;
+    int humans=0,remote=-1;
+    for (int n=0;n<MAX_SLOTS;++n)
+        if (game->getConstLANSlot(n)->isHuman())
+        {
+            ++humans;
+            if (n!=local) remote=n;
+        }
+    if (humans!=2 || remote<0 || !TheNetwork->isPlayerConnected(remote)) return false;
+    cfg.host=local==0;
+    cfg.localIP=game->getConstLANSlot(local)->getIP();
+    cfg.remoteIP=game->getConstLANSlot(remote)->getIP();
+    if (!privateAddress(cfg.localIP) || !privateAddress(cfg.remoteIP) ||
+        cfg.localIP==cfg.remoteIP) return false;
+    char portText[16]={};
+    DWORD plen=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_PORT",portText,sizeof(portText));
+    if(plen)
+    {
+        if(plen>=sizeof(portText)) return false;
+        char *end=nullptr; unsigned long port=strtoul(portText,&end,10);
+        if(*end || port<1024 || port>65535) return false;
+        cfg.port=(unsigned short)port;
+    }
+    return true;
+}
+
+// Shared secret never crosses the wire. Random per-recovery challenges prevent
+// replay; the tag covers the complete snapshot and the frame/CRC metadata.
+struct ResyncAuth
+{
+    const char *key = nullptr;
+    unsigned char nonce[32] = {};
+    bool begin(SOCKET sock, bool host, const char *token)
+    {
+        key=token;
+        unsigned char *mine=nonce+(host?16:0);
+        unsigned char *theirs=nonce+(host?0:16);
+        if (BCryptGenRandom(nullptr,mine,16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0) return false;
+        if (host) return resyncTransfer(sock,theirs,16,false) && resyncTransfer(sock,mine,16,true);
+        return resyncTransfer(sock,mine,16,true) && resyncTransfer(sock,theirs,16,false);
+    }
+    bool tag(SOCKET sock, UnsignedInt domain, const UnsignedInt *words, size_t count,
+             const void *data, size_t size, bool sending)
+    {
+        BCRYPT_ALG_HANDLE alg=nullptr; BCRYPT_HASH_HANDLE hash=nullptr;
+        DWORD olen=0,returned=0;
+        unsigned char digest[32]={}, received[32]={};
+        bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,BCRYPT_ALG_HANDLE_HMAC_FLAG)==0;
+        if(ok) ok=BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,(PUCHAR)&olen,sizeof(olen),&returned,0)==0 && olen>0 && olen<65536;
+        std::vector<unsigned char> object(ok?olen:0);
+        if(ok) ok=BCryptCreateHash(alg,&hash,object.data(),olen,(PUCHAR)key,32,0)==0;
+        if(ok) ok=BCryptHashData(hash,nonce,sizeof(nonce),0)==0 &&
+            BCryptHashData(hash,(PUCHAR)&domain,sizeof(domain),0)==0 &&
+            BCryptHashData(hash,(PUCHAR)words,(ULONG)(count*sizeof(UnsignedInt)),0)==0;
+        if(ok && size) ok=BCryptHashData(hash,(PUCHAR)data,(ULONG)size,0)==0;
+        if(ok) ok=BCryptFinishHash(hash,digest,sizeof(digest),0)==0;
+        if(hash) BCryptDestroyHash(hash);
+        if(alg) BCryptCloseAlgorithmProvider(alg,0);
+        if(!ok) return false;
+        if(sending) return resyncTransfer(sock,digest,sizeof(digest),true);
+        if(!resyncTransfer(sock,received,sizeof(received),false)) return false;
+        unsigned char diff=0;
+        for(unsigned int i=0;i<sizeof(digest);++i) diff|=digest[i]^received[i];
+        return diff==0;
+    }
+};
+
+static bool resyncConnect(ResyncSocket &peer, bool host, unsigned short port,
+                          const PrivateLanRecoveryConfig *config)
 {
     sockaddr_in address = {};
     address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_addr.s_addr = htonl(config ? (host ? config->localIP : config->remoteIP) : INADDR_LOOPBACK);
     address.sin_port = htons(port);
     if (host)
     {
@@ -1038,9 +1138,11 @@ static bool resyncConnect(ResyncSocket &peer, bool host, unsigned short port)
             listen(listener.value, 1)) return false;
         fd_set readable;
         FD_ZERO(&readable); FD_SET(listener.value,&readable);
-        timeval wait = { 60, 0 };
+        timeval wait = { config ? 15 : 60, 0 };
         if (select(0, &readable, nullptr, nullptr, &wait) != 1) return false;
-        peer.value = accept(listener.value, nullptr, nullptr);
+        sockaddr_in from={}; int fromLen=sizeof(from);
+        peer.value = accept(listener.value, reinterpret_cast<sockaddr*>(&from), &fromLen);
+        if(config && ntohl(from.sin_addr.s_addr)!=config->remoteIP) return false;
         if (peer.value == INVALID_SOCKET) return false;
     }
     else
@@ -1050,11 +1152,28 @@ static bool resyncConnect(ResyncSocket &peer, bool host, unsigned short port)
         {
             peer.value = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             if (peer.value == INVALID_SOCKET) return false;
-            if (!connect(peer.value, reinterpret_cast<sockaddr*>(&address), sizeof(address))) break;
+            if (config)
+            {
+                sockaddr_in local={}; local.sin_family=AF_INET; local.sin_addr.s_addr=htonl(config->localIP);
+                if(bind(peer.value,reinterpret_cast<sockaddr*>(&local),sizeof(local))) return false;
+                u_long nonblocking=1; ioctlsocket(peer.value,FIONBIO,&nonblocking);
+                int connected=connect(peer.value,reinterpret_cast<sockaddr*>(&address),sizeof(address));
+                if(connected)
+                {
+                    fd_set writable; FD_ZERO(&writable); FD_SET(peer.value,&writable);
+                    timeval wait={1,0};
+                    int error=0, len=sizeof(error);
+                    if(select(0,nullptr,&writable,nullptr,&wait)==1 &&
+                       getsockopt(peer.value,SOL_SOCKET,SO_ERROR,(char*)&error,&len)==0 && !error) connected=0;
+                }
+                nonblocking=0; ioctlsocket(peer.value,FIONBIO,&nonblocking);
+                if(!connected) break;
+            }
+            else if (!connect(peer.value, reinterpret_cast<sockaddr*>(&address), sizeof(address))) break;
             peer.close();
             Sleep(100);
         }
-        while (GetTickCount() - start < 60000);
+        while (GetTickCount() - start < (config ? 15000u : 60000u));
         if (peer.value == INVALID_SOCKET) return false;
     }
     DWORD timeout = 15000;
@@ -1065,37 +1184,49 @@ static bool resyncConnect(ResyncSocket &peer, bool host, unsigned short port)
 static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt frame, UnsignedInt crc, UnsignedInt rng)
 {
     const bool host = strcmp(role,"host") == 0;
-    const bool native = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
     if (!host && strcmp(role,"client") != 0) return false;
-    if (!TheGlobalData->m_headless || (TheNetwork && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN", nullptr, 0))) return false;
+    const bool privateMode=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr,0)!=0;
+    const bool native = privateMode || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
+    PrivateLanRecoveryConfig cfg;
+    if(privateMode && (!privateLanConfig(cfg) || cfg.host!=host)) return false;
+    if (!privateMode && (!TheGlobalData->m_headless || (TheNetwork && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN", nullptr, 0)))) return false;
     char portText[16], session[65];
-    DWORD pn = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PEER_PORT",portText,sizeof(portText));
-    DWORD sn = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PEER_TOKEN",session,sizeof(session));
-    if (!pn || pn >= sizeof(portText) || sn != 32) return false;
-    char *end = nullptr;
-    unsigned long port = strtoul(portText,&end,10);
-    if (*end || port < 1024 || port > 65535) return false;
-
+    unsigned long port=cfg.port;
+    if(!privateMode)
+    {
+        DWORD pn = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PEER_PORT",portText,sizeof(portText));
+        DWORD sn = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PEER_TOKEN",session,sizeof(session));
+        if (!pn || pn >= sizeof(portText) || sn != 32) return false;
+        char *end = nullptr;
+        port = strtoul(portText,&end,10);
+        if (*end || port < 1024 || port > 65535) return false;
+    }
     ResyncWinsock winsock;
     ResyncSocket peer;
-    if (!winsock.ready || !resyncConnect(peer,host,(unsigned short)port))
+    if (!winsock.ready || !resyncConnect(peer,host,(unsigned short)port,privateMode?&cfg:nullptr))
     {
         fprintf(log,"LIVE_TRANSPORT_CONNECTION_FAILED error=%d\n", WSAGetLastError());
         return false;
     }
     fprintf(log,"LIVE_PEER_CONNECTED role=%s frame=%u\n",role,frame); fflush(log);
 
+    ResyncAuth auth;
+    if(privateMode && !auth.begin(peer.value,host,cfg.token)) return false;
     if (host)
     {
         char receivedToken[32];
         UnsignedInt request[7] = {};
-        if (!resyncTransfer(peer.value, receivedToken, sizeof(receivedToken), false) ||
+        if(privateMode)
+        {
+            if(!resyncWords(peer.value,request,7,false) || !auth.tag(peer.value,1,request,7,nullptr,0,false)) return false;
+        }
+        else if (!resyncTransfer(peer.value, receivedToken, sizeof(receivedToken), false) ||
             memcmp(receivedToken, session, sizeof(receivedToken)) ||
             !resyncWords(peer.value, request, 7, false)) return false;
         // Both engines really started from the same state; the client must now differ.
         if (request[0] != RECOVERY_MAGIC || request[1] != RECOVERY_PROTOCOL ||
             request[2] != frame || (!native && (request[3] != crc || request[4] != rng)) ||
-            request[5] == crc || (!native && request[6] == rng)) return false;
+            (!privateMode && request[5] == crc) || (!native && request[6] == rng)) return false;
         fprintf(log,"LIVE_MISMATCH_CONFIRMED peer_crc=%08X peer_rng=%08X\n",request[5],request[6]); fflush(log);
 
         const SaveResult saved = TheGameState->saveGame("resync-host.sav",UnicodeString(L"Live peer checkpoint"),SAVE_FILE_TYPE_NORMAL);
@@ -1115,13 +1246,13 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         CRC checksum; checksum.computeCRC(data.data(),(Int)data.size());
         UnsignedInt header[7] = {RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,crc,rng,(UnsignedInt)data.size(),checksum.get()};
         if (!resyncWords(peer.value,header,7,true) ||
-            !resyncTransfer(peer.value,data.data(),data.size(),true)) return false;
+            !resyncTransfer(peer.value,data.data(),data.size(),true) || (privateMode && !auth.tag(peer.value,2,header,7,data.data(),data.size(),true))) return false;
         fprintf(log,"LIVE_SNAPSHOT_SENT bytes=%u payload_crc=%08X\n",header[5],header[6]); fflush(log);
         UnsignedInt ack[5] = {};
-        if (!resyncWords(peer.value,ack,5,false) || ack[0]!=RECOVERY_MAGIC ||
+        if (!resyncWords(peer.value,ack,5,false) || (privateMode && !auth.tag(peer.value,3,ack,5,nullptr,0,false)) || ack[0]!=RECOVERY_MAGIC ||
             ack[1]!=RECOVERY_PROTOCOL || ack[2]!=frame || ack[3]!=crc || ack[4]!=rng) return false;
         UnsignedInt resume[3] = {RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame};
-        if (!resyncWords(peer.value,resume,3,true)) return false;
+        if (!resyncWords(peer.value,resume,3,true) || (privateMode && !auth.tag(peer.value,4,resume,3,nullptr,0,true))) return false;
         fprintf(log,"LIVE_HOST_RESUME frame=%u crc=%08X rng=%08X\n",frame,crc,rng);
         return true;
     }
@@ -1137,14 +1268,14 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     if (!native && (badCRC==crc || badRNG==rng)) return false;
     fprintf(log,"LIVE_MISMATCH_INJECTED frame=%u crc=%08X rng=%08X\n",frame,badCRC,badRNG); fflush(log);
     UnsignedInt request[7] = {RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,crc,rng,badCRC,badRNG};
-    if (!resyncTransfer(peer.value,session,32,true) || !resyncWords(peer.value,request,7,true)) return false;
+    if ((!privateMode && !resyncTransfer(peer.value,session,32,true)) || !resyncWords(peer.value,request,7,true) || (privateMode && !auth.tag(peer.value,1,request,7,nullptr,0,true))) return false;
     UnsignedInt header[7] = {};
     if (!resyncWords(peer.value,header,7,false) ||
         header[0]!=RECOVERY_MAGIC || header[1]!=RECOVERY_PROTOCOL ||
-        header[2]!=frame || (!native && (header[3]!=crc || header[4]!=rng)) || (native && header[3]==crc) ||
+        header[2]!=frame || (!native && (header[3]!=crc || header[4]!=rng)) || (native && !privateMode && header[3]==crc) ||
         !header[5] || header[5]>RECOVERY_LIMIT) return false;
     std::vector<unsigned char> data(header[5]);
-    if (!resyncTransfer(peer.value,data.data(),data.size(),false)) return false;
+    if (!resyncTransfer(peer.value,data.data(),data.size(),false) || (privateMode && !auth.tag(peer.value,2,header,7,data.data(),data.size(),false))) return false;
     CRC checksum; checksum.computeCRC(data.data(),(Int)data.size());
     if (checksum.get()!=header[6]) return false;
     // Fixed local filename: a network peer cannot choose a path.
@@ -1157,6 +1288,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     fprintf(log,"LIVE_SNAPSHOT_RECEIVED bytes=%u payload_crc=%08X\n",header[5],header[6]); fflush(log);
 
     AvailableGameInfo info;
+    CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
     info.filename=path;
     info.next=nullptr; info.prev=nullptr;
     TheGameState->getSaveGameInfoFromFile(path,&info.saveGameInfo);
@@ -1182,14 +1314,99 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         return false;
     }
     UnsignedInt ack[5] = {RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,restoredCRC,restoredRNG};
-    if (!resyncWords(peer.value,ack,5,true)) return false;
+    if (!resyncWords(peer.value,ack,5,true) || (privateMode && !auth.tag(peer.value,3,ack,5,nullptr,0,true))) return false;
     UnsignedInt resume[3] = {};
-    if (!resyncWords(peer.value,resume,3,false) || resume[0]!=RECOVERY_MAGIC ||
+    if (!resyncWords(peer.value,resume,3,false) || (privateMode && !auth.tag(peer.value,4,resume,3,nullptr,0,false)) || resume[0]!=RECOVERY_MAGIC ||
         resume[1]!=RECOVERY_PROTOCOL || resume[2]!=frame) return false;
     fprintf(log,"LIVE_CLIENT_RESUME frame=%u crc=%08X rng=%08X\n",frame,restoredCRC,restoredRNG);
     return true;
 }
 } // namespace
+bool requestPrivateLanRecovery()
+{
+    PrivateLanRecoveryConfig cfg;
+    if (!privateLanConfig(cfg) ||
+        GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr,0)) return false;
+    SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED","1");
+    return true;
+}
+
+static bool privateTestRecoveryDone=false;
+static bool privateTestRecoveryPassed=false;
+
+static void runPrivateLanFaultProbe()
+{
+    // Deliberate fault is only a local test option, never part of an online game.
+    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)) return;
+    char text[16]={};
+    DWORD len=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAULT_FRAME",text,sizeof(text));
+    if(!len || len>=sizeof(text)) return;
+    PrivateLanRecoveryConfig cfg;
+    if(!privateLanConfig(cfg) || cfg.host) return;
+    char *end=nullptr; unsigned long target=strtoul(text,&end,10);
+    if(*end || !target || TheGameLogic->getFrame()<target) return;
+    SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAULT_FRAME",nullptr);
+    GameLogicRandomState damaged=GetGameLogicRandomState();
+    damaged.seed[0]^=0x80000001u;
+    RestoreGameLogicRandomState(damaged);
+    TheInGameUI->message(UnicodeString(L"Experimental recovery test fault injected."));
+}
+
+static void runPrivateLanRecovery()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr,0)) return;
+    SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr);
+    PrivateLanRecoveryConfig cfg;
+    if(!privateLanConfig(cfg))
+    {
+        // The lobby/session changed after the mismatch was queued. Never silently ignore it.
+        SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED","1");
+        TheGameEngine->setQuitting(TRUE);
+        return;
+    }
+    AsciiString logPath=TheGlobalData->getPath_UserData();
+    const bool regression=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
+    logPath.concat(regression?"checkpoint-result.txt":"private-recovery.txt");
+    FILE *log=fopen(logPath.str(),"a");
+    bool pass=false;
+    if(regression && privateTestRecoveryDone)
+    {
+        if(log) { fprintf(log,"NATIVE_CRC_MISMATCH_AFTER_RESUME frame=%u\n",TheGameLogic->getFrame()); fclose(log); }
+        TheGameEngine->setQuitting(TRUE);
+        return;
+    }
+    if(log)
+    {
+        const UnsignedInt frame=TheGameLogic->getFrame();
+        if(regression) fprintf(log,"NATIVE_CRC_MISMATCH_DETECTED frame=%u\nbefore frame=%u crc=%08X rng=%08X\n",frame,frame,TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC());
+        fprintf(log,"PRIVATE_LAN_CRC_MISMATCH frame=%u role=%s\n",frame,cfg.host?"host":"client"); fflush(log);
+        try
+        {
+            CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
+            pass=checkpointPeerRecovery(log,cfg.host?"host":"client",frame,TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC());
+        }
+        catch(...) { pass=false; }
+        fprintf(log,"%s\n",pass?"PRIVATE_LAN_RECOVERY_PASS":"PRIVATE_LAN_RECOVERY_FAILED");
+        if(regression) fprintf(log,"%s\n",pass?"LIVE_RECOVERY_PASS":"LIVE_RECOVERY_FAILED");
+        fclose(log);
+    }
+    if(regression)
+    {
+        privateTestRecoveryDone=true;
+        privateTestRecoveryPassed=pass;
+        return;
+    }
+    if(pass)
+        TheInGameUI->message(UnicodeString(L"Multiplayer mismatch recovered. Match resumed."));
+    else
+    {
+        // A failed restore may have partially changed client state. Do not resume.
+        SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED","1");
+        MessageBoxA(nullptr,"Private LAN recovery failed. See private-recovery.txt in the test user-data folder. The game will close to avoid continuing corrupted state.","Zero Hour - private recovery",MB_OK|MB_ICONERROR);
+        TheGameEngine->setQuitting(TRUE);
+    }
+}
+
 static void runCheckpointRoundTripProbe()
 {
     static bool attempted = false;
@@ -1251,7 +1468,7 @@ static void runCheckpointRoundTripProbe()
                     checkpointTrace(line);
                 }
             }
-            if (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_REQUESTED",nullptr,0)) return;
+            if (!privateTestRecoveryDone && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_REQUESTED",nullptr,0)) return;
             SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_REQUESTED",nullptr);
         }
         unsigned long followFrames = 0;
@@ -1263,7 +1480,7 @@ static void runCheckpointRoundTripProbe()
         }
         baseline = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_BASELINE", nullptr, 0) != 0;
         attempted = true;
-        FILE *result = fopen(resultPath.str(), "w");
+        FILE *result = fopen(resultPath.str(), privateTestRecoveryDone?"a":"w");
         if (!result) { TheGameEngine->setQuitting(TRUE); return; }
         if (!native && currentFrame != targetFrame)
         {
@@ -1272,7 +1489,7 @@ static void runCheckpointRoundTripProbe()
             TheGameEngine->setQuitting(TRUE);
             return;
         }
-        if (native) fprintf(result,"NATIVE_CRC_MISMATCH_DETECTED frame=%u\n",currentFrame);
+        if (native && !privateTestRecoveryDone) fprintf(result,"NATIVE_CRC_MISMATCH_DETECTED frame=%u\n",currentFrame);
         const UnsignedInt before = checkpointCRC("before");
         const UnsignedInt rngBefore = GetGameLogicRandomSeedCRC();
         fprintf(result, "before frame=%u crc=%08X rng=%08X\n",
@@ -1282,6 +1499,8 @@ static void runCheckpointRoundTripProbe()
         char peerRole[16];
         const DWORD peerLen = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PEER_ROLE",peerRole,sizeof(peerRole));
         bool pass = baseline;
+        if (privateTestRecoveryDone) pass=privateTestRecoveryPassed;
+        else
         if (!baseline && peerLen && peerLen < sizeof(peerRole))
         {
             try { pass = checkpointPeerRecovery(result,peerRole,currentFrame,before,rngBefore); }
@@ -1403,7 +1622,9 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-			runCheckpointRoundTripProbe();
+			runPrivateLanFaultProbe();
+            runPrivateLanRecovery();
+            runCheckpointRoundTripProbe();
 		}
 	}
 }

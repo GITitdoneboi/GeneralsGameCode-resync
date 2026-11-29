@@ -366,7 +366,10 @@ void Network::init()
 void Network::setSawCRCMismatch()
 {
 #if RTS_ZEROHOUR && defined(_WIN32)
-    // Experimental, headless-only private LAN regression. Defer the reload
+        // Real LAN matches use an explicitly configured authenticated recovery session.
+    extern bool requestPrivateLanRecovery();
+    if (requestPrivateLanRecovery()) return;
+// Experimental, headless-only private LAN regression. Defer the reload
     // until GameEngine's frame boundary; never reload from the command dispatcher.
     if (TheGlobalData->m_headless &&
         GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN",nullptr,0) &&

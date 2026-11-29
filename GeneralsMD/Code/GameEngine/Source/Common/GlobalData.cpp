@@ -1052,8 +1052,9 @@ GlobalData::GlobalData()
 
 	// Experimental checkpoint test: keep its saves and extracted maps isolated.
 	char resyncUserData[1024];
-	const DWORD resyncPathLen = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",
+	DWORD resyncPathLen = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",
 		resyncUserData, sizeof(resyncUserData));
+    if (!resyncPathLen) resyncPathLen = GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_USERDATA", resyncUserData, sizeof(resyncUserData));
 	if (resyncPathLen > 0 && resyncPathLen < sizeof(resyncUserData))
 	{
 		m_userDataDir = resyncUserData;

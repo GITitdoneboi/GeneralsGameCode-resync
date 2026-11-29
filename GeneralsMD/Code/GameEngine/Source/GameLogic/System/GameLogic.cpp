@@ -5047,8 +5047,7 @@ void GameLogic::xfer( Xfer *xfer )
 #else
 	const XferVersion ordinaryVersion = 11;
 #endif
-	    const bool checkpoint = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 &&
-        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0;
+	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN", nullptr, 0) != 0 || (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const XferVersion currentVersion = checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
