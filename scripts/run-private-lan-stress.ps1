@@ -32,8 +32,10 @@ Add-Case 'slow-guest-restore' 'quick' $multi @{Players=3;LateToken=$true;GuestRe
 Add-Case 'retry-3' 'quick' $multi @{Players=3;LateToken=$true;RepeatDecision='retry';FollowFrames=600}
 Add-Case 'split-outlier-abort' 'quick' $multi @{Players=3;LateToken=$true;RepeatDecision='abort';SecondFaultSlot=0;FollowFrames=600}
 Add-Case 'post-kick-third-recovery' 'quick' $multi @{Players=3;LateToken=$true;RepeatDecision='kick';PostKickFaultSlot=1;FollowFrames=1100}
+Add-Case 'drop-peer-before-ack' 'quick' $multi @{Players=3;LateToken=$true;GuestRestoreDelaySeconds=25;DropPeerAfterSnapshot=2;FollowFrames=300}
 Add-Case 'graphical-f8-2' 'quick' $multi @{Players=2;Graphical=$true;KeyFault=$true;LateToken=$true;FollowFrames=300}
 Add-Case 'graphical-kick-dialog' 'quick' $multi @{Players=3;Graphical=$true;KeyFault=$true;LateToken=$true;RepeatDecision='kick';ExerciseHostDialog=$true;FollowFrames=600}
+Add-Case 'graphical-kick-8' 'quick' $multi @{Players=8;Graphical=$true;KeyFault=$true;LateToken=$true;RepeatDecision='kick';RepeatSlot=1;ExerciseHostDialog=$true;FollowFrames=600;TimeoutSeconds=360}
 Add-Case 'lobby-identical-8' 'quick' $lobby @{Players=8}
 Add-Case 'lobby-different-exe-3' 'quick' $lobby @{Players=3;DifferentExe=$true}
 Add-Case 'lobby-different-ini-8' 'quick' $lobby @{Players=8;DifferentFile=$true}

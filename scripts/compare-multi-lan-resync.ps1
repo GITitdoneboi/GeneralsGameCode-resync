@@ -6,6 +6,7 @@ param(
   [ValidateRange(0,6)][int]$AIPlayers=0,
   [ValidateRange(60,7200)][int]$TimeoutSeconds=240,
   [ValidateRange(0,100000)][int]$ObjectIDGap=0,
+  [ValidateRange(0,7)][int]$DropPeerAfterSnapshot=0,
   [ValidateRange(0,60)][int]$HostRestoreDelaySeconds=0,
   [ValidateRange(0,60)][int]$GuestRestoreDelaySeconds=0,
   [ValidateRange(0,2147483647)][int]$Seed=0,
@@ -22,6 +23,7 @@ param(
   [switch]$ExerciseHostDialog
 )
 $ErrorActionPreference='Stop'
+if($DropPeerAfterSnapshot -and (!$LateToken -or $WrongToken -or $RepeatDecision -or $LoadOnlySnapshot -or $ObjectIDGap -or $GuestRestoreDelaySeconds -lt 5)){throw 'DropPeerAfterSnapshot requires an authenticated normal fault, and guest delay of at least five seconds.'}
 if($ObjectIDGap -and (!$LateToken -or $KeyFault -or $LoadOnlySnapshot -or $WrongToken -or $RepeatDecision)){throw 'ObjectIDGap requires a normal native fault with LateToken.'}
 if(($ExpectedLoadCRC -or $ExpectedLoadRNG) -and (!$LoadOnlySnapshot -or !$ExpectedLoadCRC -or !$ExpectedLoadRNG)){throw 'ExpectedLoadCRC and ExpectedLoadRNG require each other and LoadOnlySnapshot.'}
 if($LoadOnlySnapshot -and (!$LateToken -or $RepeatDecision -or $KeyFault -or $WrongToken -or $Frame -lt 21)){throw "Load-only requires LateToken, no alternate fault options and Frame >= 21."}
@@ -61,7 +63,7 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -75,7 +77,29 @@ try{
     $env:GENERALS_RESYNC_TEST_AI_PLAYERS="$AIPlayers"
     $env:GENERALS_RESYNC_TEST_LOAD_ONLY=if($LoadOnlySnapshot){(Resolve-Path -LiteralPath $LoadOnlySnapshot).Path}else{$null}
     $run=Join-Path $root ('build\multi-resync-tests\'+(Get-Date -Format 'yyyyMMdd-HHmmss')+"-$n-"+[Guid]::NewGuid().ToString('N').Substring(0,8))
-    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0);$listener.Start();$port=$listener.LocalEndpoint.Port;$listener.Stop()
+    # Game lockstep uses UDP while recovery uses TCP. Probe both protocols
+    # on the exact addresses, outside Windows' default dynamic port range.
+    $port=0
+    for($attempt=0;$attempt -lt 32 -and !$port;$attempt++){
+      $candidate=Get-Random -Minimum 20000 -Maximum 49000
+      $sockets=@()
+      try{
+        foreach($i in 0..($n-1)){
+          $address=[Net.IPAddress]::Parse("127.0.0.$($i+1)")
+          $udp=[Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Dgram,[Net.Sockets.ProtocolType]::Udp)
+          $sockets+=$udp
+          $udp.ExclusiveAddressUse=$true
+          $udp.Bind([Net.IPEndPoint]::new($address,$candidate))
+        }
+        $tcp=[Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Stream,[Net.Sockets.ProtocolType]::Tcp)
+        $sockets+=$tcp
+        $tcp.ExclusiveAddressUse=$true
+        $tcp.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,$candidate))
+        $port=$candidate
+      }catch [Net.Sockets.SocketException]{}finally{foreach($socket in $sockets){$socket.Dispose()}}
+    }
+    if(!$port){throw 'No available test UDP/TCP port'}
+    if($DropPeerAfterSnapshot -ge $n){throw 'DropPeerAfterSnapshot must identify a non-host peer in this run.'}
     $token=[Guid]::NewGuid().ToString('N')
     $env:GENERALS_RESYNC_TEST_FRAME="$Frame"
     $env:GENERALS_RESYNC_TEST_FOLLOW="$FollowFrames"
@@ -98,11 +122,13 @@ try{
     if($PostKickFaultSlot -and ($PostKickFaultSlot -ge $n -or $PostKickFaultSlot -eq $faultSlot)){throw 'Post-kick fault slot must be a surviving non-host player.'}
     $env:GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT=if($RepeatDecision){"$secondSlot"}else{$null}
     $env:GENERALS_RESYNC_TEST_POST_KICK_FAULT=if($PostKickFaultSlot){"$PostKickFaultSlot"}else{$null}
+    $finishSignal=Join-Path $run 'finish.signal'
+    $env:GENERALS_RESYNC_TEST_FINISH_SIGNAL=$finishSignal
     $env:GENERALS_RESYNC_TEST_PEER_PORT="$port"
     $env:GENERALS_RESYNC_TEST_PEER_TOKEN=$token
     $env:GENERALS_RESYNC_PRIVATE_PORT="$port"
     $procs=@()
-    Write-Host "Starting $n independent peers, $AIPlayers brutal AI, seed=$Seed, map=$Map, fault slot $faultSlot, graphical=$Graphical, logs=$run"
+    Write-Host "Starting $n independent peers, $AIPlayers brutal AI, seed=$Seed, map=$Map, fault slot $faultSlot, graphical=$Graphical, port=$port, logs=$run"
     try{
       for($i=0;$i -lt $n;$i++){
         $dir=Join-Path $run "slot$i"
@@ -118,6 +144,8 @@ try{
       $timer=[Diagnostics.Stopwatch]::StartNew()
       $keySent=$false
       $dialogClicked=$false
+      $peerDropped=$false
+      $finishSignalled=$false
       while(@($procs|Where-Object {!$_.HasExited}).Count){
         if($KeyFault -and !$keySent){
           $target=$procs[$faultSlot];$target.Refresh()
@@ -145,6 +173,30 @@ try{
             }
           }
         }
+        if($DropPeerAfterSnapshot -and !$peerDropped){
+          $faultPath=Join-Path $run "slot$DropPeerAfterSnapshot\checkpoint-result.txt"
+          if((Test-Path $faultPath) -and (Get-Content $faultPath -Raw) -match 'TEST_GUEST_RESTORE_DELAY_MS='){
+            $target=$procs[$DropPeerAfterSnapshot]
+            if($target.HasExited){throw 'Disconnect target already exited'}
+            Stop-Process -Id $target.Id -Force
+            $peerDropped=$true
+            Write-Host "TEST_PEER_DROPPED_BEFORE_ACK slot=$DropPeerAfterSnapshot"
+          }
+        }
+        if(!$finishSignalled){
+          $completed=0
+          for($j=0;$j -lt $n;$j++){
+            $logFile=Join-Path $run "slot$j\checkpoint-result.txt"
+            if((Test-Path $logFile) -and (Get-Content $logFile -Raw) -match 'FOLLOWUP_COMPLETE frame=|PRIVATE_LAN_REMOVED_BY_HOST'){
+              $completed++
+            }
+          }
+          if($completed -eq $n){
+            [IO.File]::WriteAllText($finishSignal,'complete')
+            $finishSignalled=$true
+            Write-Host "COORDINATED_TEST_FINISH peers=$n"
+          }
+        }
         if($timer.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw 'Multi-peer timeout.'}
         Start-Sleep -Milliseconds 250
       }
@@ -169,8 +221,20 @@ try{
           }
         }
       }
+      if($DropPeerAfterSnapshot){
+        if(!$peerDropped){throw 'Disconnect fixture did not terminate its target before ACK'}
+        for($i=0;$i -lt $n;$i++){
+          $l=$logs[$i]
+          if($l -match 'LIVE_HOST_RESUME|LIVE_CLIENT_RESUME|PRIVATE_LAN_ALL_READY|PRIVATE_LAN_RECOVERY_PASS'){throw "Peer $i resumed despite a missing authenticated ACK"}
+          if($i -ne $DropPeerAfterSnapshot -and $l -notmatch 'PRIVATE_LAN_RECOVERY_FAILED'){throw "Survivor $i did not fail closed"}
+        }
+        if($logs[$DropPeerAfterSnapshot] -notmatch 'LIVE_SNAPSHOT_RECEIVED'){throw 'Disconnect target did not receive snapshot'}
+        if($logs[0] -match "PRIVATE_LAN_ACK slot=$DropPeerAfterSnapshot\b"){throw 'Disconnect target acknowledged before failure'}
+        Write-Host "PEER_DROP_BEFORE_ACK_PASS players=$n target=$DropPeerAfterSnapshot"
+        continue
+      }
       if($LoadOnlySnapshot){
-          $logs|Write-Host
+        $logs|Write-Host
           foreach($l in $logs){if($l -notmatch 'LOAD_ONLY_PASS frame='){throw "Saved checkpoint failed load-only probe: $run"}}
           if(@($logs|Select-Object -Unique).Count -ne 1){throw "Load-only checksums differ: $run"}
           if($ExpectedLoadCRC -and ($logs[0] -notmatch "crc=$ExpectedLoadCRC rng=$ExpectedLoadRNG")){throw "Loaded checkpoint differs from authoritative CRC/RNG: $run"}

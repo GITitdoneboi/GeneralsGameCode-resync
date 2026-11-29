@@ -29,6 +29,7 @@
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"
+#include <typeinfo>
 #include "Common/file.h"
 #include "Common/FileSystem.h"
 #include "Common/GameEngine.h"
@@ -1653,6 +1654,7 @@ void GameState::gameStatePostProcessLoad()
 {
 
 	checkpointPostLoadPartitionTrace("pre-postprocess");
+    const bool profilePostProcess=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0)!=0;
     // post process each snapshot that registered with us
 	SnapshotListIterator it;
 	Snapshot *snapshot;
@@ -1666,11 +1668,19 @@ void GameState::gameStatePostProcessLoad()
 		++it;
 
 		// do processing
+        const DWORD postStarted=profilePostProcess?GetTickCount():0;
+        const char *postType=profilePostProcess?typeid(*snapshot).name():nullptr;
         try { snapshot->loadPostProcess(); }
         catch (...) {
             if(isCheckpointTest())fprintf(stderr,"RECOVERY_POSTPROCESS_FAILED index=%u gameLogic=%d\n",
                 (unsigned)std::distance(m_snapshotPostProcessList.begin(),it)-1,(int)(snapshot==TheGameLogic));
             throw;
+        }
+        if(profilePostProcess){
+            const DWORD elapsed=GetTickCount()-postStarted;
+            if(elapsed>=100)
+                fprintf(stderr,"RECOVERY_POSTPROCESS_TIMING index=%u type=%s ms=%lu\n",
+                    (unsigned)std::distance(m_snapshotPostProcessList.begin(),it)-1,postType,(unsigned long)elapsed);
         }
 
 	}

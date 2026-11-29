@@ -2128,6 +2128,21 @@ static void runCheckpointRoundTripProbe()
 {
     static bool attempted = false;
     static bool following = false;
+    static bool waitingForHarnessFinish = false;
+    static DWORD lastFinishPoll = 0;
+    if(waitingForHarnessFinish){
+        // The first peer to record the last required frame must not quit
+        // while other peers still need its lockstep transport messages.
+        const DWORD now=GetTickCount();
+        if(now-lastFinishPoll>=100){
+            lastFinishPoll=now;
+            char signal[1024]={};
+            const DWORD len=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FINISH_SIGNAL",signal,sizeof(signal));
+            if(!len || len>=sizeof(signal) || GetFileAttributesA(signal)!=INVALID_FILE_ATTRIBUTES)
+                TheGameEngine->setQuitting(TRUE);
+        }
+        return;
+    }
     static UnsignedInt lastFrame = 0;
     static UnsignedInt finalFrame = 0;
     static bool baseline = false;
@@ -2352,7 +2367,10 @@ static void runCheckpointRoundTripProbe()
             FILE *result = fopen(resultPath.str(),"a");
             if (result) { fprintf(result,"FOLLOWUP_COMPLETE frame=%u\n",(unsigned int)lastFrame); fclose(result); }
             following = false;
-            TheGameEngine->setQuitting(TRUE);
+            if(native && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FINISH_SIGNAL",nullptr,0))
+                waitingForHarnessFinish=true;
+            else
+                TheGameEngine->setQuitting(TRUE);
         }
     }
 }
