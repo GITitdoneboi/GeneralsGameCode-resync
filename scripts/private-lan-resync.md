@@ -18,13 +18,19 @@ Private-match CRC messages carry the original simulation sample frame, so peers 
 
 With recovery enabled, Start checks an authenticated SHA-256 manifest per human slot. It covers the running executable, engine loaded-INI checksum, effective virtual Data/INI files, Data/Scripts and Data/AI, the selected map and map-specific INI/SCB/Lua/XML files that are found. The file names and hashes, not file contents or absolute personal paths, are exchanged. A missing, extra or different file prevents start; up to three details per player appear in lobby chat and the host logs the full list in private-compatibility.txt. Every guest logs the host's displayed report. Old builds or a wrong session code may not respond and fail closed. If the roster/map changes or the check expires, Start verifies again. This conservative exact-byte comparison can reject harmless INI-only cosmetic or comment changes too. It does not prove that all possible simulation inputs are identical.
 
-The in-game recovery protocol reports RNG, objects/units/structures, player state, partition/pathfinding and AI differences relative to the host, and the first differing object ID where available. The same authenticated report is written to private-recovery.txt by each participant and displayed in game, before snapshot transfer. These are recovery-boundary observations, not proof of the first causal event or which player is responsible. An additional mismatch within 300 simulation frames after successful recovery halts rather than cycling snapshots. The rapid-repeat guard has not yet been tested with a second deliberate fault; an actual in-game removal is not implemented.
+The in-game recovery protocol reports RNG, objects/units/structures, player state, partition/pathfinding and AI differences relative to the host, and the first differing object ID where available. The same authenticated report is written to private-recovery.txt by each participant and displayed in game, before snapshot transfer. These are recovery-boundary observations, not proof of the first causal event or which player is responsible. A rapid additional mismatch within 300 simulation frames after successful recovery without a confirmed recurring sole outlier halts rather than cycling snapshots.
 
-## Host removal of a recurring mismatch outlier (planned)
+## Host removal of a recurring mismatch outlier
 
-Host-controlled manual removal is the default design. Track per-recovery fingerprints, identify a repeat *sole* outlier only when the other participants agree, display each peer's divergence and prior recovery history, and offer Retry, Remove selected player and resume, or End match. Never automatically blame the peer just because it differs from the host. A two-player disagreement or split consensus is ambiguous. Do not remove the host automatically.
+The host is offered a three-way Windows confirmation dialog if the same non-host slot is the sole checksum/RNG outlier on consecutive authenticated recovery checks with the same roster, and at least three humans are connected. The same peer must be the outlier; all other peers must agree with the host. This is evidence of divergence, not proof that the player caused the underlying issue. A host divergence or split consensus cannot be used to kick a guest. The choice is manual, not automatic:
 
-Removal must occur at the held simulation boundary: authenticate the host decision and proposed surviving roster, acknowledge it on every survivor, use the existing deterministic DisconnectManager/ConnectionManager player-exit path, distribute the same authoritative snapshot and verify post-removal state and roster, then release the survivors together. The removed client must leave the session; no commands from that slot may enter future frames. Any missing acknowledgement or mismatching final state must fail closed. Exercise 3-8 players, a repeat RNG fault, a player-state fault, host divergence, two outliers, target leaving during recovery, rejected host decision, and subsequent ordinary matches/recovery with the smaller roster. This work needs a separate protocol/UI implementation and tests.
+- Yes: remove the displayed player and resume with the survivors.
+- No: retry snapshot recovery with the original roster.
+- Cancel: stop the match rather than resume a divergent state.
+
+All players receive the authenticated action, exact current simulation frame, target slot and original/reduced roster masks, acknowledge the action, and wait for the authenticated commit. The removed peer is notified and quits; it receives no second snapshot. Survivors restore the same host snapshot, apply the stock disconnect handler locally at that frame, release the target's connection and future frame commands, reject late input from its slot and IP, and acknowledge the same new roster and restored CRC/RNG before resuming. Normal synchronized destroy-player semantics remove/transfer the departed player's assets. Slots are not renumbered, and later recovery can use the smaller roster. For subsequent recoveries after removal, the host also restores its own verified snapshot so reconstructed fog-of-war state is normalized on all survivors. During the connection barrier, the original reliable UDP transport continues relaying commands without advancing the paused simulation or triggering disconnect vote/timeouts.
+
+All current peers, including the target, must reach and authenticate the recovery handshake; this feature does not promise to recover from a crashed, unreachable, or intentionally uncooperative peer. Guests wait up to two minutes for the host decision. If a required acknowledgement or restore verification fails, the match stops. Use matching patch versions, and only with trusted friends on a private network. This feature has no automatic kick setting.
 
 ## Automated tests
 
@@ -37,6 +43,17 @@ Run these commands in PowerShell:
     & scripts/compare-multi-lan-resync.ps1 -Players 8 -WrongToken -LateToken
     & scripts/compare-multi-lan-resync.ps1 -Players @(5,8) -SplitCRC -LateToken -FollowFrames 300
 
+Kick and Resume regression (two real faults, same slot):
+
+    & scripts/compare-multi-lan-resync.ps1 -Players @(3,4,5,6,7,8) -LateToken -RepeatDecision kick -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 8 -LateToken -RepeatDecision kick -RepeatSlot 1 -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -Graphical -KeyFault -LateToken -RepeatDecision kick -ExerciseHostDialog -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -LateToken -RepeatDecision retry -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -LateToken -RepeatDecision abort -SecondFaultSlot 0 -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -LateToken -RepeatDecision kick -PostKickFaultSlot 1 -FollowFrames 1100
+
+The kick regression requires the target to receive no second snapshot or resume, all survivors to agree on the reduced roster, the target to be defeated and disconnected on every survivor, and at least 301 identical post-decision frames. The post-kick fault test exercises a later recovery using the reduced roster. The rendered dialog option exercises the actual Yes/No/Cancel host window rather than the test-only decision override.
+
 Real graphical lobby checks (staged runtime; test differences are confined to a separate fixture):
 
     & scripts/test-private-lan-compatibility.ps1 -Players 3
@@ -47,7 +64,7 @@ The lobby fixture drives actual LAN create, direct join, accept, compatibility c
 
 The fixture creates independent engines with distinct loopback addresses and an actual CRC mismatch. Each guest must load the identical snapshot, retain its existing network connection, reach the same frame, and match every checksum for 301 frames. The late-token option tests recovery enabled after initialization, like the GUI. KeyFault sends actual F8 messages to the graphical game's window. SplitCRC delays one peer's sampled CRC by five simulation frames and asserts that every peer observed the split. This exercises the timing race discovered in five-player graphical testing. The earlier two-peer rendered regression also tested player-state faults with 601 matching frames.
 
-Physical cross-machine LAN matches, repeated recovery during the same match, every map/mod and all possible mismatch causes remain unverified. Treat this as an experimental private-match build.
+Observed kick regressions passed for 3, 4, 5, 6, 7 and 8 independent game instances with 500 or more matching continuation frames; a middle-slot removal and the actual graphical host confirmation also passed. A third induced mismatch after removal recovered with two survivors and 659 further identical frames. These tests use local network loopback, not separate computers. Physical cross-machine LAN matches, every map/mod, all possible mismatch causes, and removal of an unreachable peer remain unverified. Treat this as an experimental private-match build.
 
 ## Packaging
 

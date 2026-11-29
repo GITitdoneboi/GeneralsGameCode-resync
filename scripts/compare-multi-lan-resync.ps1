@@ -4,9 +4,31 @@ param(
   [ValidateRange(1,10000)][int]$FollowFrames=300,
   [ValidateRange(1,100000)][int]$Frame=120,
   [string]$Map='Maps\Twilight Flame\Twilight Flame.map',
-  [switch]$Graphical,[switch]$FaultPlayer,[switch]$WrongToken,[switch]$KeyFault,[switch]$LateToken,[switch]$SplitCRC
+  [switch]$Graphical,[switch]$FaultPlayer,[switch]$WrongToken,[switch]$KeyFault,[switch]$LateToken,[switch]$SplitCRC,
+  [ValidateSet('kick','retry','abort')][string]$RepeatDecision,
+  [ValidateRange(1,7)][int]$RepeatSlot=0,
+  [ValidateRange(-1,7)][int]$SecondFaultSlot=-1,
+  [ValidateRange(1,7)][int]$PostKickFaultSlot=0,
+  [switch]$ExerciseHostDialog
 )
 $ErrorActionPreference='Stop'
+if($RepeatDecision -and (!$LateToken -or $WrongToken -or $FollowFrames -lt 600)){throw 'RepeatDecision requires -LateToken, valid tokens and at least 600 follow frames.'}
+if($RepeatSlot -and !$RepeatDecision){throw 'RepeatSlot requires RepeatDecision.'}
+if($SecondFaultSlot -ge 0 -and $RepeatDecision -ne 'abort'){throw 'A different second outlier is an abort test.'}
+if($PostKickFaultSlot -and ($RepeatDecision -ne 'kick' -or $FollowFrames -lt 1100)){throw 'PostKickFaultSlot requires kick and at least 1100 follow frames.'}
+if($ExerciseHostDialog -and (!$Graphical -or !$RepeatDecision)){throw 'ExerciseHostDialog requires Graphical and RepeatDecision.'}
+if($ExerciseHostDialog){
+  Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class RecoveryDialogTest {
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+}
+"@
+}
 if($KeyFault -and (!$Graphical -or $FaultPlayer)){throw '-KeyFault requires -Graphical and RNG fault.'}
 if($KeyFault){
   Add-Type @"
@@ -26,7 +48,7 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -44,12 +66,21 @@ try{
     $env:GENERALS_RESYNC_TEST_PRODUCTION_XFER=if($LateToken){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_FAULT_PLAYER=if($FaultPlayer){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_PLAYERS="$n"
-    $env:GENERALS_RESYNC_TEST_FAULT_SLOT="$($n-1)"
+    $faultSlot=if($RepeatSlot){$RepeatSlot}else{$n-1}
+    if($RepeatDecision -and ($n -lt 3 -or $faultSlot -ge $n)){throw 'Repeat removal requires at least 3 players and a valid non-host slot.'}
+    $env:GENERALS_RESYNC_TEST_FAULT_SLOT="$faultSlot"
+    $env:GENERALS_RESYNC_TEST_REPEAT=if($RepeatDecision){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_KICK_DECISION=if($RepeatDecision -and !$ExerciseHostDialog){$RepeatDecision}else{$null}
+    $secondSlot=if($SecondFaultSlot -ge 0){$SecondFaultSlot}else{$faultSlot}
+    if($secondSlot -ge $n){throw 'Invalid second fault slot'}
+    if($PostKickFaultSlot -and ($PostKickFaultSlot -ge $n -or $PostKickFaultSlot -eq $faultSlot)){throw 'Post-kick fault slot must be a surviving non-host player.'}
+    $env:GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT=if($RepeatDecision){"$secondSlot"}else{$null}
+    $env:GENERALS_RESYNC_TEST_POST_KICK_FAULT=if($PostKickFaultSlot){"$PostKickFaultSlot"}else{$null}
     $env:GENERALS_RESYNC_TEST_PEER_PORT="$port"
     $env:GENERALS_RESYNC_TEST_PEER_TOKEN=$token
     $env:GENERALS_RESYNC_PRIVATE_PORT="$port"
     $procs=@()
-    Write-Host "Starting $n independent peers, fault slot $($n-1), graphical=$Graphical, logs=$run"
+    Write-Host "Starting $n independent peers, fault slot $faultSlot, graphical=$Graphical, logs=$run"
     try{
       for($i=0;$i -lt $n;$i++){
         $dir=Join-Path $run "slot$i"
@@ -64,16 +95,31 @@ try{
       }
       $timer=[Diagnostics.Stopwatch]::StartNew()
       $keySent=$false
+      $dialogClicked=$false
       while(@($procs|Where-Object {!$_.HasExited}).Count){
         if($KeyFault -and !$keySent){
-          $target=$procs[$n-1];$target.Refresh()
-          $traceFile=Join-Path $run "slot$($n-1)\startup-trace.txt"
+          $target=$procs[$faultSlot];$target.Refresh()
+          $traceFile=Join-Path $run "slot$faultSlot\startup-trace.txt"
           if($target.MainWindowHandle -ne 0 -and (Test-Path $traceFile)){
             $line=(Get-Content $traceFile -Tail 5 | Where-Object {$_ -match 'frame=(\d+) inGame=1'} | Select-Object -Last 1)
             if($line -match 'frame=(\d+) inGame=1' -and [int]$Matches[1] -ge $Frame){
               if(![RecoveryKeyTest]::PostMessage($target.MainWindowHandle,0x100,[UIntPtr]::new([uint32]0x77),[IntPtr]::new([int]1))){throw 'F8 WM_KEYDOWN delivery failed'}
               [RecoveryKeyTest]::PostMessage($target.MainWindowHandle,0x101,[UIntPtr]::new([uint32]0x77),[IntPtr]::new([int]1))|Out-Null
-              $keySent=$true;Write-Host "F8 posted to graphical client slot $($n-1)"
+              $keySent=$true;Write-Host "F8 posted to graphical client slot $faultSlot"
+            }
+          }
+        }
+        if($ExerciseHostDialog -and !$dialogClicked){
+          $dialog=[RecoveryDialogTest]::FindWindow('#32770','Private LAN: repeated mismatch')
+          if($dialog -ne [IntPtr]::Zero){
+            [uint32]$owner=0
+            [void][RecoveryDialogTest]::GetWindowThreadProcessId($dialog,[ref]$owner)
+            if($owner -eq $procs[0].Id){
+              $id=if($RepeatDecision -eq 'kick'){6}elseif($RepeatDecision -eq 'retry'){7}else{2}
+              $button=[RecoveryDialogTest]::GetDlgItem($dialog,$id)
+              if($button -eq [IntPtr]::Zero){throw 'Expected host confirmation button not found'}
+              if(![RecoveryDialogTest]::PostMessage($dialog,0x111,[IntPtr]::new($id),$button)){throw 'Dialog button command failed'}
+              $dialogClicked=$true;Write-Host "HOST_CONFIRMATION_DIALOG_CLICKED action=$RepeatDecision"
             }
           }
         }
@@ -86,6 +132,66 @@ try{
         if(!(Test-Path $result)){throw "Slot $i never reached native mismatch; logs $run"}
         $logs+=Get-Content $result -Raw
       }
+      if($RepeatDecision){
+        $fault=Get-Content (Join-Path $run "slot$secondSlot\startup-trace.txt") -Raw
+        if($ExerciseHostDialog -and !$dialogClicked){throw "Actual dialog was not exercised"}
+        if($fault -notmatch 'NATIVE_REPEAT_FAULT_INJECTED frame=(\d+)'){throw 'Second actual fault missing'}
+        $secondFault=[int]$Matches[1]
+        $m=[regex]::Matches($logs[0],'NATIVE_CRC_MISMATCH_DETECTED frame=(\d+)')
+        $recoveries=if($PostKickFaultSlot){3}else{2}
+        if($m.Count -ne $recoveries){throw "Expected $recoveries native mismatch detections, got $($m.Count)"}
+        $first=[int]$m[0].Groups[1].Value;$second=[int]$m[1].Groups[1].Value
+        if($secondFault -le $first -or $second -le $secondFault -or $second-$first -ge 300){throw 'Second fault not within rapid-repeat window'}
+        $action=if($RepeatDecision -eq 'kick'){1}elseif($RepeatDecision -eq 'abort'){2}else{0}
+        if($logs[0] -notmatch "PRIVATE_LAN_DECISION action=$action target=.* frame=$second\b"){throw 'Host decision not recorded'}
+        if($RepeatDecision -eq 'abort'){
+            foreach($l in $logs){
+                if($l -notmatch 'PRIVATE_LAN_RECOVERY_FAILED' -or [regex]::Matches($l,'PRIVATE_LAN_RECOVERY_PASS').Count -ne 1){throw 'Abort did not fail closed on every peer'}
+            }
+            Write-Host "REPEAT_ABORT_PASS players=$n"
+            continue
+        }
+        $expectedMask=(1 -shl $n)-1
+        if($RepeatDecision -eq 'kick'){$expectedMask=$expectedMask -bxor (1 -shl $faultSlot)}
+        $maskHex='{0:X2}' -f $expectedMask
+        $ref=@(Get-Content (Join-Path $run 'slot0\checkpoint-frames.txt'))
+        $sha=(Get-FileHash (Join-Path $run 'slot0\Save\resync-host.sav')).Hash
+        $compareStart=$second
+        if($PostKickFaultSlot){
+          $compareStart=[int]$m[2].Groups[1].Value
+          $thirdFault=(Get-Content (Join-Path $run "slot$PostKickFaultSlot\startup-trace.txt") -Raw)
+          if($thirdFault -notmatch 'NATIVE_POST_KICK_FAULT_INJECTED frame=(\d+)'){throw 'Third actual fault not recorded'}
+          $thirdFaultFrame=[int]$Matches[1]
+          if($thirdFaultFrame -le $second+300 -or $compareStart -le $thirdFaultFrame){throw 'Third mismatch did not occur after the kick cooldown'}
+          if($logs[0] -notmatch "PRIVATE_LAN_DECISION action=0 target=-1 old_mask=$maskHex new_mask=$maskHex frame=$compareStart\b"){throw 'Third recovery did not use reduced roster'}
+        }
+        $post=@($ref|Where-Object {[int]($_.Split(' ')[0]) -ge $compareStart})
+        if($post.Count -lt 301){throw "Fewer than 301 post-decision frames: $($post.Count)"}
+        for($i=0;$i -lt $n;$i++){
+            $l=$logs[$i]
+            if($RepeatDecision -eq 'kick' -and $i -eq $faultSlot){
+                if($l -notmatch "PRIVATE_LAN_KICKED slot=$faultSlot frame=$second mask=$maskHex" -or
+                    $l -notmatch 'PRIVATE_LAN_REMOVED_BY_HOST' -or [regex]::Matches($l,'LIVE_CLIENT_RESUME').Count -ne 1 -or
+                    [regex]::Matches($l,'LIVE_SNAPSHOT_RECEIVED').Count -ne 1){throw 'Removed peer did not exit before the second snapshot'}
+                continue
+            }
+            if([regex]::Matches($l,'PRIVATE_LAN_RECOVERY_PASS').Count -ne $recoveries -or $l -notmatch 'FOLLOWUP_COMPLETE'){throw "Survivor $i did not resume twice"}
+            if($RepeatDecision -eq 'kick' -and ($l -notmatch "PRIVATE_LAN_KICK_REMOVED slot=$faultSlot mask=$maskHex" -or
+                $l -notmatch 'PRIVATE_LAN_KICK_RESUME')){throw "Survivor $i missing synchronized kick"}
+            if($RepeatDecision -eq 'kick'){
+                $audit=Get-Content (Join-Path $run "slot$i\startup-trace.txt") -Raw
+                if($audit -notmatch "NATIVE_KICK_AUDIT frame=\d+ slot=$faultSlot dead=1 connected=0"){throw "Slot $i did not verify defeated/disconnected player"}
+            }
+            if($i){
+                if((Get-FileHash (Join-Path $run "slot$i\resync-received.sav")).Hash -ne $sha){throw "Survivor $i received a different second snapshot"}
+                $trace=@(Get-Content (Join-Path $run "slot$i\checkpoint-frames.txt")|Where-Object {[int]($_.Split(' ')[0]) -ge $compareStart})
+                if($trace.Count -ne $post.Count){throw "Survivor $i post-decision trace length differs"}
+                for($f=0;$f -lt $post.Count;$f++){if($trace[$f] -ne $post[$f]){throw "Survivor $i diverged: host=$($post[$f]) peer=$($trace[$f])"}}
+            }
+        }
+        Write-Host "REPEAT_$($RepeatDecision.ToUpperInvariant())_PASS players=$n target=$faultSlot mask=$maskHex post_decision_matching_frames=$($post.Count) frames=$compareStart-$($compareStart+$post.Count-1) recoveries=$recoveries"
+        continue
+      }
       if($WrongToken){
         foreach($l in $logs){if($l -notmatch 'PRIVATE_LAN_RECOVERY_FAILED' -or $l -match 'LIVE_SNAPSHOT_SENT|LIVE_SNAPSHOT_RECEIVED|LIVE_HOST_RESUME|LIVE_CLIENT_RESUME'){throw 'Failed closed authentication check did not pass.'}}
         Write-Host "MULTI_AUTH_REJECTION_PASS players=$n"
@@ -96,7 +202,7 @@ try{
       $detected=[int]$Matches[1]
       if($detected -le $Frame){throw 'Mismatch preceded fault'}
       if($h -notmatch "PRIVATE_LAN_ALL_AUTHENTICATED peers=$($n-1)\b" -or $h -notmatch "PRIVATE_LAN_ALL_READY peers=$($n-1) frame=$detected\b"){throw 'Missing authenticated multi-peer barrier'}
-      $fault=Get-Content (Join-Path $run "slot$($n-1)\startup-trace.txt") -Raw
+      $fault=Get-Content (Join-Path $run "slot$faultSlot\startup-trace.txt") -Raw
       if($KeyFault){
         if(!$keySent -or $fault -notmatch 'NATIVE_FAULT_INJECTED frame=(\d+).*source=F8'){throw 'Missing F8 fault trace'}
         if([int]$Matches[1] -ge $detected){throw 'F8 fault did not precede native mismatch'}

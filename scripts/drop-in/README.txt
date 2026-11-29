@@ -29,20 +29,23 @@ mismatch. Do not press F8 on the host. A mismatch triggers recovery automaticall
 when all players have opted in. Expect a short pause and recovery notification,
 then "Multiplayer mismatch recovered. Match resumed." Continue playing and check
 private-recovery.txt on every PC, including the reported divergent state category.
-A rapid repeat mismatch stops the match rather than endlessly restoring it.
-Host removal of a recurring outlier is planned, not implemented in this build.
+If the same non-host player is the sole outlier on two consecutive authenticated
+recovery checks (3 or more humans), the host sees a confirmation:
+  YES = remove that player and resume, NO = retry, CANCEL = end the match.
+The removed player exits, and the remaining players restore the host state and
+continue with the smaller roster. A rapid repeat without a clear recurring
+outlier ends the match safely. All peers must reach the recovery handshake.
 If the recovery fails, stop the test and share
 the logs. To play without injected faults, simply do not press F8.
 Recovery is OFF on a fresh launch; verify all players opt in before each match.
 
-The previous recovery version passed automated independent loopback 3-8 player recovery, with 301
-matching frames after the fault on every peer. Graphical 3 and 8 player F8
-tests also passed. Earlier two-player rendered RNG and player-state faults
-passed. This revision passed 3- and 8-player diagnostic recovery regressions;
-a three-player GUI lobby passed matching files, and three- and eight-player
-lobbies detected deliberately incompatible files and blocked start. Physical PCs,
-rapid repeated mismatches, every map/mod and all
-possible mismatch causes are not yet verified.
+This version passed 3-8 independent multiplayer loopback kick-and-resume
+tests, with at least 500 matching continuation frames after removal, including
+a middle-slot removal and the real graphical host confirmation. A further
+deliberate mismatch after removal recovered with two survivors and 659
+identical continuation frames. Previous recovery and file compatibility
+regressions passed on 3-8 simulated LAN peers. Physical PCs, every map/mod
+and all possible mismatch causes are not yet verified.
 This is experimental, for trusted private LAN matches only. The recovery
 snapshot is authenticated, not encrypted. Do not use for public/online games.
 Players must have distinct private LAN IPv4 addresses and remain connected.
@@ -51,5 +54,5 @@ This patch contains the modified GPL game executable and the redistributable
 winpthreads runtime. No original game assets or Microsoft SDK DLL are included.
 The corresponding modified source is in source.zip; dependencies and build
 configuration are identified by the source repository's build scripts.
-Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/host-resync
+Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/kick-resume
 See LICENSE.md and LICENSE-winpthreads.txt.
