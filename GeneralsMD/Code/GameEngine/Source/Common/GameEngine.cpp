@@ -2082,6 +2082,34 @@ static void runCheckpointRoundTripProbe()
     }
     if (!attempted)
     {
+        // Test-only: replay an existing authoritative snapshot immediately,
+        // without waiting for a long match to reach the fault frame again.
+        char loadOnly[1024]={};
+        DWORD loadOnlyLen=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOAD_ONLY",loadOnly,sizeof(loadOnly));
+        if(native && loadOnlyLen && loadOnlyLen<sizeof(loadOnly) && currentFrame>=20){
+            attempted=true;
+            FILE *result=fopen(resultPath.str(),"w");
+            if(result){
+                SaveCode loaded=SC_ERROR;
+                NetworkInterface *originalNetwork=TheNetwork;
+                SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1");
+                SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");
+                try{
+                    AvailableGameInfo info;
+                    info.filename=loadOnly; info.next=nullptr; info.prev=nullptr;
+                    TheGameState->getSaveGameInfoFromFile(info.filename,&info.saveGameInfo);
+                    loaded=TheGameState->loadGame(info);
+                }catch(...){loaded=SC_ERROR;}
+                SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);
+                SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);
+                if(loaded==SC_OK && originalNetwork==TheNetwork){
+                    fprintf(result,"LOAD_ONLY_PASS frame=%u crc=%08X rng=%08X\n",TheGameLogic->getFrame(),checkpointCRC("after-live-load"),GetGameLogicRandomSeedCRC());
+                }else fprintf(result,"LOAD_ONLY_FAILED code=%d\n",(int)loaded);
+                fclose(result);
+            }
+            TheGameEngine->setQuitting(TRUE);
+            return;
+        }
         char *end = nullptr;
         const unsigned long targetFrame = strtoul(frameText, &end, 10);
         if (*end != 0 || targetFrame == 0 || currentFrame < targetFrame) return;
@@ -2268,7 +2296,12 @@ static void runPrivateLanGuiSmoke()
     }
     if(stage==0 && main && !TheWindowManager->isHidden(main))
     {
-        if(compatTest)TheWritableGlobalData->m_defaultIP=0x7f000001u+testSlot;
+        if(compatTest){
+            TheWritableGlobalData->m_defaultIP=0x7f000001u+testSlot;
+            char cameraHeight[40];
+            snprintf(cameraHeight,sizeof(cameraHeight),"%.1f",TheGlobalData->m_maxCameraHeight);
+            testWrite("compat-camera-height.txt",cameraHeight);
+        }
         GameWindow *button=TheWindowManager->winGetWindowFromId(main,TheNameKeyGenerator->nameToKey("MainMenu.wnd:ButtonMultiplayer"));
         if(!button) return;
         TheWindowManager->winSendSystemMsg(main,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());

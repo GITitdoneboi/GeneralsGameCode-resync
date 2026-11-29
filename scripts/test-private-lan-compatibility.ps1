@@ -1,6 +1,7 @@
 [CmdletBinding()]
-param([ValidateRange(2,8)][int]$Players=3,[switch]$DifferentExe,[switch]$DifferentFile)
+param([ValidateRange(2,8)][int]$Players=3,[switch]$DifferentExe,[switch]$DifferentFile,[ValidateRange(0,1000)][int]$SameCameraHeight=0)
 $ErrorActionPreference='Stop'
+if($SameCameraHeight -and ($DifferentFile -or $DifferentExe)){throw 'Camera fixture requires identical data and executables'}
 $root=Split-Path $PSScriptRoot -Parent
 $runtime=Join-Path $root 'build\graphical-runtime'
 $exe=Join-Path $runtime 'generalszh-compat-test.exe'
@@ -13,7 +14,7 @@ if($DifferentExe){
   Copy-Item $exe $otherExe -Force
   $f=[IO.File]::Open($otherExe,[IO.FileMode]::Append);$f.WriteByte(42);$f.Dispose()
 }
-if($DifferentFile){
+if($DifferentFile -or $SameCameraHeight){
   $otherRuntime=Join-Path $run 'alternate-runtime';New-Item -ItemType Directory $otherRuntime|Out-Null
   foreach($entry in Get-ChildItem $runtime){
     if($entry.Name -eq 'Data'){continue}
@@ -28,9 +29,16 @@ if($DifferentFile){
     elseif($entry.PSIsContainer){New-Item -ItemType Junction -Path $target -Target $entry.FullName|Out-Null}
     else{New-Item -ItemType HardLink -Path $target -Target $entry.FullName|Out-Null}
   }
-  $ini=Join-Path $data 'INI\Weapon';New-Item -ItemType Directory $ini -Force|Out-Null
-  Set-Content (Join-Path $ini 'ZZPrivateCompatibilityTest.ini') '; compatibility fixture' -Encoding ascii
+  if($DifferentFile){
+    $ini=Join-Path $data 'INI\Weapon';New-Item -ItemType Directory $ini -Force|Out-Null
+    Set-Content (Join-Path $ini 'ZZPrivateCompatibilityTest.ini') '; compatibility fixture' -Encoding ascii
+  }
   $otherExe=Join-Path $otherRuntime (Split-Path $otherExe -Leaf)
+  if($SameCameraHeight){
+    python (Join-Path $PSScriptRoot 'prepare-custom-camera-fixture.py') (Join-Path $runtime 'INIZH.big') (Join-Path $data 'INI\GameData.ini') $SameCameraHeight
+    if($LASTEXITCODE -ne 0){throw 'Could not prepare custom camera fixture'}
+    $runtime=$otherRuntime;$exe=$otherExe
+  }
 }
 $env:GENERALS_RESYNC_TEST_COMPAT_LOBBY='1'
 $env:GENERALS_RESYNC_TEST_GRAPHICAL='1'
@@ -68,6 +76,11 @@ try{
     $report=Get-Content (Join-Path $run "slot$i\private-compatibility.txt") -Raw
     if($DifferentExe -and $report -notmatch '@executable'){throw "Slot $i missing executable diagnosis"}
     if($DifferentFile -and $report -notmatch 'zzprivatecompatibilitytest.ini'){throw "Slot $i missing differing file diagnosis"}
+    if($SameCameraHeight){
+      $height=(Get-Content (Join-Path $run "slot$i\compat-camera-height.txt") -Raw).Trim()
+      if([double]$height -ne $SameCameraHeight){throw "Slot $i did not load requested camera height: $height"}
+      Write-Host "Slot $i loaded MaxCameraHeight=$height"
+    }
     if($report -notmatch $(if($expected -eq 'COMPAT_PASS'){'All players compatible'}else{'Compatibility failed'})){throw "Slot $i missing final result"}
   }
   Write-Host "$actual players=$Players"

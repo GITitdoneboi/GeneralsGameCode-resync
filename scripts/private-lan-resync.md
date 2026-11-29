@@ -44,6 +44,20 @@ The extended harness can fill unused lobby slots with actual brutal AI players. 
 
 The initial active-game fixture (Twilight Flame, three human peers and five brutal AI opponents) reproduced a checkpoint save rejection with four live AI groups. After group serialization, it reproduced mismatched weapon availability on three construction dozers. Both defects were corrected: the same scenario recovered at frame 1506 with 258 objects at fault injection, identical snapshot bytes on the guests, and 601 matching frame-by-frame CRC/RNG values through frame 2106. This is more demanding than the earlier idle-human fixtures, not yet proof of reliable recovery in every long match.
 
+The deeper fixture at frame 3606 exposed two more independent restore errors. Two ChinaStandardMine objects were created again by upgrade behavior during loading, adding 14 unexpected update modules (2517 saved versus 2531 rebuilt). Recovery now suppresses mine generation while the authoritative snapshot is being loaded, retaining the strict heap membership/order check. The stock partition refresh also consumed three queued undo-shroud reveals at the restore frame. The checkpoint-only rebuild now preserves the saved queue and lets the next natural simulation update process it.
+
+For reproducible debugging, the harness supports a load-only probe of a frozen snapshot without replaying the entire match. Supply both expected checksum values from the original host to verify it rather than only comparing the independently loaded peers. Example for the recorded frame-3606 fixture:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 5 -LateToken -LoadOnlySnapshot <snapshot> -ExpectedLoadCRC D1BCE228 -ExpectedLoadRNG 5171C4E9 -TimeoutSeconds 120
+
+The original snapshot had failed to load. With the two fixes, three independent peers loaded it at frame 3606, all 334 object diagnostics matched, and the original host CRC D1BCE228 and RNG 5171C4E9 were restored exactly. A load-only test does not prove subsequent simulation remains deterministic.
+
+The compatibility fixture also verifies a shared custom camera configuration without editing installed game files:
+
+    & scripts/test-private-lan-compatibility.ps1 -Players 3 -SameCameraHeight 600
+
+All three actual graphical lobby clients parsed MaxCameraHeight=600.0 (rather than original 310.0) and passed the authenticated compatibility check. The fixture extracts the installed INIZH.big GameData.ini locally and changes only the maximum camera height in a temporary runtime; no game data is committed. This confirms that matching custom configurations are allowed, not that different configuration files or all mods are safe.
+
 ## Automated tests
 
 From the source tree, stage legally installed game data in build/runtime (headless) and build/graphical-runtime (rendered). Use the GNU Windows build in build/resync/GeneralsMD/generalszh.exe. The headless D3DX8 test guard is not suitable for gameplay; rendered tests need the original verified Microsoft SDK DLL locally.

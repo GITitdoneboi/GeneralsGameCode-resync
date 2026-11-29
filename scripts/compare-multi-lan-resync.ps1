@@ -5,6 +5,9 @@ param(
   [ValidateRange(1,100000)][int]$Frame=120,
   [ValidateRange(0,6)][int]$AIPlayers=0,
   [ValidateRange(60,7200)][int]$TimeoutSeconds=240,
+  [string]$LoadOnlySnapshot,
+  [ValidatePattern('^[0-9A-Fa-f]{8}$')][string]$ExpectedLoadCRC,
+  [ValidatePattern('^[0-9A-Fa-f]{8}$')][string]$ExpectedLoadRNG,
   [string]$Map='Maps\Twilight Flame\Twilight Flame.map',
   [switch]$Graphical,[switch]$FaultPlayer,[switch]$WrongToken,[switch]$KeyFault,[switch]$LateToken,[switch]$SplitCRC,
   [ValidateSet('kick','retry','abort')][string]$RepeatDecision,
@@ -14,6 +17,8 @@ param(
   [switch]$ExerciseHostDialog
 )
 $ErrorActionPreference='Stop'
+if(($ExpectedLoadCRC -or $ExpectedLoadRNG) -and (!$LoadOnlySnapshot -or !$ExpectedLoadCRC -or !$ExpectedLoadRNG)){throw 'ExpectedLoadCRC and ExpectedLoadRNG require each other and LoadOnlySnapshot.'}
+if($LoadOnlySnapshot -and (!$LateToken -or $RepeatDecision -or $KeyFault -or $WrongToken -or $Frame -lt 21)){throw "Load-only requires LateToken, no alternate fault options and Frame >= 21."}
 if($RepeatDecision -and (!$LateToken -or $WrongToken -or $FollowFrames -lt 600)){throw 'RepeatDecision requires -LateToken, valid tokens and at least 600 follow frames.'}
 if($RepeatSlot -and !$RepeatDecision){throw 'RepeatSlot requires RepeatDecision.'}
 if($SecondFaultSlot -ge 0 -and $RepeatDecision -ne 'abort'){throw 'A different second outlier is an abort test.'}
@@ -50,12 +55,13 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
     if($n+$AIPlayers -gt 8){throw "Too many total players: $n humans + $AIPlayers AI"}
     $env:GENERALS_RESYNC_TEST_AI_PLAYERS="$AIPlayers"
+    $env:GENERALS_RESYNC_TEST_LOAD_ONLY=if($LoadOnlySnapshot){(Resolve-Path -LiteralPath $LoadOnlySnapshot).Path}else{$null}
     $run=Join-Path $root ('build\multi-resync-tests\'+(Get-Date -Format 'yyyyMMdd-HHmmss')+"-$n-"+[Guid]::NewGuid().ToString('N').Substring(0,8))
     $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0);$listener.Start();$port=$listener.LocalEndpoint.Port;$listener.Stop()
     $token=[Guid]::NewGuid().ToString('N')
@@ -135,6 +141,14 @@ try{
         $result=Join-Path $run "slot$i\checkpoint-result.txt"
         if(!(Test-Path $result)){throw "Slot $i never reached native mismatch; logs $run"}
         $logs+=Get-Content $result -Raw
+      }
+      if($LoadOnlySnapshot){
+          $logs|Write-Host
+          foreach($l in $logs){if($l -notmatch 'LOAD_ONLY_PASS frame='){throw "Saved checkpoint failed load-only probe: $run"}}
+          if(@($logs|Select-Object -Unique).Count -ne 1){throw "Load-only checksums differ: $run"}
+          if($ExpectedLoadCRC -and ($logs[0] -notmatch "crc=$ExpectedLoadCRC rng=$ExpectedLoadRNG")){throw "Loaded checkpoint differs from authoritative CRC/RNG: $run"}
+          Write-Host "LOAD_ONLY_MATCH players=$n ai=$AIPlayers authoritativeVerified=$([bool]$ExpectedLoadCRC)"
+          continue
       }
       if($LateToken -and !$WrongToken){
         foreach($l in $logs){

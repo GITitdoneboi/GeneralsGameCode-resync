@@ -5583,33 +5583,37 @@ void GameLogic::loadPostProcess()
     if (checkpointUpdateOrderPending)
     {
         checkpointUpdateOrderPending = false;
-        if (checkpointUpdateOrder.size() != m_sleepyUpdates.size())
+        if (checkpointUpdateOrder.size() != m_sleepyUpdates.size()){
+            fprintf(stderr,"RECOVERY_HEAP_SIZE saved=%u rebuilt=%u\n",(unsigned)checkpointUpdateOrder.size(),(unsigned)m_sleepyUpdates.size());
             throw SC_INVALID_DATA;
+        }
         std::vector<UpdateModulePtr> restored;
         restored.reserve(checkpointUpdateOrder.size());
         std::vector<bool> seen(m_sleepyUpdates.size(), false);
         for (const CheckpointUpdateEntry &entry : checkpointUpdateOrder)
         {
             Object *owner = findObjectByID(entry.owner);
-            if (!owner) throw SC_INVALID_DATA;
+            if (!owner){fprintf(stderr,"RECOVERY_HEAP_OWNER id=%u\n",(unsigned)entry.owner);throw SC_INVALID_DATA;}
             BehaviorModule **module = owner->getBehaviorModules();
             UnsignedInt i = 0;
             while (*module && i < entry.moduleIndex) { ++module; ++i; }
-            if (!*module) throw SC_INVALID_DATA;
+            if (!*module){fprintf(stderr,"RECOVERY_HEAP_MODULE owner=%u module=%u\n",(unsigned)entry.owner,entry.moduleIndex);throw SC_INVALID_DATA;}
 #ifdef DIRECT_UPDATEMODULE_ACCESS
             UpdateModulePtr update = (UpdateModulePtr)((*module)->getUpdate());
 #else
             UpdateModulePtr update = (*module)->getUpdate();
 #endif
-            if (!update) throw SC_INVALID_DATA;
+            if (!update){fprintf(stderr,"RECOVERY_HEAP_TYPE owner=%u module=%u\n",(unsigned)entry.owner,entry.moduleIndex);throw SC_INVALID_DATA;}
             int oldIndex = update->friend_getIndexInLogic();
             if (oldIndex < 0 || (size_t)oldIndex >= seen.size() || seen[oldIndex] ||
-                m_sleepyUpdates[oldIndex] != update) throw SC_INVALID_DATA;
+                m_sleepyUpdates[oldIndex] != update){fprintf(stderr,"RECOVERY_HEAP_INDEX owner=%u module=%u old=%d\n",(unsigned)entry.owner,entry.moduleIndex,oldIndex);throw SC_INVALID_DATA;}
             seen[oldIndex] = true;
             update->friend_setNextCallFrame(entry.priority >> 2);
-            if (update->friend_getPriority() != entry.priority) throw SC_INVALID_DATA;
-            if (!restored.empty() && isLowerPriority(restored[(restored.size()-1)/2], update))
+            if (update->friend_getPriority() != entry.priority){fprintf(stderr,"RECOVERY_HEAP_PRIORITY owner=%u module=%u saved=%u actual=%u\n",(unsigned)entry.owner,entry.moduleIndex,entry.priority,update->friend_getPriority());throw SC_INVALID_DATA;}
+            if (!restored.empty() && isLowerPriority(restored[(restored.size()-1)/2], update)){
+                fprintf(stderr,"RECOVERY_HEAP_ORDER owner=%u module=%u pos=%u saved=%u parent=%u\n",(unsigned)entry.owner,entry.moduleIndex,(unsigned)restored.size(),entry.priority,restored[(restored.size()-1)/2]->friend_getPriority());
                 throw SC_INVALID_DATA;
+            }
             restored.push_back(update);
         }
         m_sleepyUpdates.swap(restored);

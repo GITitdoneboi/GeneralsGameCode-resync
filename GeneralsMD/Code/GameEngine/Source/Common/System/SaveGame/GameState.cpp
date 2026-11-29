@@ -1666,7 +1666,12 @@ void GameState::gameStatePostProcessLoad()
 		++it;
 
 		// do processing
-		snapshot->loadPostProcess();
+        try { snapshot->loadPostProcess(); }
+        catch (...) {
+            if(isCheckpointTest())fprintf(stderr,"RECOVERY_POSTPROCESS_FAILED index=%u gameLogic=%d\n",
+                (unsigned)std::distance(m_snapshotPostProcessList.begin(),it)-1,(int)(snapshot==TheGameLogic));
+            throw;
+        }
 
 	}
 

@@ -31,6 +31,7 @@
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #define DEFINE_SLOWDEATHPHASE_NAMES
+#include <windows.h>
 
 #include "Common/GlobalData.h"
 #include "Common/Thing.h"
@@ -371,6 +372,12 @@ void GenerateMinefieldBehavior::placeMinesInFootprint(const GeometryInfo& geom, 
 //-------------------------------------------------------------------------------------------------
 void GenerateMinefieldBehavior::placeMines()
 {
+    // Creating objects while replaying the authoritative snapshot duplicates mines
+    // that are already represented by saved objects and changes the update heap.
+    // Saved behavior state and mine IDs are restored by xfer().
+    if (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0))
+        return;
+
 	if (m_generated)
 		return;
 

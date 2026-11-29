@@ -2816,7 +2816,10 @@ void PartitionManager::update()
 #endif
 		TheContactList = nullptr;
 
-		processPendingUndoShroudRevealQueue();
+        // Recovery rebuilds spatial membership without advancing the simulation.
+        // Leave timed shroud changes at the authoritative frame until real update.
+        if (!GetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr, 0))
+            processPendingUndoShroudRevealQueue();
 	}
 
 #if defined(RTS_DEBUG)
