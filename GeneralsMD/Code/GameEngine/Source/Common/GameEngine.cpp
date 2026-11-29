@@ -1451,10 +1451,10 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     bool ok=fread(data.data(),1,data.size(),file)==data.size(); fclose(file);
     if(!ok) return false;
     CRC check; check.computeCRC(data.data(),(Int)data.size());
-    // Once the roster has changed, normalize transient partition state by
-    // having the host restore its own checkpoint as well. The snapshot is
-    // still authoritative, and the same validation gates apply to every peer.
-    if(privateLastKickFrame)
+    // Every participant, including the host, must go through the same restore
+    // path. The authoritative snapshot can reproduce the checksummed state while
+    // rebuilding transient caches that are not checksummed (and affect the next
+    // update). Retain the original network and verify frame, roster, CRC and RNG.
     {
         AvailableGameInfo info;
         info.filename=path;

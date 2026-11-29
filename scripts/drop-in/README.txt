@@ -44,8 +44,14 @@ tests, with at least 500 matching continuation frames after removal, including
 a middle-slot removal and the real graphical host confirmation. A further
 deliberate mismatch after removal recovered with two survivors and 659
 identical continuation frames. Previous recovery and file compatibility
-regressions passed on 3-8 simulated LAN peers. Physical PCs, every map/mod
-and all possible mismatch causes are not yet verified.
+regressions passed on 3-8 simulated LAN peers. The later active-game tests recovered a match with three human instances
+and five brutal AI opponents (329 objects at fault injection), with 1201
+matching CRC/RNG frames after the recovery at frame 3606. The host now
+also reloads its verified authoritative snapshot. A graphical F8 / kick
+regression passed afterward with 502 matching frames. A shared custom
+GameData.ini MaxCameraHeight of 600.0 was accepted by all three graphical
+lobby clients. Physical PCs, very long matches, every map/mod and all
+possible mismatch causes are not yet verified.
 This is experimental, for trusted private LAN matches only. The recovery
 snapshot is authenticated, not encrypted. Do not use for public/online games.
 Players must have distinct private LAN IPv4 addresses and remain connected.
@@ -54,5 +60,5 @@ This patch contains the modified GPL game executable and the redistributable
 winpthreads runtime. No original game assets or Microsoft SDK DLL are included.
 The corresponding modified source is in source.zip; dependencies and build
 configuration are identified by the source repository's build scripts.
-Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/kick-resume
+Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/late-game-recovery
 See LICENSE.md and LICENSE-winpthreads.txt.
