@@ -750,6 +750,10 @@ void GameEngine::init()
                     const bool host = strcmp(role,"host")==0;
                     const int count=playerText[0]?atoi(playerText):2;
                     const int local=slotText[0]?atoi(slotText):(host?0:1);
+                    char aiText[16]={};
+                    GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AI_PLAYERS",aiText,sizeof(aiText));
+                    const int aiCount=atoi(aiText);
+                    if(aiCount<0 || aiCount>MAX_SLOTS-count) throw 1;
                     const unsigned int port = strtoul(portText,nullptr,10);
                     if (!port || port>65535 || TheNetwork || TheLAN ||
                         count<2 || count>MAX_SLOTS || local<0 || local>=count || host!=(local==0)) throw 1;
@@ -768,10 +772,15 @@ void GameEngine::init()
                     for (int i=0; i<MAX_SLOTS; ++i)
                     {
                         LANGameSlot *slot = game->getLANSlot(i);
-                        if (i>=count) { slot->setState(SLOT_CLOSED); continue; }
-                        UnicodeString name; name.format(L"Recovery%d",i);
-                        slot->setState(SLOT_PLAYER,name,ips[i]);
-                        slot->setPort(port);
+                        if (i>=count+aiCount) { slot->setState(SLOT_CLOSED); continue; }
+                        if(i>=count)
+                            slot->setState(SLOT_BRUTAL_AI);
+                        else
+                        {
+                            UnicodeString name; name.format(L"Recovery%d",i);
+                            slot->setState(SLOT_PLAYER,name,ips[i]);
+                            slot->setPort(port);
+                        }
                         slot->setColor(i);
                         slot->setPlayerTemplate(PLAYERTEMPLATE_RANDOM);
                         slot->setStartPos(i+1);
@@ -1428,8 +1437,10 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     if(kicked>0){peers[kicked].close();--accepted;}
 
     const SaveResult saved=TheGameState->saveGame("resync-host.sav",UnicodeString(L"Live peer checkpoint"),SAVE_FILE_TYPE_NORMAL);
+    const UnsignedInt savedCRC=TheGameLogic->getCRC(CRC_RECALC),savedRNG=GetGameLogicRandomSeedCRC();
+    fprintf(log,"PRIVATE_LAN_SAVE_RESULT code=%d frame=%u crc=%08X rng=%08X\n",(int)saved.saveCode,TheGameLogic->getFrame(),savedCRC,savedRNG);fflush(log);
     if(saved.saveCode!=SC_OK || TheGameLogic->getFrame()!=frame ||
-       TheGameLogic->getCRC(CRC_RECALC)!=crc || GetGameLogicRandomSeedCRC()!=rng) return false;
+       savedCRC!=crc || savedRNG!=rng) return false;
     AsciiString path=TheGameState->getSaveGamePathForRead(saved.filename);
     FILE *file=fopen(path.str(),"rb");
     if(!file) return false;
@@ -1736,9 +1747,47 @@ struct PrivateCRCSample
 };
 static std::map<UnsignedInt,PrivateCRCSample> privateCRCSamples;
 static UnsignedInt privateCRCIgnoreThrough=0;
+
+// Keep recent native checksum samples in memory, not on disk every frame.
+// This timeline distinguishes the first observed disagreement from the later
+// recovery boundary where component diagnostics and snapshots are collected.
+enum PrivateCRCOutcome { PRIVATE_CRC_AGREED, PRIVATE_CRC_DIFFERENT, PRIVATE_CRC_INCOMPLETE, PRIVATE_CRC_DUPLICATE };
+struct PrivateCRCHistoryEntry
+{
+    UnsignedInt sourceFrame=0, observedFrame=0, expected=0;
+    PrivateCRCSample sample;
+    PrivateCRCOutcome outcome=PRIVATE_CRC_AGREED;
+};
+static constexpr unsigned PRIVATE_CRC_HISTORY_LIMIT=64;
+static PrivateCRCHistoryEntry privateCRCHistory[PRIVATE_CRC_HISTORY_LIMIT];
+static unsigned privateCRCHistoryStart=0, privateCRCHistoryCount=0;
+static void rememberPrivateCRC(UnsignedInt source,UnsignedInt observed,UnsignedInt expected,
+                               const PrivateCRCSample &sample,PrivateCRCOutcome outcome)
+{
+    const unsigned index=(privateCRCHistoryStart+privateCRCHistoryCount)%PRIVATE_CRC_HISTORY_LIMIT;
+    privateCRCHistory[index]={source,observed,expected,sample,outcome};
+    if(privateCRCHistoryCount<PRIVATE_CRC_HISTORY_LIMIT)++privateCRCHistoryCount;
+    else privateCRCHistoryStart=(privateCRCHistoryStart+1)%PRIVATE_CRC_HISTORY_LIMIT;
+}
+static void writePrivateCRCTrace(FILE *log)
+{
+    fprintf(log,"PRIVATE_LAN_CRC_HISTORY_BEGIN count=%u\n",privateCRCHistoryCount);
+    const char *names[]={"agreed","different","incomplete","conflicting-duplicate"};
+    for(unsigned i=0;i<privateCRCHistoryCount;++i){
+        const auto &e=privateCRCHistory[(privateCRCHistoryStart+i)%PRIVATE_CRC_HISTORY_LIMIT];
+        fprintf(log,"CRC_SAMPLE source=%u observed=%u first_seen=%u expected=%02X received=%02X outcome=%s",
+                e.sourceFrame,e.observedFrame,e.sample.firstSeen,e.expected,e.sample.mask,names[e.outcome]);
+        for(int n=0;n<MAX_SLOTS;++n)if(e.sample.mask&(1u<<n))
+            fprintf(log," slot%d=%08X",n+1,e.sample.crc[n]);
+        fputc('\n',log);
+    }
+    fprintf(log,"PRIVATE_LAN_CRC_HISTORY_END\n");
+    fflush(log);
+}
 static void resetPrivateCRCSamples(UnsignedInt through)
 {
     privateCRCSamples.clear();
+    privateCRCHistoryStart=privateCRCHistoryCount=0;
     privateCRCIgnoreThrough=through;
 }
 bool privateLanTagCRC()
@@ -1763,6 +1812,7 @@ bool privateLanCollectCRC(Int slot, UnsignedInt sampleFrame, UnsignedInt crc)
     const UnsignedInt bit=1u<<slot;
     if(!sample.mask) sample.firstSeen=now;
     bool mismatch=(sample.mask&bit) && sample.crc[slot]!=crc;
+    if(mismatch)rememberPrivateCRC(sampleFrame,now,expected,sample,PRIVATE_CRC_DUPLICATE);
     sample.mask|=bit;
     sample.crc[slot]=crc;
     // Complete sample groups are identical on every peer. Incomplete groups
@@ -1778,13 +1828,17 @@ bool privateLanCollectCRC(Int slot, UnsignedInt sampleFrame, UnsignedInt crc)
                 checkpointTrace(line);
             }
             const UnsignedInt reference=it->second.crc[0];
+            bool groupDifferent=false;
             for(int n=1;n<MAX_SLOTS;++n)
-                if((expected&(1u<<n)) && it->second.crc[n]!=reference) mismatch=true;
+                if((expected&(1u<<n)) && it->second.crc[n]!=reference) groupDifferent=true;
+            rememberPrivateCRC(it->first,now,expected,it->second,groupDifferent?PRIVATE_CRC_DIFFERENT:PRIVATE_CRC_AGREED);
+            mismatch=mismatch||groupDifferent;
             it=privateCRCSamples.erase(it);
         }
         else if(now-it->first>600 || privateCRCSamples.size()>32)
         {
             mismatch=true;
+            rememberPrivateCRC(it->first,now,expected,it->second,PRIVATE_CRC_INCOMPLETE);
             it=privateCRCSamples.erase(it);
         }
         else ++it;
@@ -1935,7 +1989,7 @@ static void runPrivateLanRecovery()
     bool pass=false;
     if(regression && privateTestRecoveryDone && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REPEAT",nullptr,0))
     {
-        if(log) { fprintf(log,"NATIVE_CRC_MISMATCH_AFTER_RESUME frame=%u\n",TheGameLogic->getFrame()); fclose(log); }
+        if(log) { fprintf(log,"NATIVE_CRC_MISMATCH_AFTER_RESUME frame=%u\n",TheGameLogic->getFrame()); writePrivateCRCTrace(log); fclose(log); }
         TheGameEngine->setQuitting(TRUE);
         return;
     }
@@ -1944,6 +1998,7 @@ static void runPrivateLanRecovery()
         const UnsignedInt frame=TheGameLogic->getFrame();
         if(regression) fprintf(log,"NATIVE_CRC_MISMATCH_DETECTED frame=%u\nbefore frame=%u crc=%08X rng=%08X\n",frame,frame,TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC());
         fprintf(log,"PRIVATE_LAN_CRC_MISMATCH frame=%u role=%s\n",frame,cfg.host?"host":"client"); fflush(log);
+        writePrivateCRCTrace(log);
         const DWORD recoveryStarted=GetTickCount();
         if(!TheGlobalData->m_headless && TheInGameUI)
         {
@@ -2043,6 +2098,11 @@ static void runCheckpointRoundTripProbe()
                 GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FAULT_SLOT",faultText,sizeof(faultText));
                 if (strcmp(role,"client")==0 && (!faultText[0] || atoi(faultText)==atoi(slotText)))
                 {
+                    unsigned objectCount=0;
+                    for(Object *obj=TheGameLogic->getFirstObject();obj;obj=obj->getNextObject())++objectCount;
+                    char audit[128];
+                    snprintf(audit,sizeof(audit),"NATIVE_LATE_GAME_AUDIT frame=%u objects=%u",currentFrame,objectCount);
+                    checkpointTrace(audit);
                     const UnsignedInt prior=TheGameLogic->getCRC(CRC_RECALC);
                     if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FAULT_PLAYER",nullptr,0))
                         ThePlayerList->getLocalPlayer()->addSciencePurchasePoints(1);

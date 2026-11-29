@@ -32,6 +32,18 @@ All players receive the authenticated action, exact current simulation frame, ta
 
 All current peers, including the target, must reach and authenticate the recovery handshake; this feature does not promise to recover from a crashed, unreachable, or intentionally uncooperative peer. Guests wait up to two minutes for the host decision. If a required acknowledgement or restore verification fails, the match stops. Use matching patch versions, and only with trusted friends on a private network. This feature has no automatic kick setting.
 
+## Active-match snapshot restoration and checksum history
+
+The live checkpoint now preserves active AI groups in the recovery-only AI chunk: list order, group ID, member object IDs, cached movement speed, dirty flag and ground path. Group ownership is validated in both pointer and reference-counted builds, and object IDs are resolved against the restored world rather than copying addresses. The ordinary save file format is unchanged. The weapon-set loader also clears a freshly constructed object's default weapon when the saved slot is empty.
+
+Recent native checksum groups are retained in a 64-entry in-memory history, including source simulation frame, first-seen/observed frame, expected/actual player masks, per-player CRC and outcome (agreement, divergence, incomplete or conflicting duplicate). The history is written to private-recovery.txt at recovery or checkpoint-result.txt in a regression run; it is reset after recovery. This locates the first observed differing sample, not necessarily the first causal event. It does not continuously write checksums to disk.
+
+The extended harness can fill unused lobby slots with actual brutal AI players. For example:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 5 -LateToken -Frame 1500 -FollowFrames 600 -TimeoutSeconds 480
+
+The initial active-game fixture (Twilight Flame, three human peers and five brutal AI opponents) reproduced a checkpoint save rejection with four live AI groups. After group serialization, it reproduced mismatched weapon availability on three construction dozers. Both defects were corrected: the same scenario recovered at frame 1506 with 258 objects at fault injection, identical snapshot bytes on the guests, and 601 matching frame-by-frame CRC/RNG values through frame 2106. This is more demanding than the earlier idle-human fixtures, not yet proof of reliable recovery in every long match.
+
 ## Automated tests
 
 From the source tree, stage legally installed game data in build/runtime (headless) and build/graphical-runtime (rendered). Use the GNU Windows build in build/resync/GeneralsMD/generalszh.exe. The headless D3DX8 test guard is not suitable for gameplay; rendered tests need the original verified Microsoft SDK DLL locally.

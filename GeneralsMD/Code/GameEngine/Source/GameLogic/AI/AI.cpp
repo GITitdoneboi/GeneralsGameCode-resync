@@ -1061,22 +1061,60 @@ void AI::crc( Xfer *xfer )
 //-----------------------------------------------------------------------------
 void AI::xfer( Xfer *xfer )
 {
-    XferVersion currentVersion = 2;
+    // Private recovery block, not part of ordinary retail saves.
+    XferVersion currentVersion = 3;
     XferVersion version = currentVersion;
     xfer->xferVersion(&version, currentVersion);
     if (version < 2) return;
 
-    // Groups can reference transient paths and object ownership. Until those
-    // are serialized, explicitly reject checkpoints with live groups.
-    UnsignedInt activeGroups = (UnsignedInt)m_groupList.size();
+    const bool loading=xfer->getXferMode()==XFER_LOAD;
+    UnsignedInt activeGroups=(UnsignedInt)m_groupList.size();
     xfer->xferUnsignedInt(&activeGroups);
-    if (activeGroups != 0 || !m_groupList.empty())
+    if(activeGroups>65536 || (loading && !m_groupList.empty()))
         throw SC_INVALID_DATA;
+    if(version==2 && activeGroups)throw SC_INVALID_DATA;
 
-    xfer->xferUnsignedInt(&m_nextGroupID);
-    Int formation = (Int)m_nextFormationID;
+    UnsignedInt nextID=m_nextGroupID;
+    xfer->xferUnsignedInt(&nextID);
+    Int formation=(Int)m_nextFormationID;
     xfer->xferInt(&formation);
-    if (xfer->getXferMode() == XFER_LOAD) m_nextFormationID = (FormationID)formation;
+
+    if(version>=3){
+        if(loading){
+            for(UnsignedInt i=0;i<activeGroups;++i){
+                AIGroupPtr holder=createGroup();
+#if RETAIL_COMPATIBLE_AIGROUP
+                AIGroup *group=holder;
+#else
+                AIGroup *group=holder.Peek();
+#endif
+                xfer->xferSnapshot(group);
+                if(!group->getID() || group->getID()>nextID)throw SC_INVALID_DATA;
+                for(auto other:m_groupList)
+                    if(other!=group && other->getID()==group->getID())throw SC_INVALID_DATA;
+#if !RETAIL_COMPATIBLE_AIGROUP
+                // At a held simulation boundary, only the members own groups.
+                // After this temporary reference is released the members must
+                // keep it alive; do not silently drop an empty/foreign owner.
+                if(group->isEmpty() || group->Num_Refs()!=group->getCount()+1)
+                    throw SC_INVALID_DATA;
+#endif
+            }
+        }else{
+            for(auto group:m_groupList){
+                if(!group || !group->getID() || group->getID()>nextID)throw SC_INVALID_DATA;
+#if !RETAIL_COMPATIBLE_AIGROUP
+                if(group->isEmpty() || group->Num_Refs()!=group->getCount())
+                    throw SC_INVALID_DATA;
+#endif
+                xfer->xferSnapshot(group);
+            }
+        }
+    }
+    if(loading){
+        m_nextGroupID=nextID;
+        m_nextFormationID=(FormationID)formation;
+    }
 }
 
 //-----------------------------------------------------------------------------

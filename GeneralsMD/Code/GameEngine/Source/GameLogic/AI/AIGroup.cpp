@@ -31,6 +31,7 @@
 #include "Common/ActionManager.h"
 #include "Common/BuildAssistant.h"
 #include "Common/CRCDebug.h"
+#include "Common/GameState.h"
 #include "Common/Player.h"
 #include "Common/SpecialPower.h"
 #include "Common/ThingTemplate.h"
@@ -3349,12 +3350,47 @@ void AIGroup::crc( Xfer *xfer )
 //-----------------------------------------------------------------------------
 void AIGroup::xfer( Xfer *xfer )
 {
+    XferVersion currentVersion=2;
+    XferVersion version=currentVersion;
+    xfer->xferVersion(&version,currentVersion);
+    if(version<2)return;
 
-	// version
-	XferVersion currentVersion = 1;
-	XferVersion version = currentVersion;
-	xfer->xferVersion( &version, currentVersion );
+    const bool loading=xfer->getXferMode()==XFER_LOAD;
+    xfer->xferUnsignedInt(&m_id);
+    UnsignedInt count=(UnsignedInt)m_memberList.size();
+    xfer->xferUnsignedInt(&count);
+    if(count>65536 || (!loading && count!=m_memberListSize) ||
+       (loading && (!m_memberList.empty() || m_memberListSize)))throw SC_INVALID_DATA;
 
+    if(loading){
+        for(UnsignedInt i=0;i<count;++i){
+            ObjectID id=INVALID_ID;
+            xfer->xferObjectID(&id);
+            Object *obj=TheGameLogic->findObjectByID(id);
+            if(!obj || obj->getGroup())throw SC_INVALID_DATA;
+            // Preserve the original list order and exact membership. Do not
+            // issue any AI commands or recompute the cached movement speed.
+            m_memberList.push_back(obj);
+            ++m_memberListSize;
+            obj->enterGroup(this);
+        }
+    }else{
+        for(Object *obj:m_memberList){
+            if(!obj || obj->getGroup()!=this)throw SC_INVALID_DATA;
+            ObjectID id=obj->getID();
+            xfer->xferObjectID(&id);
+        }
+    }
+    xfer->xferReal(&m_speed);
+    xfer->xferBool(&m_dirty);
+
+    Bool hasPath=m_groundPath!=nullptr;
+    xfer->xferBool(&hasPath);
+    if(loading){
+        if(m_groundPath)throw SC_INVALID_DATA;
+        if(hasPath)m_groundPath=newInstance(Path);
+    }
+    if(hasPath)xfer->xferSnapshot(m_groundPath);
 }
 
 //-----------------------------------------------------------------------------

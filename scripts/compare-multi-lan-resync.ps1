@@ -3,6 +3,8 @@ param(
   [ValidateRange(2,8)][int[]]$Players=@(3,4,5,6,7,8),
   [ValidateRange(1,10000)][int]$FollowFrames=300,
   [ValidateRange(1,100000)][int]$Frame=120,
+  [ValidateRange(0,6)][int]$AIPlayers=0,
+  [ValidateRange(60,7200)][int]$TimeoutSeconds=240,
   [string]$Map='Maps\Twilight Flame\Twilight Flame.map',
   [switch]$Graphical,[switch]$FaultPlayer,[switch]$WrongToken,[switch]$KeyFault,[switch]$LateToken,[switch]$SplitCRC,
   [ValidateSet('kick','retry','abort')][string]$RepeatDecision,
@@ -48,10 +50,12 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
+    if($n+$AIPlayers -gt 8){throw "Too many total players: $n humans + $AIPlayers AI"}
+    $env:GENERALS_RESYNC_TEST_AI_PLAYERS="$AIPlayers"
     $run=Join-Path $root ('build\multi-resync-tests\'+(Get-Date -Format 'yyyyMMdd-HHmmss')+"-$n-"+[Guid]::NewGuid().ToString('N').Substring(0,8))
     $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0);$listener.Start();$port=$listener.LocalEndpoint.Port;$listener.Stop()
     $token=[Guid]::NewGuid().ToString('N')
@@ -80,7 +84,7 @@ try{
     $env:GENERALS_RESYNC_TEST_PEER_TOKEN=$token
     $env:GENERALS_RESYNC_PRIVATE_PORT="$port"
     $procs=@()
-    Write-Host "Starting $n independent peers, fault slot $faultSlot, graphical=$Graphical, logs=$run"
+    Write-Host "Starting $n independent peers, $AIPlayers brutal AI, fault slot $faultSlot, graphical=$Graphical, logs=$run"
     try{
       for($i=0;$i -lt $n;$i++){
         $dir=Join-Path $run "slot$i"
@@ -123,7 +127,7 @@ try{
             }
           }
         }
-        if($timer.Elapsed.TotalSeconds -gt 240){throw 'Multi-peer timeout.'}
+        if($timer.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw 'Multi-peer timeout.'}
         Start-Sleep -Milliseconds 250
       }
       $logs=@()
@@ -131,6 +135,19 @@ try{
         $result=Join-Path $run "slot$i\checkpoint-result.txt"
         if(!(Test-Path $result)){throw "Slot $i never reached native mismatch; logs $run"}
         $logs+=Get-Content $result -Raw
+      }
+      if($LateToken -and !$WrongToken){
+        foreach($l in $logs){
+            if($l -notmatch 'PRIVATE_LAN_CRC_HISTORY_BEGIN' -or
+               $l -notmatch 'CRC_SAMPLE source=[0-9]+ observed=[0-9]+ first_seen=[0-9]+ expected=[0-9A-F]+ received=[0-9A-F]+ outcome=different'){
+                throw "Missing native checksum history for detected divergence: $run"
+            }
+        }
+      }
+      if($AIPlayers -and !$KeyFault){
+        $audit=Get-Content (Join-Path $run "slot$faultSlot\startup-trace.txt") -Raw
+        if($audit -notmatch 'NATIVE_LATE_GAME_AUDIT frame=([0-9]+) objects=([0-9]+)'){throw "Missing active-world audit: $run"}
+        Write-Host "ACTIVE_WORLD_AUDIT frame=$($Matches[1]) objects=$($Matches[2]) humans=$n ai=$AIPlayers"
       }
       if($RepeatDecision){
         $fault=Get-Content (Join-Path $run "slot$secondSlot\startup-trace.txt") -Raw
