@@ -3775,6 +3775,17 @@ void GameLogic::update()
 	Bool generateForSolo = isSoloGameOrReplay && ((m_frame % REPLAY_CRC_INTERVAL) == 0);
 #endif // DEBUG_CRC
 
+    // Regression only: deliver one peer's sampled CRC in a later command
+    // list, retaining the original sample frame and checksum.
+    static UnsignedInt delayedSample=0, delayedCRC=0;
+    static bool delayedOnce=false;
+    if(delayedSample && m_frame>=delayedSample+5)
+    {
+        GameMessage *delayed=TheMessageStream->appendMessage(GameMessage::MSG_LOGIC_CRC);
+        delayed->appendIntegerArgument(delayedCRC);
+        delayed->appendIntegerArgument(delayedSample);
+        delayedSample=0;
+    }
 	if (generateForSolo || generateForMP)
 	{
 		m_CRC = getCRC( CRC_RECALC );
@@ -3785,7 +3796,24 @@ void GameLogic::update()
 		const bool isPlayback = TheRecorder && TheRecorder->isPlaybackMode();
 		const GameMessage::Type msgType = isPlayback ? GameMessage::MSG_LOGIC_CRC_PLAYBACK : GameMessage::MSG_LOGIC_CRC;
 		GameMessage *msg = newInstance(GameMessage)(msgType);
-		msg->appendIntegerArgument(m_CRC);
+        msg->appendIntegerArgument(m_CRC);
+        // Only an opted-in LAN match uses a sampled CRC frame tag. Retail
+        // network games and replay playback retain the existing CRC format.
+        extern bool privateLanTagCRC();
+        const bool tagged=!isPlayback && privateLanTagCRC();
+        if(tagged) msg->appendIntegerArgument(m_frame);
+        bool delayThisSample=false;
+        if(tagged && !delayedOnce && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_SPLIT_CRC",nullptr,0))
+        {
+            char slot[16]={}, fault[16]={}, frame[16]={};
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_SLOT",slot,sizeof(slot));
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FAULT_SLOT",fault,sizeof(fault));
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME",frame,sizeof(frame));
+            if(slot[0] && fault[0] && frame[0] && atoi(slot)==atoi(fault) && m_frame>(UnsignedInt)atoi(frame))
+            {
+                delayedSample=m_frame; delayedCRC=m_CRC; delayedOnce=true; delayThisSample=true;
+            }
+        }
 
 		// TheSuperHackers @info helmutbuhler 13/04/2025
 		// During replay simulation, we bypass TheMessageStream and instead put the CRC message
@@ -3793,7 +3821,8 @@ void GameLogic::update()
 		GameMessageList *messageList = TheMessageStream;
 		if (TheRecorder && TheRecorder->getMode() == RECORDERMODETYPE_SIMULATION_PLAYBACK)
 			messageList = TheCommandList;
-		messageList->appendMessage(msg);
+        if(delayThisSample) deleteInstance(msg);
+        else messageList->appendMessage(msg);
 
 		DEBUG_LOG(("Appended %sCRC on frame %d: %8.8X", isPlayback ? "Playback " : "", m_frame, m_CRC));
 	}
@@ -5047,7 +5076,7 @@ void GameLogic::xfer( Xfer *xfer )
 #else
 	const XferVersion ordinaryVersion = 11;
 #endif
-	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN", nullptr, 0) != 0 || (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
+	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const XferVersion currentVersion = checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {

@@ -98,9 +98,23 @@ Bool WorkingDirectory::setExecutableWorkingDirectory()
 	}
 	// TheSuperHackers @bugfix For "C:\game.exe", retain "C:\" as the directory.
 	// Removing the backslash leaves "C:", which refers to that drive's current directory.
-	pEnd[1] = '\0';
-
-	return setWorkingDirectory(buffer);
+    // A private-recovery sidecar retains the original game's assets in its
+    // parent directory. Launching its EXE directly should require no wrapper.
+    char *folderEnd=pEnd;
+    *folderEnd='\0';
+    char *folderStart=getLastPathSeparator(buffer);
+    if(folderStart && _stricmp(folderStart+1,"PrivateLANRecovery")==0)
+    {
+        char dataPath[_MAX_PATH];
+        *folderStart='\0';
+        int n=snprintf(dataPath,sizeof(dataPath),"%s\\INIZH.big",buffer);
+        if(n>0 && n<(int)sizeof(dataPath) && GetFileAttributesA(dataPath)!=INVALID_FILE_ATTRIBUTES)
+            return setWorkingDirectory(buffer);
+        *folderStart='\\';
+    }
+    *folderEnd='\\';
+    pEnd[1]='\0';
+    return setWorkingDirectory(buffer);
 }
 
 Bool WorkingDirectory::setCustomWorkingDirectory(const char *path)

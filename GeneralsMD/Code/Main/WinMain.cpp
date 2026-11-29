@@ -512,6 +512,12 @@ LRESULT CALLBACK WndProc( HWND hWnd, UINT message,
 
 				switch( key )
 				{
+                    case VK_F8:
+                    {
+                        extern bool queuePrivateLanFault();
+                        if (!(lParam & (1L << 30))) queuePrivateLanFault();
+                        break;
+                    }
 					case VK_ESCAPE:
 					{
 						PostQuitMessage( 0 );

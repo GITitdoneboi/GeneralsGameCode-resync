@@ -1,32 +1,42 @@
 ZERO HOUR - EXPERIMENTAL PRIVATE LAN RECOVERY
 
 INSTALLATION
-1. Extract this complete ZIP. Double-click Install-Private-LAN.cmd.
+1. Extract this complete ZIP. Double-click Install-Private-LAN.cmd once.
 2. Choose the existing Zero Hour folder containing INIZH.big.
 3. If prompted, download the original Microsoft-signed DirectX 8.1 SDK archive
    or select your own verified copy. The installer verifies its exact SHA-256
    and Authenticode signature, extracts only d3dx8d.dll into the patch folder,
    and NEVER runs the archived EXE or installs an old DirectX runtime system-wide.
-4. Open PrivateLANRecovery\Start-Private-LAN.cmd inside your game folder.
+4. Open the Play Zero Hour - Private LAN shortcut (or generalszh-private-lan.exe)
+   inside your game folder. No batch file or command-line setup is required.
    The original game executable, wrapper and saves are never overwritten.
    Removing the dedicated PrivateLANRecovery folder uninstalls the patch.
    Local saves and logs remain at %LOCALAPPDATA%\ZeroHourPrivateLAN\UserData.
 
-TEST A PRIVATE 2-PLAYER MATCH
-On host select H and share the generated 32-character code privately.
-On the client select T and enter that same code. Both machines MUST use the
-same patch and game data/mods. Start a LAN game normally. Host may need to
-allow TCP 38088 inbound on the private network only. Do not port-forward it.
-At simulation frame 900 the client deliberately injects a mismatch.
-The game should say "Multiplayer mismatch recovered. Match resumed."
-Continue playing for 10 minutes and compare private-recovery.txt on BOTH PCs.
-Use C (no deliberate fault) for ordinary private LAN client play.
+TEST A PRIVATE 2-8 PLAYER MATCH
+Every human player must install the same patch and use matching game data/mods.
+In Multiplayer > Network, create or join a match.
+Host: turn Resync on mismatch ON, click Copy and share the generated 32-character session
+code PRIVATELY with all guests.
+Every guest: turn Resync on mismatch ON, copy that code on your PC and click Paste, then Accept.
+Host: Start the game normally. Host may need to allow inbound TCP 38088
+on the private network only. Do not port-forward it.
+During play, press F8 on ONE non-host player to deliberately inject an RNG
+mismatch. Do not press F8 on the host. A mismatch triggers recovery automatically
+when all players have opted in. Expect a short pause and recovery notification,
+then "Multiplayer mismatch recovered. Match resumed." Continue playing and check
+private-recovery.txt on every PC. If the recovery fails, stop the test and share
+the logs. To play without injected faults, simply do not press F8.
+Recovery is OFF on a fresh launch; verify all players opt in before each match.
 
-This is experimental; two rendered local-loopback instances successfully
-recovered RNG (301 frames) and player-state (601 frames) faults. Actual
-cross-machine recovery, all maps/mods and all mismatch causes are unverified.
-Not for public/online games, more than two humans or untrusted participants.
-The recovery snapshot is authenticated, not encrypted.
+Automated independent loopback engines passed 3-8 player recovery, with 301
+matching frames after the fault on every peer. Graphical 3 and 8 player F8
+tests also passed. Earlier two-player rendered RNG and player-state faults
+passed. Separate physical PCs, repeated mismatches, every map/mod and all
+possible mismatch causes are not yet verified.
+This is experimental, for trusted private LAN matches only. The recovery
+snapshot is authenticated, not encrypted. Do not use for public/online games.
+Players must have distinct private LAN IPv4 addresses and remain connected.
 
 This patch contains the modified GPL game executable and the redistributable
 winpthreads runtime. No original game assets or Microsoft SDK DLL are included.

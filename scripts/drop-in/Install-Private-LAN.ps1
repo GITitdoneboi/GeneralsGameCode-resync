@@ -80,6 +80,12 @@ try {
         } finally {$zip.Dispose()}
     }
     if(!(Matches-Hash $dx $dllSHA)){throw 'Microsoft graphics DLL verification failed.'}
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $stage 'Play Zero Hour - Private LAN.lnk'))
+    $shortcut.TargetPath = Join-Path $dest 'generalszh-private-lan.exe'
+    $shortcut.WorkingDirectory = $GameDirectory
+    $shortcut.Arguments = '-win -nologo -noshellmap'
+    $shortcut.Description = 'Play experimental private LAN recovery'
+    $shortcut.Save()
     if(Test-Path -LiteralPath $dest){
         $backup=$dest+'.backup-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
         Move-Item -LiteralPath $dest -Destination $backup
@@ -90,7 +96,7 @@ try {
         throw
     }
     Write-Host 'Private LAN recovery patch installed. Original game files were not modified.'
-    Write-Host "Open: $(Join-Path $dest 'Start-Private-LAN.cmd')"
+    Write-Host "Open: $(Join-Path $dest 'Play Zero Hour - Private LAN.lnk')"
     if($backup){Write-Host "Previous patch preserved: $backup"}
 } finally {
     if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Recurse -Force}

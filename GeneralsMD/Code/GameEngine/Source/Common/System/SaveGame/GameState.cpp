@@ -309,7 +309,7 @@ namespace
 {
 bool isCheckpointTest()
 {
-    return (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN", nullptr, 0) != 0 || (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
+    return (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
 }
 
 class CheckpointRandomSnapshot final : public Snapshot
@@ -365,12 +365,10 @@ void GameState::init()
 	addSnapshotBlock( "CHUNK_TerrainVisual",					TheTerrainVisual,					SNAPSHOT_SAVELOAD );
 	addSnapshotBlock( "CHUNK_GhostObject",						TheGhostObjectManager,		SNAPSHOT_SAVELOAD );
 
-	    if (isCheckpointTest())
-    {
-        addSnapshotBlock("CHUNK_ResyncPathfinder", TheAI->pathfinder(), SNAPSHOT_SAVELOAD);
-        addSnapshotBlock("CHUNK_ResyncAI", TheAI, SNAPSHOT_SAVELOAD);
-        addSnapshotBlock("CHUNK_ResyncRandom", &checkpointRandomSnapshot, SNAPSHOT_SAVELOAD);
-    }
+    // Register once; lobby opt-in may occur long after engine initialization.
+    addSnapshotBlock("CHUNK_ResyncPathfinder", TheAI->pathfinder(), SNAPSHOT_SAVELOAD);
+    addSnapshotBlock("CHUNK_ResyncAI", TheAI, SNAPSHOT_SAVELOAD);
+    addSnapshotBlock("CHUNK_ResyncRandom", &checkpointRandomSnapshot, SNAPSHOT_SAVELOAD);
 
     // add all the snapshot objects to our list of data blocks for deep CRCs of logic
 	addSnapshotBlock( "CHUNK_TeamFactory",						TheTeamFactory,						SNAPSHOT_DEEPCRC_LOGICONLY );
@@ -1468,6 +1466,9 @@ void GameState::xferSaveData( Xfer *xfer, SnapshotType which )
 
 			// get block name
 			blockName = blockInfo->blockName;
+            // Preserve ordinary retail-compatible save files when not recovering.
+            if (!isCheckpointTest() && (blockName=="CHUNK_ResyncPathfinder" ||
+                blockName=="CHUNK_ResyncAI" || blockName=="CHUNK_ResyncRandom")) continue;
 
 			DEBUG_LOG(("Looking at block '%s'", blockName.str()));
 
