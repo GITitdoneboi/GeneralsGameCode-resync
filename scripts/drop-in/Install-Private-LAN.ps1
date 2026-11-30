@@ -14,6 +14,7 @@ function Matches-Hash([string]$File,[string]$Hash){
     return ((Test-Path -LiteralPath $File -PathType Leaf) -and ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -eq $Hash))
 }
 . (Join-Path $PSScriptRoot 'Find-ZeroHour.ps1')
+. (Join-Path $PSScriptRoot 'Set-CameraHeight.ps1')
 $interactive = !$GameDirectory
 function Browse-ZeroHourDirectory {
     Add-Type -AssemblyName System.Windows.Forms
@@ -53,12 +54,18 @@ if(!(Test-ZeroHourDirectory $GameDirectory)){throw "Not a Zero Hour game folder:
 if(!$CameraHeight){
     $CameraHeight='Default'
     if($interactive){
-        do {$choice=Read-Host 'Use extended camera height 600 (zoom out further)? [Y/N]'}
+        Write-Host 'Optional camera setting: update GameData.ini to MaxCameraHeight = 600.0, with a backup.'
+        Write-Host 'All recovery-enabled players need matching game data; choose N to leave your current INI unchanged.'
+        do {$choice=Read-Host 'Set MaxCameraHeight to 600 in GameData.ini? [Y/N]'}
         while($choice -notmatch '^(?i:y|yes|n|no)$')
         if($choice -match '^(?i:y|yes)$'){$CameraHeight='600'}
     }
 }
-Write-Host "Camera height: $CameraHeight"
+if($CameraHeight -eq '600'){
+    # Validate the editable INI before installing. No writes are made here.
+    $null=Get-Camera600Change $GameDirectory
+    Write-Host 'Camera choice: set GameData.ini MaxCameraHeight to 600.0 (backup existing file).'
+}else{Write-Host 'Camera choice: leave the existing INI unchanged.'}
 if(Get-Process 'generalszh-private-lan' -ErrorAction SilentlyContinue){throw 'Close the experimental game before installing/updating.'}
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 $sdkFree=($manifest.requiresLegacySdk -is [bool] -and $manifest.requiresLegacySdk -eq $false)
@@ -123,13 +130,20 @@ if($needsElevation){
         throw 'Elevated installation did not complete.'
     }
     Add-DesktopShortcut
-    Write-Host 'Private LAN recovery patch installed. Original files were not modified.'
+    Write-Host 'Private LAN recovery patch installed. Original game executable and BIG archives were not modified.'
     return
 }
 try {
     New-Item -ItemType Directory -Path $stage -ErrorAction Stop|Out-Null
     foreach($file in $files){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage}
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Destination $stage
+    # Retain camera backups and restore notes when installing subsequent updates.
+    if(Test-Path -LiteralPath $dest -PathType Container){
+        Get-ChildItem -LiteralPath $dest -File | Where-Object {
+            $_.Name -match '^(GameData\.ini\.before-camera600-[0-9a-f]{8}\.bak|camera-restore-[0-9a-f]{8}\.txt)$' -and
+            !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
+        } | ForEach-Object {Copy-Item -LiteralPath $_.FullName -Destination $stage}
+    }
     if(!$sdkFree){
     $dx=Join-Path $stage 'd3dx8d.dll'
     # The headless test guard and all unknown DLLs are rejected by exact SHA-256.
@@ -186,7 +200,7 @@ try {
     $shortcut.TargetPath = Join-Path $dest 'generalszh-private-lan.exe'
     $shortcut.WorkingDirectory = $GameDirectory
     $shortcut.Arguments = '-win -nologo -noshellmap -useCwd'
-    if($CameraHeight -eq '600'){$shortcut.Arguments += ' -lanview600'}
+
     $shortcut.Description = 'Play experimental private LAN recovery'
     $shortcut.Save()
     if(Test-Path -LiteralPath $dest){
@@ -198,8 +212,9 @@ try {
         if($backup -and !(Test-Path -LiteralPath $dest)){Move-Item -LiteralPath $backup -Destination $dest}
         throw
     }
+    if($CameraHeight -eq '600'){Set-ZeroHourCamera600 $GameDirectory $dest}
     Add-DesktopShortcut
-    Write-Host 'Private LAN recovery patch installed. Original game files were not modified.'
+    Write-Host 'Private LAN recovery patch installed. Original game executable and BIG archives were not modified.'
     Write-Host "Open: $(Join-Path $dest 'Play Zero Hour - Private LAN.lnk')"
     if($backup){Write-Host "Previous patch preserved: $backup"}
 } finally {

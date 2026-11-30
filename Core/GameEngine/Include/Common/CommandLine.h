@@ -39,7 +39,4 @@ public:
 	// Returns true if command-line parsing consumed the zero-based argument index.
 	// The index excludes the executable name.
 	static bool wasCommandLineArgumentParsed(int argIndex);
-
-	// Local view limit only; does not modify shared game rules or their CRC.
-	static float getLocalMaxCameraHeight();
 };

@@ -4,7 +4,10 @@ INSTALLATION
 1. Extract this complete ZIP. Double-click Install-Private-LAN.cmd once.
 2. The installer automatically finds Zero Hour (EA App, Steam or retail).
    Choose an installation only if there is more than one; browse if none is found.
-   Choose normal camera height or extended height 600 (local view only).
+   Choose whether to leave your current INI unchanged or set MaxCameraHeight
+   to 600.0 in Data\INI\GameData.ini. The installer backs up the original,
+   extracting the original INI from your own INIZH.big only if needed.
+   All players must use matching game data for recovery-enabled matches.
    Approve Windows administrator permission if required.
 3. If prompted, download the original Microsoft-signed DirectX 8.1 SDK archive
    or select your own verified copy. The installer verifies its exact SHA-256
@@ -13,8 +16,10 @@ INSTALLATION
 4. Double-click Play Zero Hour - Private LAN on your desktop.
    A second copy of the shortcut is inside the PrivateLANRecovery folder.
    No batch file or command-line setup is required to play.
-   The shortcut's camera option does not edit GameData.ini.
-   The original game executable, wrapper and saves are never overwritten.
+   The original engine reads the normal GameData.ini camera setting.
+   If you opted in to the camera change, see camera-restore-*.txt and the
+   INI backup inside PrivateLANRecovery before uninstalling the patch.
+   The original game executable, wrapper, BIG archives and saves are never overwritten.
    Remove the dedicated PrivateLANRecovery folder and desktop shortcut to uninstall.
    Local saves and logs remain at %LOCALAPPDATA%\ZeroHourPrivateLAN\UserData.
 

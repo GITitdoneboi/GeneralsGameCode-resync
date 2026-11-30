@@ -833,19 +833,6 @@ Int parseNoShaders(char *args[], int)
 	return 1;
 }
 
-static bool localExtendedCameraHeight = false;
-
-static Int parseLanView600(char *[], int)
-{
-    localExtendedCameraHeight = true;
-    return 1;
-}
-
-float CommandLine::getLocalMaxCameraHeight()
-{
-    return localExtendedCameraHeight ? 600.0f : TheGlobalData->m_maxCameraHeight;
-}
-
 Int parseNoLogo(char *args[], int)
 {
 	TheWritableGlobalData->m_playIntro = FALSE;
@@ -1215,7 +1202,6 @@ static CommandLineParam paramsForEngineInit[] =
 {
 	{ "-nologo", parseNoLogo }, // TheSuperHackers @tweak Is now available in Release builds.
 	{ "-noshellmap", parseNoShellMap },
-	{ "-lanview600", parseLanView600 }, // local client view only, no INI edit
 	{ "-noShellAnim", parseNoWindowAnimation }, // TheSuperHackers @tweak Is now available in Release builds.
 	{ "-xres", parseXRes },
 	{ "-yres", parseYRes },

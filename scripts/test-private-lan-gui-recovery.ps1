@@ -1,11 +1,10 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
  [ValidateRange(120,1200)][int]$TimeoutSeconds=600,
  [switch]$NoLegacyDependencies,
- [ValidateRange(-1,3)][int]$OptOutSlot=-1,
- [ValidateRange(0,3)][int[]]$Camera600Slots=@()
+ [ValidateRange(-1,3)][int]$OptOutSlot=-1
 )
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -50,9 +49,7 @@ try{
   $env:GENERALS_RESYNC_TEST_PEER_ROLE=if($i -eq 0){'host'}else{'client'}
   # An exact 2-v-2 tie. Both injections occur after the second checkpoint.
   $env:GENERALS_RESYNC_PRIVATE_FAULT_FRAME=if($i -lt 2){'2200'}else{$null}
-  $launchArgs='-win -nologo -noshellmap -useCwd'
-  if($i -in $Camera600Slots){$launchArgs += ' -lanview600'}
-  $procs+=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList $launchArgs -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.txt') -RedirectStandardError (Join-Path $dir 'stderr.txt')
+  $procs+=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.txt') -RedirectStandardError (Join-Path $dir 'stderr.txt')
   $t=[Diagnostics.Stopwatch]::StartNew()
   while(!(Test-Path (Join-Path $dir 'compat-lobby-ready.txt'))){
    if($procs[$i].HasExited -or $t.Elapsed.TotalSeconds -gt 60){throw "Slot $i did not join lobby: $run"}
@@ -60,9 +57,7 @@ try{
   }
   $expected=if($OptOutSlot -eq $i){'OPTED_OUT'}else{'OPTED_IN_NO_KEY'}
   if((Get-Content "$dir\gui-auto-key-opt-in.txt" -Raw).Trim() -ne $expected){throw "Unexpected GUI opt-in state slot $i"}
-  $actualHeight=(Get-Content "$dir\compat-camera-height.txt" -Raw).Trim()
-  if($i -in $Camera600Slots -and $actualHeight -ne "600.0"){throw "Camera 600 not applied to slot $i"}
-  Write-Host "GUI_LIVE_LOBBY_JOIN slot=$i camera=$actualHeight"
+  Write-Host "GUI_LIVE_LOBBY_JOIN slot=$i"
  }
  if($OptOutSlot -ge 1){
   $t=[Diagnostics.Stopwatch]::StartNew()

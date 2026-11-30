@@ -4,7 +4,7 @@ Opt-in for 2-8 connected human players, with distinct reachable IPv4 addresses. 
 
 ## Install and use
 
-Extract the packaged ZIP and run Install-Private-LAN.cmd once. The installer discovers EA App, Steam and retail Zero Hour installations; choose or browse only when needed. Select the normal camera or local extended height 600. It creates PrivateLANRecovery and a desktop Play Zero Hour - Private LAN shortcut without overwriting original files. Launch the shortcut directly; no batch launcher or manually set environment variables are required. User data is isolated under %LOCALAPPDATA%/ZeroHourPrivateLAN/UserData.
+Extract the packaged ZIP and run Install-Private-LAN.cmd once. The installer discovers EA App, Steam and retail Zero Hour installations; choose or browse only when needed. Choose whether to leave the current camera INI unchanged or change the original MaxCameraHeight setting to 600.0 in Data/INI/GameData.ini. The installer backs up the INI (or extracts it from the user's own INIZH.big when absent), preserving the original archives and requiring matching game data for recovery. It creates PrivateLANRecovery and a desktop Play Zero Hour - Private LAN shortcut without overwriting original executables. Launch the shortcut directly; no batch launcher or manually set environment variables are required. User data is isolated under %LOCALAPPDATA%/ZeroHourPrivateLAN/UserData.
 
 1. Open Multiplayer > Network and host or join a LAN match.
 2. Host: tick Re-sync on mismatch beside Limit Super Weapons.
