@@ -2572,6 +2572,90 @@ static void runPrivateLanFaultProbe()
     if(TheInGameUI) TheInGameUI->message(UnicodeString(L"Experimental recovery test fault injected."));
 }
 
+
+extern bool privateDumpRecentCommands(const char *path);
+extern void privateResetRecentCommands();
+
+// A local, uniquely named incident archive, independent of the rotating
+// recovery snapshots. Never transmit the original divergent state.
+static std::string privateCreateIncidentDirectory(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt frame)
+{
+    std::string root=TheGlobalData->getPath_UserData().str();
+    root+="MismatchReports";
+    if(!CreateDirectoryA(root.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS)return {};
+    DWORD attr=GetFileAttributesA(root.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES || !(attr&FILE_ATTRIBUTE_DIRECTORY) || (attr&FILE_ATTRIBUTE_REPARSE_POINT))return {};
+    ULARGE_INTEGER freeBytes={};
+    if(!GetDiskFreeSpaceExA(root.c_str(),&freeBytes,nullptr,nullptr) || freeBytes.QuadPart<2ull*RECOVERY_LIMIT)return {};
+    SYSTEMTIME utc={};GetSystemTime(&utc);
+    for(unsigned n=0;n<16;++n){
+        char leaf[128]={};
+        snprintf(leaf,sizeof(leaf),"%04u%02u%02uT%02u%02u%02u%03uZ-frame%u-slot%d-pid%lu-%u",
+            (unsigned)utc.wYear,(unsigned)utc.wMonth,(unsigned)utc.wDay,(unsigned)utc.wHour,(unsigned)utc.wMinute,
+            (unsigned)utc.wSecond,(unsigned)utc.wMilliseconds,frame,cfg.localSlot+1,(unsigned long)GetCurrentProcessId(),n);
+        std::string dir=root+"\\"+leaf;
+        if(CreateDirectoryA(dir.c_str(),nullptr)){fprintf(log,"PRIVATE_LAN_ARCHIVE_DIR %s\n",leaf);return dir;}
+        if(GetLastError()!=ERROR_ALREADY_EXISTS)break;
+    }
+    return {};
+}
+static void privateArchiveMismatch(FILE *log,const std::string &dir,const PrivateLanRecoveryConfig &cfg,
+                                  UnsignedInt frame,UnsignedInt crc,UnsignedInt rng,UnsignedInt counter)
+{
+    if(dir.empty()){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=directory-or-disk-space\n");return;}
+    const std::string reportPath=dir+"\\state.txt";
+    FILE *report=fopen(reportPath.c_str(),"wb");
+    if(!report){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=report\n");return;}
+    fprintf(report,"format=1\nframe=%u\nslot=%d\nhumans=%d\ncrc=%08X\nrng=%08X\nnext_object_id=%u\n",
+        frame,cfg.localSlot+1,cfg.humanCount,crc,rng,counter);
+    writePrivateCRCTrace(report);
+    try{
+        PrivateStateDiagnostic d;d.collect();
+        fprintf(report,"object_crc=%08X\nplayer_crc=%08X\npartition_crc=%08X\nai_crc=%08X\nobject_count=%u\n",
+            d.parts[0],d.parts[1],d.parts[2],d.parts[3],(unsigned)(d.objects.size()/2));
+        for(size_t i=0;i+1<d.objects.size();i+=2)fprintf(report,"object_id=%u crc=%08X\n",d.objects[i],d.objects[i+1]);
+    }catch(...){fprintf(report,"object_diagnostics=failed\n");}
+    fprintf(report,"recent_commands=%s\n",privateDumpRecentCommands((dir+"\\recent-commands.bin").c_str())?"saved":"unavailable");
+    fclose(report);
+    // Save through the normal engine API, preserve the prior save metadata,
+    // then move the unique file out of the visible save list.
+    const std::string name="incident-"+dir.substr(dir.find_last_of('\\')+1)+".sav";
+    const AsciiString temp=TheGameState->getSaveGamePathForRead(AsciiString(name.c_str()));
+    if(GetFileAttributesA(temp.str())!=INVALID_FILE_ATTRIBUTES){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=temp-exists\n");return;}
+    SaveGameInfo original=*TheGameState->getSaveGameInfo();
+    bool saved=false;
+    try{
+        const SaveResult result=TheGameState->saveGame(AsciiString(name.c_str()),UnicodeString(L"Pre-recovery mismatch state"),SAVE_FILE_TYPE_NORMAL);
+        saved=result.saveCode==SC_OK;
+    }catch(...){}
+    *TheGameState->getSaveGameInfo()=original;
+    WIN32_FILE_ATTRIBUTE_DATA info={};
+    const std::string dest=dir+"\\pre-recovery.sav";
+    if(saved && GetFileAttributesExA(temp.str(),GetFileExInfoStandard,&info) &&
+       !(info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) && !info.nFileSizeHigh &&
+       info.nFileSizeLow>0 && info.nFileSizeLow<=RECOVERY_LIMIT &&
+       MoveFileExA(temp.str(),dest.c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_WRITE_THROUGH)){
+        fprintf(log,"PRIVATE_LAN_ARCHIVE_SNAPSHOT_SAVED frame=%u slot=%d bytes=%lu\n",frame,cfg.localSlot+1,(unsigned long)info.nFileSizeLow);
+    }else{DeleteFileA(temp.str());fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=snapshot-write\n");}
+    fflush(log);
+}
+static void privateFinishIncidentArchive(const std::string &dir,const char *logPath,long offset)
+{
+    if(dir.empty() || offset<0)return;
+    FILE *src=fopen(logPath,"rb");if(!src)return;
+    if(fseek(src,offset,SEEK_SET)){fclose(src);return;}
+    FILE *dst=fopen((dir+"\\recovery.txt").c_str(),"wb");
+    if(dst){
+        unsigned char bytes[4096];size_t n=0,total=0;
+        while(total<1024*1024 && (n=fread(bytes,1,sizeof(bytes),src))!=0){
+            if(fwrite(bytes,1,n,dst)!=n)break;
+            total+=n;
+        }
+        fclose(dst);
+    }
+    fclose(src);
+}
+
 static void runPrivateLanRecovery()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr,0)) return;
@@ -2587,7 +2671,10 @@ static void runPrivateLanRecovery()
     AsciiString logPath=TheGlobalData->getPath_UserData();
     const bool regression=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
     logPath.concat(regression?"checkpoint-result.txt":"private-recovery.txt");
-    FILE *log=fopen(logPath.str(),"a");
+    FILE *log=fopen(logPath.str(),"ab");
+    std::string incidentDir;
+    long incidentOffset=-1;
+    if(log && fseek(log,0,SEEK_END)==0)incidentOffset=ftell(log);
     bool pass=false;
     if(regression && privateTestRecoveryDone && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REPEAT",nullptr,0))
     {
@@ -2615,13 +2702,24 @@ static void runPrivateLanRecovery()
                 PrivateSnapshotScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
                 ~PrivateSnapshotScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
             } snapshotScope;
-            pass=checkpointPeerRecovery(log,cfg.host?"host":"client",frame,TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC());
+            const UnsignedInt crc=TheGameLogic->getCRC(CRC_RECALC),rng=GetGameLogicRandomSeedCRC();
+            const UnsignedInt counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
+            try{
+                incidentDir=privateCreateIncidentDirectory(log,cfg,frame);
+                privateArchiveMismatch(log,incidentDir,cfg,frame,crc,rng,counter);
+            }catch(...){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=exception\n");}
+            if(TheGameLogic->getFrame()==frame && TheGameLogic->getCRC(CRC_RECALC)==crc &&
+               GetGameLogicRandomSeedCRC()==rng && (UnsignedInt)TheGameLogic->getObjectIDCounter()==counter)
+                pass=checkpointPeerRecovery(log,cfg.host?"host":"client",frame,crc,rng);
+            else fprintf(log,"PRIVATE_LAN_ARCHIVE_STATE_CHANGED failing safely\n");
         }
         catch(...) { pass=false; }
         fprintf(log,"PRIVATE_LAN_RECOVERY_ELAPSED_MS=%lu players=%d\n",(unsigned long)(GetTickCount()-recoveryStarted),cfg.humanCount);
         fprintf(log,"%s\n",privateKickLocal?"PRIVATE_LAN_REMOVED_BY_HOST":pass?"PRIVATE_LAN_RECOVERY_PASS":"PRIVATE_LAN_RECOVERY_FAILED");
         if(regression) fprintf(log,"%s\n",pass?"LIVE_RECOVERY_PASS":"LIVE_RECOVERY_FAILED");
         fclose(log);
+        try{privateFinishIncidentArchive(incidentDir,logPath.str(),incidentOffset);}catch(...){}
+        privateResetRecentCommands();
     }
     if(privateKickLocal){
         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED","1");

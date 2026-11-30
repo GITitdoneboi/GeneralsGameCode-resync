@@ -2743,12 +2743,74 @@ static void privateCaptureJournalFrame(PrivateJournalCapture &j,CommandList *lis
         if(!ok && regression)TheGameEngine->setQuitting(TRUE);
     }
 }
+
+// Bounded diagnostic-only ring: recent synchronized game commands,
+// independent of the rollback journals. No network authentication data.
+namespace {
+constexpr unsigned RECENT_COMMAND_FRAMES=128, RECENT_COMMAND_WORDS=2048;
+struct RecentCommandFrame {
+    UnsignedInt frame=0,count=0,complete=0;
+    std::vector<UnsignedInt> words;
+};
+RecentCommandFrame recentCommands[RECENT_COMMAND_FRAMES];
+unsigned recentCommandStart=0,recentCommandCount=0;
+}
+void privateResetRecentCommands()
+{
+    for(unsigned i=0;i<RECENT_COMMAND_FRAMES;++i)recentCommands[i].words.clear();
+    recentCommandStart=recentCommandCount=0;
+}
+static void privateRememberRecentCommands(CommandList *list,UnsignedInt frame)
+{
+    extern bool privateLanTagCRC();
+    if(!privateLanTagCRC()){
+        if(recentCommandCount)privateResetRecentCommands();
+        return;
+    }
+    if(recentCommandCount && recentCommands[(recentCommandStart+recentCommandCount-1)%RECENT_COMMAND_FRAMES].frame>=frame)
+        privateResetRecentCommands();
+    const unsigned index=(recentCommandStart+recentCommandCount)%RECENT_COMMAND_FRAMES;
+    auto &entry=recentCommands[index];
+    entry.frame=frame;entry.count=0;entry.complete=1;entry.words.clear();
+    try{
+        for(const GameMessage *msg=list->getFirstMessage();msg;msg=msg->next()){
+            const auto type=msg->getType();
+            if(type<=GameMessage::MSG_BEGIN_NETWORK_MESSAGES || type>=GameMessage::MSG_END_NETWORK_MESSAGES ||
+               type==GameMessage::MSG_LOGIC_CRC || type==GameMessage::MSG_SET_REPLAY_CAMERA)continue;
+            entry.words.push_back((UnsignedInt)type);entry.words.push_back((UnsignedInt)msg->getPlayerIndex());
+            if(!privateJournalArguments(entry.words,msg) || entry.words.size()>RECENT_COMMAND_WORDS){
+                entry.complete=0;entry.count=0;entry.words.clear();break;
+            }
+            ++entry.count;
+        }
+    }catch(...){entry.complete=0;entry.count=0;entry.words.clear();}
+    if(recentCommandCount<RECENT_COMMAND_FRAMES)++recentCommandCount;
+    else recentCommandStart=(recentCommandStart+1)%RECENT_COMMAND_FRAMES;
+}
+bool privateDumpRecentCommands(const char *path)
+{
+    FILE *file=fopen(path,"wb");if(!file)return false;
+    const UnsignedInt header[3]={0x52434a31,1,recentCommandCount};
+    bool ok=fwrite(header,sizeof(UnsignedInt),3,file)==3;
+    for(unsigned i=0;i<recentCommandCount && ok;++i){
+        const auto &e=recentCommands[(recentCommandStart+i)%RECENT_COMMAND_FRAMES];
+        const UnsignedInt meta[4]={e.frame,e.count,(UnsignedInt)e.words.size(),e.complete};
+        ok=fwrite(meta,sizeof(UnsignedInt),4,file)==4 &&
+           (e.words.empty() || fwrite(e.words.data(),sizeof(UnsignedInt),e.words.size(),file)==e.words.size());
+    }
+    return fclose(file)==0 && ok;
+}
+
 static void privateCaptureCommandJournal(CommandList *list)
 {
     extern bool privateHistoricalReplayActive();
-    if(privateHistoricalReplayActive() || !TheNetwork || !TheGameLogic->isInGame() ||
-       TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame())return;
+    if(privateHistoricalReplayActive())return;
+    if(!TheNetwork || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame()){
+        if(recentCommandCount)privateResetRecentCommands();
+        return;
+    }
     const UnsignedInt frame=TheGameLogic->getFrame();
+    privateRememberRecentCommands(list,frame);
     for(int slot=0;slot<2;++slot)
         privateCaptureJournalFrame(privatePeriodicJournals[slot],list,frame,privatePeriodicJournalName(slot),false);
     static const bool enabled=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_JOURNAL",nullptr,0)!=0 &&

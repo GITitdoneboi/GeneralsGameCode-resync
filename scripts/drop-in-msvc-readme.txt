@@ -36,6 +36,14 @@ recovery checks (3 or more humans), the current coordinator sees a confirmation:
 The removed player exits, and remaining players restore the agreeing majority
 state and continue with the smaller roster. A rapid repeat without a clear recurring
 outlier ends the match safely. All peers must reach the recovery handshake.
+Every mismatch recovery creates a separate local MismatchReports folder in
+%LOCALAPPDATA%\ZeroHourPrivateLAN\UserData. pre-recovery.sav preserves the
+original local state; state.txt records frame, slot, CRC history, RNG,
+AI, pathfinding and individual object hashes; recent-commands.bin contains
+up to 128 recent executed command frames (incomplete frames are marked);
+recovery.txt records the attempt and outcome. Collect each participant's corresponding folder.
+Reports may contain player/game data; review before sharing. Nothing is
+uploaded automatically. Old reports are not deleted automatically.
 If the recovery fails, stop the test and share
 the logs. To play without injected faults, simply do not press F8.
 Recovery is OFF on a fresh launch; verify all players opt in before each match.
@@ -88,5 +96,5 @@ This patch contains the modified GPL game executable. No original game assets
 or separate Microsoft SDK DLL are included.
 The corresponding modified source is in source.zip; dependencies and build
 configuration are identified by the source repository's build scripts.
-Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/msvc-no-sdk
+Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/auto-lan-session-key
 See LICENSE.md.
