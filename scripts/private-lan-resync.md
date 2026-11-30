@@ -1,14 +1,14 @@
 # Experimental private LAN consensus recovery (Zero Hour)
 
-Opt-in for 2-8 connected human players, with distinct private IPv4 addresses. All players need the same patched executable and matching game data/mods. The lowest connected human slot coordinates recovery; the strict majority of matching states supplies the snapshot. The original lobby creator is not permanently authoritative. All peers authenticate recovery messages using the same randomly generated per-match key, exchanged automatically during lobby preflight. The LAN key exchange and the snapshot are not encrypted by the game. Do not expose the recovery TCP port to the public Internet. Public/online matches, reconnecting disconnected players and hostile participants are not supported.
+Opt-in for 2-8 connected human players, with distinct reachable IPv4 addresses. All players need the same patched executable and matching game data/mods. The lowest connected human slot coordinates recovery; the strict majority of matching states supplies the snapshot. The original lobby creator is not permanently authoritative. All peers authenticate recovery messages using the same randomly generated per-match key, exchanged automatically during lobby preflight. The LAN key exchange and the snapshot are not encrypted by the game. Do not expose the recovery TCP port to the public Internet. Public/online matches, reconnecting disconnected players and hostile participants are not supported.
 
 ## Install and use
 
 Extract the packaged ZIP, run Install-Private-LAN.cmd once, and choose your Zero Hour game folder containing INIZH.big. The installer creates PrivateLANRecovery without overwriting original files. Launch PrivateLANRecovery/generalszh-private-lan.exe (or the Play shortcut) directly; no batch launcher or manually set environment variables are required. User data is isolated under %LOCALAPPDATA%/ZeroHourPrivateLAN/UserData.
 
 1. Open Multiplayer > Network and host or join a LAN match.
-2. Host: click Resync on mismatch to enable it.
-3. Every guest: enable Resync on mismatch before clicking Accept. The setting is local opt-in, not forced on other players. Once a guest clicks Accept, leave and rejoin to change that choice. The key is generated automatically during preflight, sent only to requesting accepted private-address guests and activated by the signed match start. There is no code entry or clipboard step.
+2. Host: tick Re-sync on mismatch beside Limit Super Weapons.
+3. Every guest: tick Re-sync on mismatch before clicking Accept. The setting is local opt-in, not forced on other players. Once a guest clicks Accept, leave and rejoin to change that choice. The key is generated automatically during preflight, sent only to requesting accepted guests and activated by the signed match start. There is no code entry or clipboard step.
 4. Host: click Start to verify compatible game files. All players get the results in lobby chat. Once every player passes, click Start again within 60 seconds. The host and potential successor coordinators may need to permit inbound TCP 38088 on its private network firewall only.
 5. Press F8 on any one human player while in the match to deliberately inject a random-state mismatch. Normal play doesn't require F8.
 
@@ -44,7 +44,7 @@ Protocol 6 passed a 4-4 tie across eight independent loopback clients, four grap
 - On the same trusted LAN, all players opt in before Accept; no manual code is required. Verify the Start compatibility check succeeds, then start the match.
 - After several minutes of ordinary gameplay, press F8 on **one** non-coordinator client. Confirm recovery and continue issuing commands, building and attacking for several minutes. Repeat at a later stage of a different match. A single intentional F8 is not a 2-2 tie test.
 - Collect private-recovery.txt and private-periodic-checkpoint.txt (when present) from each isolated user-data folder. Compare frame, authority, recovery outcome and pause duration. Never publish session secrets or private player addresses.
-- If using Tailscale, the patch's address validator accepts the 100.64.0.0/10 IPv4 range. This does not prove LAN discovery or interface selection works on the overlay. Verify the game already joins normally on that private network before attempting recovery. Allow inbound recovery TCP 38088 only on the trusted LAN/Tailscale path on every potential coordinator; do not expose it publicly. Real separate-PC and Tailscale recovery are still release-validation work.
+- Radmin, Tailscale and other overlays no longer require an address or adapter allowlist. Valid IPv4 endpoints are accepted independently of subnet; the authenticated roster and explicit opt-in are required. This does not prove LAN discovery or interface selection works on the overlay. Verify the game already joins normally on that private network before attempting recovery. Allow inbound recovery TCP 38088 only on the trusted LAN/Tailscale path on every potential coordinator; do not expose it publicly. Real separate-PC and Tailscale recovery are still release-validation work.
 
 ## Coordinator removal of a recurring mismatch outlier
 

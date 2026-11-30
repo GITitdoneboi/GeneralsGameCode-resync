@@ -16,9 +16,9 @@ INSTALLATION
 TEST A PRIVATE 2-8 PLAYER MATCH
 Every human player must install the same patch and use matching game data/mods.
 In Multiplayer > Network, create or join a match.
-Host and every guest: turn Resync on mismatch ON before guests click Accept.
+Host and every guest: tick Re-sync on mismatch before guests click Accept.
 The host generates a fresh key during preflight and automatically sends it to
-accepted opted-in private-LAN guests. No code, copy or paste is needed.
+accepted opted-in LAN guests. No code, copy or paste is needed.
 This key exchange is not encrypted by the game; only use a trusted private LAN.
 Host: press Start for a compatibility check. If all players pass, press Start again.
 A different executable, INI, script or selected map in the checked manifest blocks
@@ -90,7 +90,7 @@ lobby clients. Physical PCs, Tailscale, longer and more varied matches, every ma
 possible mismatch causes are not yet verified.
 This is experimental, for trusted private LAN matches only. The recovery
 snapshot is authenticated, not encrypted. Do not use for public/online games.
-Players must have distinct private LAN IPv4 addresses and remain connected.
+Players must have distinct reachable IPv4 addresses and remain connected.
 
 This patch contains the modified GPL game executable. No original game assets
 or separate Microsoft SDK DLL are included.
@@ -99,12 +99,13 @@ configuration are identified by the source repository's build scripts.
 Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/auto-lan-session-key
 See LICENSE.md.
 
-Radmin VPN support: the explicitly selected 26.x.x.x source address must
-belong to the Famatech Radmin VPN Ethernet Adapter, and every 26.x.x.x peer
-must have an on-link route through that same interface. Other public or
-mixed Radmin/non-Radmin routes remain rejected. Enable recovery before
-Accept. This route validation does not certify a real Radmin session;
-separate-PC testing remains required.
+No private IPv4-range allowlist is used. Radmin, Tailscale and other
+VPNs can use their existing LAN game addresses without adapter whitelists.
+Only valid unicast IPv4 endpoints, unique connected lobby participants and
+authenticated, unanimously opted-in sessions may recover. The game
+does not encrypt the lobby key or snapshots. Use a trusted network;
+do not port-forward the recovery port or expose it publicly. Separate-PC
+network and VPN testing remains required.
 
 Recovery includes a non-activating progress panel with measured peer,
 snapshot-byte and replay-frame progress where available. Saving/loading

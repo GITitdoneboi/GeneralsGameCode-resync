@@ -127,9 +127,10 @@ static GameWindow *textEntryMapDisplay = nullptr;
 static GameWindow *checkboxLimitSuperweapons = nullptr;
 static GameWindow *comboBoxStartingCash = nullptr;
 static GameWindow *windowMap = nullptr;
-static GameWindow *buttonResync = nullptr;
-static NameKeyType buttonResyncID = NAMEKEY_INVALID;
+static GameWindow *checkboxResync = nullptr;
+static NameKeyType checkboxResyncID = NAMEKEY_INVALID;
 static bool resyncEnabled=false;
+static bool updatingResyncCheckbox=false;
 extern bool privateLanLobbyBegin();
 extern bool privateLanLobbyOptedIn();
 extern bool privateLanLobbySetOptIn(bool enabled);
@@ -138,42 +139,78 @@ extern void privateLanLobbyCompatibilityReset();
 
 static void updateResyncControls()
 {
-    if(!buttonResync)return;
+    if(!checkboxResync)return;
     resyncEnabled=privateLanLobbyOptedIn();
-    GadgetButtonSetText(buttonResync,UnicodeString(resyncEnabled?L"Resync on mismatch: ON":L"Resync on mismatch: OFF"));
+    if(GadgetCheckBoxIsChecked(checkboxResync)!=resyncEnabled)
+    {
+        // GadgetCheckBoxSetChecked sends GBM_SELECTED synchronously.
+        updatingResyncCheckbox=true;
+        GadgetCheckBoxSetChecked(checkboxResync,resyncEnabled);
+        updatingResyncCheckbox=false;
+    }
 }
 static void createResyncControls()
 {
-    if(!parentLanGameOptions || !buttonStart) return;
+    if(!parentLanGameOptions || !checkboxLimitSuperweapons) return;
     resyncEnabled=privateLanLobbyBegin();
-    buttonResyncID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateResyncToggle");
-    buttonResync=TheWindowManager->winGetWindowFromId(parentLanGameOptions,buttonResyncID);
+    checkboxResyncID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateResyncToggle");
+    checkboxResync=TheWindowManager->winGetWindowFromId(parentLanGameOptions,checkboxResyncID);
     Int w=0,h=0; parentLanGameOptions->winGetSize(&w,&h);
     if(w<=0 || h<=0)return;
-    if(!buttonResync)
+    if(!checkboxResync)
     {
-        buttonResync=TheWindowManager->gogoGadgetPushButton(parentLanGameOptions,
-            WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,w*326/800,h*48/600,w*240/800,h*34/600,
-            buttonStart->winGetInstanceData(),buttonStart->winGetFont(),FALSE);
-        if(buttonResync)
+        // Derive coordinates from the actual menu, including scaled stock or modded layouts.
+        GameWindow *rowParent=checkboxLimitSuperweapons->winGetParent();
+        GameWindow *controlParent=parentLanGameOptions;
+        Int x=w*326/800,y=h*48/600,cw=w*240/800,ch=h*34/600;
+        Int limitX=0,limitY=0,limitW=0,limitH=0,rowW=0,rowH=0;
+        checkboxLimitSuperweapons->winGetPosition(&limitX,&limitY);
+        checkboxLimitSuperweapons->winGetSize(&limitW,&limitH);
+        if(rowParent && comboBoxStartingCash && comboBoxStartingCash->winGetParent()==rowParent)
         {
-            buttonResync->winSetWindowId(buttonResyncID);
-            buttonResync->winSetOwner(parentLanGameOptions);
-            buttonResync->winSetFont(TheWindowManager->winFindFont("Arial",16,TRUE));
-            buttonResync->winSetTooltip(UnicodeString(L"Private LAN only. Everyone must enable before Accept. Session key is automatic. F8 tests recovery."));
+            rowParent->winGetSize(&rowW,&rowH);
+            Int cashX=0,cashY=0,cashW=0,cashH=0;
+            comboBoxStartingCash->winGetPosition(&cashX,&cashY);
+            comboBoxStartingCash->winGetSize(&cashW,&cashH);
+            const Int gap=w*10/800, desiredW=w*205/800;
+            const Int farthestLeft=rowW-gap-limitW-gap-desiredW;
+            const Int left=limitX<farthestLeft?limitX:farthestLeft;
+            // Avoid starting-cash controls, the player list and chat. If a mod's
+            // layout has no usable space, retain a checkbox in the old header area.
+            if(limitY<cashY+cashH && cashY<limitY+limitH &&
+               left>=cashX+cashW+gap && limitY>=0 && limitY+limitH<=rowH &&
+               desiredW>0 && limitW>0 && limitH>0)
+            {
+                checkboxLimitSuperweapons->winSetPosition(left,limitY);
+                controlParent=rowParent;
+                x=left+limitW+gap;y=limitY;cw=desiredW;ch=limitH;
+            }
         }
+        checkboxResync=TheWindowManager->gogoGadgetCheckbox(controlParent,
+            WIN_STATUS_ENABLED|(checkboxLimitSuperweapons->winGetStatus()&WIN_STATUS_IMAGE),
+            x,y,cw,ch,checkboxLimitSuperweapons->winGetInstanceData(),checkboxLimitSuperweapons->winGetFont(),FALSE);
+        if(checkboxResync)
+        {
+            checkboxResync->winSetWindowId(checkboxResyncID);
+            checkboxResync->winSetOwner(parentLanGameOptions);
+            checkboxResync->winSetFont(TheWindowManager->winFindFont("Arial",14,TRUE));
+            GadgetCheckBoxSetText(checkboxResync,UnicodeString(L"Re-sync on mismatch"));
+            checkboxResync->winSetTooltip(UnicodeString(L"Trusted matches only. Everyone must tick before Accept. Session key is automatic. F8 tests recovery."));
+        }
+        else if(controlParent==rowParent)
+            checkboxLimitSuperweapons->winSetPosition(limitX,limitY);
     }
     updateResyncControls();
 }
 static void toggleResyncControls()
 {
-    if(!buttonResync||!TheLAN)return;
-    const bool enabled=!privateLanLobbyOptedIn();
+    if(!checkboxResync||!TheLAN||updatingResyncCheckbox)return;
+    const bool enabled=GadgetCheckBoxIsChecked(checkboxResync)!=FALSE;
     if(!privateLanLobbySetOptIn(enabled)){
         if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) &&
            !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))
-            MessageBoxOk(UnicodeString(L"Private LAN recovery"),
-                UnicodeString(L"Recovery requires a trusted LAN or supported VPN route. Enable before Accept; after Accept, leave and rejoin to change your choice."),nullptr);
+            MessageBoxOk(UnicodeString(L"Match recovery"),
+                UnicodeString(L"Enable recovery before Accept. After Accept, leave and rejoin to change your choice. All players need a valid IPv4 endpoint and must opt in."),nullptr);
     }
     updateResyncControls();
 }
@@ -185,10 +222,10 @@ static bool commitResyncControls()
 bool exercisePrivateLanLobbyControls()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) ||
-       !buttonResync || !TheLAN || !TheLAN->AmIHost() || resyncEnabled)return false;
+       !checkboxResync || !TheLAN || !TheLAN->AmIHost() || resyncEnabled)return false;
     for(int i=0;i<3;++i){
-        TheWindowManager->winSendSystemMsg(parentLanGameOptions,GBM_SELECTED,(WindowMsgData)buttonResync,buttonResyncID);
-        if(resyncEnabled!=(i!=1)||!commitResyncControls()||
+        GadgetCheckBoxToggle(checkboxResync);
+        if(resyncEnabled!=(i!=1)||GadgetCheckBoxIsChecked(checkboxResync)!=resyncEnabled||!commitResyncControls()||
            GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr,0))return false;
     }
     return true;
@@ -864,7 +901,7 @@ void InitLanGameGadgets()
 
 void DeinitLanGameGadgets()
 {
-    buttonResync=nullptr;resyncEnabled=false;
+    checkboxResync=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;
 	parentLanGameOptions = nullptr;
 	buttonChat = nullptr;
 	buttonSelectMap = nullptr;
@@ -1294,7 +1331,7 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				GameWindow *control = (GameWindow *)mData1;
 				Int controlID = control->winGetWindowId();
 
-                if(controlID==buttonResyncID)
+                if(controlID==checkboxResyncID)
                 {
                     toggleResyncControls();
                     return MSG_HANDLED;

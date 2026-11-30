@@ -2,7 +2,7 @@
  * Private LAN compatibility preflight (Zero Hour).
  * Included by LANAPI.cpp: the stock LAN transport remains unchanged.
  * All state lives on the lobby/UI thread. A fresh key is unicast only to
- * accepted, opted-in private-LAN guests. The LAN transport is not encrypted.
+ * accepted, opted-in LAN guests. The LAN transport is not encrypted.
  * Compatibility data contains only normalized virtual paths and SHA-256 digests.
  */
 #include "Common/FileSystem.h"
@@ -51,8 +51,8 @@ struct CompatHash {
 static bool compatDigest(const void *p,unsigned n,CompatDigest &out,const char *key=nullptr) {
     CompatHash h(key);return h.add(p,n)&&h.finish(out);
 }
-static bool compatPrivateIP(unsigned ip) {
-    return TheLAN && privateLanAddressAllowed(ip, TheLAN->GetLocalIP());
+static bool compatEndpoint(unsigned ip) {
+    return privateLanEndpointValid(ip);
 }
 static bool compatPath(const std::string &p) {
     if(p.empty()||p.size()>240||p.find("..")!=std::string::npos||p.find(':')!=std::string::npos||
@@ -242,7 +242,7 @@ template<class Send> static void compatSend(CompatWire &w,unsigned ip,const char
     memcpy(msg.GameOptions.options,&w,sizeof(w));send(msg,ip);
 }
 template<class Send> static void compatReceive(const LANMessage &msg,unsigned from,Send send) {
-    if(!TheLAN||!compatPrivateIP(from)||!compatPrivateIP(TheLAN->GetLocalIP()))return;
+    if(!TheLAN||!compatEndpoint(from)||!compatEndpoint(TheLAN->GetLocalIP()))return;
     auto game=TheLAN->GetMyGame();char token[33]={};
     if(!game||game->isGameInProgress()||!lobbyMatches()||!lobbySession.enabled)return;
     CompatWire w={};memcpy(&w,msg.GameOptions.options,sizeof(w));
@@ -410,7 +410,7 @@ bool privateLanLobbySetOptIn(bool enabled) {
     lobbySession.requested=false;lobbySession.lastRequest=0;lobbySession.preset=false;
     lobbySession.enabled=false;
     if(enabled){
-        if(!compatPrivateIP(lobbySession.localIP)||!compatPrivateIP(lobbySession.hostIP))return false;
+        if(!compatEndpoint(lobbySession.localIP)||!compatEndpoint(lobbySession.hostIP))return false;
         lobbySession.enabled=true;compatLog("AUTO_KEY_OPT_IN");
     }
     return true;
@@ -447,8 +447,8 @@ bool privateLanLobbyStartCheck() {
     memcpy(compatHost.token,token,33);
     for(int i=1;i<MAX_SLOTS;++i){
         auto slot=compatHost.game->getSlot(i);if(!slot||!slot->isHuman())continue;
-        unsigned ip=slot->getIP();if(!compatPrivateIP(ip)||ip==TheLAN->GetLocalIP()||!slot->isAccepted()){
-            compatSlotReport(i,"not ready or not on a unique private LAN address");compatHost.status=3;return false;
+        unsigned ip=slot->getIP();if(!compatEndpoint(ip)||ip==TheLAN->GetLocalIP()||!slot->isAccepted()){
+            compatSlotReport(i,"not ready or missing a unique IPv4 endpoint");compatHost.status=3;return false;
         }
         for(int j=1;j<i;++j)if(compatHost.peers[j].ip==ip){compatSlotReport(i,"duplicate LAN address");compatHost.status=3;return false;}
         compatHost.peers[i].ip=ip;
@@ -480,7 +480,7 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
     CompatWire w={};memcpy(&w,msg.GameOptions.options,sizeof(w));
     if(w.kind!=COMPAT_START||w.offset!=COMPAT_START_MAGIC)return applyPrivateLanSessionCode(nullptr);
     char token[33]={};
-    if(w.version!=COMPAT_VERSION||!compatPrivateIP(from)||(!lobbySession.preset&&!lobbySession.acceptedIntent)||
+    if(w.version!=COMPAT_VERSION||!compatEndpoint(from)||(!lobbySession.preset&&!lobbySession.acceptedIntent)||
        !compatToken(token)||from!=lobbySession.hostIP||!compatGuest.ready||
        compatGuest.game!=lobbySession.game||compatGuest.hostIP!=from||
        compatGuest.map!=lobbySession.game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)||

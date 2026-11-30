@@ -59,6 +59,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include <winsock.h>
 #include <bcrypt.h>
 #include "GameNetwork/PrivateLanAddress.h"
+#include "GameClient/GadgetCheckBox.h"
 #include "PrivateLanProgress.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/ModuleFactory.h"
@@ -1126,11 +1127,6 @@ struct PrivateLanRecoveryConfig
     char token[33] = {};
 };
 
-static bool privateAddress(UnsignedInt ip, UnsignedInt local)
-{
-    return privateLanAddressAllowed(ip, local);
-}
-
 static bool privateLanConfig(PrivateLanRecoveryConfig &cfg)
 {
     if (!TheNetwork || !TheLAN || TheGameLogic->getGameMode()!=GAME_LAN ||
@@ -1154,7 +1150,7 @@ static bool privateLanConfig(PrivateLanRecoveryConfig &cfg)
             continue;
         }
         const UnsignedInt ip=game->getConstLANSlot(n)->getIP();
-        if (!privateAddress(ip, game->getConstLANSlot(local)->getIP()) || (n!=local && !TheNetwork->isPlayerConnected(n))) return false;
+        if (!privateLanEndpointValid(ip) || (n!=local && !TheNetwork->isPlayerConnected(n))) return false;
         for (int j=0;j<n;++j) if (cfg.peerIPs[j]==ip) return false;
         cfg.peerIPs[n]=ip;
         if(cfg.coordinatorSlot<0)cfg.coordinatorSlot=n;
@@ -3620,7 +3616,8 @@ static void runPrivateLanGuiSmoke()
                 if(!optOut && !privateLanLobbyOptedIn()){
                     GameWindow *toggle=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateResyncToggle"));
                     if(!toggle)return;
-                    TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)toggle,toggle->winGetWindowId());
+                    GadgetCheckBoxToggle(toggle);
+                    if(!GadgetCheckBoxIsChecked(toggle)){testWrite("gui-live-setup-error.txt","AUTO_KEY_CHECKBOX_NOT_CHECKED");stage=7;return;}
                 }
                 if(privateLanLobbyOptedIn()==optOut||GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr,0)){
                     testWrite("gui-live-setup-error.txt","AUTO_KEY_OPT_IN_FAILED");stage=7;return;
