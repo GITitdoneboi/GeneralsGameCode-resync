@@ -3537,7 +3537,20 @@ static void runPrivateLanGuiSmoke()
                     const int local=game->getLocalSlotNum();
                     if(local>=0 && !game->getSlot(local)->isAccepted()){
                         GameWindow *button=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:ButtonStart"));
-                        if(button)TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
+                        if(button){
+                            TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
+                            static bool consentTested=false;
+                            if(!consentTested&&GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0)){
+                                extern bool privateLanLobbyOptedIn();
+                                extern bool privateLanLobbySetOptIn(bool);
+                                const bool before=privateLanLobbyOptedIn();
+                                if(privateLanLobbySetOptIn(!before)||privateLanLobbyOptedIn()!=before){
+                                    testWrite("gui-live-setup-error.txt","AUTO_KEY_CONSENT_CHANGED_AFTER_ACCEPT");stage=7;return;
+                                }
+                                testWrite("gui-auto-key-consent-locked.txt","LOCKED_AFTER_ACCEPT");
+                                consentTested=true;
+                            }
+                        }
                     }
                 }
             }

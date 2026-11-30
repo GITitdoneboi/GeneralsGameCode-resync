@@ -8,7 +8,7 @@ Extract the packaged ZIP, run Install-Private-LAN.cmd once, and choose your Zero
 
 1. Open Multiplayer > Network and host or join a LAN match.
 2. Host: click Resync on mismatch to enable it.
-3. Every guest: enable Resync on mismatch before clicking Accept. The setting is local opt-in, not forced on other players. The key is generated automatically during preflight, sent only to requesting accepted private-address guests and activated by the signed match start. There is no code entry or clipboard step.
+3. Every guest: enable Resync on mismatch before clicking Accept. The setting is local opt-in, not forced on other players. Once a guest clicks Accept, leave and rejoin to change that choice. The key is generated automatically during preflight, sent only to requesting accepted private-address guests and activated by the signed match start. There is no code entry or clipboard step.
 4. Host: click Start to verify compatible game files. All players get the results in lobby chat. Once every player passes, click Start again within 60 seconds. The host and potential successor coordinators may need to permit inbound TCP 38088 on its private network firewall only.
 5. Press F8 on any one human player while in the match to deliberately inject a random-state mismatch. Normal play doesn't require F8.
 

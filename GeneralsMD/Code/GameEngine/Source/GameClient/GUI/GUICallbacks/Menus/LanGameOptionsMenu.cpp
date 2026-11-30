@@ -173,7 +173,7 @@ static void toggleResyncControls()
         if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) &&
            !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))
             MessageBoxOk(UnicodeString(L"Private LAN recovery"),
-                UnicodeString(L"Recovery settings can only change before accepting, and require private LAN addresses."),nullptr);
+                UnicodeString(L"Recovery settings require private LAN addresses. After Accept, leave and rejoin to change your recovery choice."),nullptr);
     }
     updateResyncControls();
 }

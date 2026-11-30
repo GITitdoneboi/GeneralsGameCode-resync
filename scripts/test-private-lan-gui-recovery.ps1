@@ -78,6 +78,9 @@ try{
   }
   if($r -match 'AUTO_KEY_START_COMMITTED'){throw 'Key activated despite failed preflight'}
   if((Test-Path "$run\slot$OptOutSlot\private-compatibility.txt") -and ((Get-Content "$run\slot$OptOutSlot\private-compatibility.txt" -Raw) -match 'AUTO_KEY_ESTABLISHED|AUTO_KEY_START_AUTHENTICATED')){throw 'Opted-out guest received key'}
+  for($i=1;$i -lt 4;$i++){
+   if((Get-Content "$run\slot$i\gui-auto-key-consent-locked.txt" -Raw).Trim() -ne 'LOCKED_AFTER_ACCEPT'){throw "Guest $i consent was not locked after Accept"}
+  }
   Write-Host "GUI_AUTO_KEY_OPTOUT_PASS slot=$OptOutSlot"
   return
  }
@@ -97,6 +100,9 @@ try{
  if((Get-Content "$run\slot0\compat-lobby-result.txt" -Raw).Trim() -ne 'COMPAT_PASS'){throw 'GUI preflight failed'}
  if((Get-Content "$run\slot0\gui-live-start-requested.txt" -Raw).Trim() -ne 'START_BUTTON_SELECTED'){throw 'Actual Start button was not used'}
  if((Get-Content "$run\slot0\gui-live-map-ready.txt" -Raw).Trim() -ne "ALL_MAPS_AVAILABLE"){throw "Map availability not verified"}
+  for($i=1;$i -lt 4;$i++){
+   if((Get-Content "$run\slot$i\gui-auto-key-consent-locked.txt" -Raw).Trim() -ne 'LOCKED_AFTER_ACCEPT'){throw "Guest $i consent was not locked after Accept"}
+  }
  $baseline=$null;$target=$null
  for($i=0;$i -lt 4;$i++){
   $dir=Join-Path $run "slot$i"

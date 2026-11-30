@@ -399,7 +399,10 @@ bool privateLanLobbyBegin() {
 bool privateLanLobbyOptedIn(){return lobbyMatches()&&lobbySession.enabled;}
 bool privateLanLobbySetOptIn(bool enabled) {
     privateLanLobbyBegin();
-    if(!lobbyMatches()||localGuestAccepted())return false;
+    // Once a guest sends Accept, its recovery consent must stay stable until
+    // it leaves/rejoins. The local GameSlot accepted flag can lag the host.
+    if(!lobbyMatches()||localGuestAccepted()||
+       (!TheLAN->AmIHost()&&lobbySession.acceptedIntent))return false;
     if(enabled==lobbySession.enabled)return true;
     compatHost=CompatHost();compatGuest=CompatGuest();
     memset(lobbySession.key,0,33);memset(lobbySession.nonce,0,16);memset(lobbySession.challenge,0,16);
@@ -414,7 +417,7 @@ bool privateLanLobbySetOptIn(bool enabled) {
 }
 
 void privateLanLobbyRecordAccept(){
-    if(lobbyMatches()&&!TheLAN->AmIHost()){
+    if(lobbyMatches()&&!TheLAN->AmIHost()&&!lobbySession.acceptedIntent){
         lobbySession.acceptedIntent=true;
         if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))compatLog("AUTO_KEY_ACCEPT_INTENT");
     }
