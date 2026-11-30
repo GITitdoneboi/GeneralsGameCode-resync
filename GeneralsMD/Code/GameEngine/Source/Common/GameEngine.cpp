@@ -2408,6 +2408,48 @@ static void runPrivateLanRecovery()
     }
 }
 
+// Regression-only milestone for historical recovery. Capture an outside-update
+// state but never promote it into production consensus or rewind the network.
+static void privateCheckpointCaptureProbe()
+{
+    static bool attempted=false;
+    if(attempted || !TheNetwork || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN",nullptr,0) ||
+       !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame())return;
+    char value[16]={};
+    DWORD len=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME",value,sizeof(value));
+    if(!len || len>=sizeof(value))return;
+    char *end=nullptr;
+    unsigned long target=strtoul(value,&end,10);
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(*end || target<20 || target>100000 || frame<target)return;
+    attempted=true;
+    AsciiString logPath=TheGlobalData->getPath_UserData();logPath.concat("checkpoint-capture.txt");
+    FILE *log=fopen(logPath.str(),"w");
+    if(!log){TheGameEngine->setQuitting(TRUE);return;}
+    bool pass=false;
+    const UnsignedInt crc=TheGameLogic->getCRC(CRC_RECALC),rng=GetGameLogicRandomSeedCRC();
+    const UnsignedInt counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
+    const DWORD start=GetTickCount();
+    if(frame==target){
+        struct CaptureTransferScope {
+            CaptureTransferScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
+            ~CaptureTransferScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
+        } scope;
+        try{
+            CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
+            AsciiString path;
+            std::vector<unsigned char> data;
+            UnsignedInt header[7]={};
+            pass=privateCreateSnapshot(log,"resync-periodic.sav",frame,crc,rng,counter,path,data,header);
+        }catch(...){pass=false;}
+    }
+    fprintf(log,"CHECKPOINT_CAPTURE_%s frame=%u crc=%08X rng=%08X counter=%u elapsed_ms=%lu\n",
+        pass?"PASS":"FAILED",frame,crc,rng,counter,(unsigned long)(GetTickCount()-start));
+    fclose(log);
+    if(!pass)TheGameEngine->setQuitting(TRUE);
+}
+
 static void runCheckpointRoundTripProbe()
 {
     static bool attempted = false;
@@ -2819,6 +2861,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
+            privateCheckpointCaptureProbe();
 			runPrivateLanFaultProbe();
             runPrivateLanRecovery();
             runCheckpointRoundTripProbe();

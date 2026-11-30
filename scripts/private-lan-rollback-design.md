@@ -18,3 +18,19 @@ Status: design, not a production rollback system. Protocol 5 uses majority recov
 6. Stress late battles, departures, repeat divergence, sparse rosters, save failures, journal loss, network delay, actual player-issued commands, and real separate PCs. Profile long restore times before promising an unobtrusive rollback.
 
 Current manual ties are useful, but must not be described as automatic last-known-good recovery. A checkpoint can be unanimously agreed and still contain a bug that later causes deterministic failure.
+
+## Verified first milestone (30 November 2026)
+
+The test-only capture hook runs after a complete logic update and before the deliberate fault/recovery probes. It uses the already tested recovery-format serializer, skips all ordinary games, never promotes a checkpoint into the live protocol, never rolls back the network, and fails the fixture if the target frame was skipped or saving changed the frame/CRC/RNG/next object ID.
+
+Three independent loopback LAN processes and three brutal AI opponents (Twilight Flame, seed 12345) captured at frame 300. All recorded CRC 8DB632E4, RNG 838081F9 and next object ID 233. Compared with a separate no-capture control, their frame-900 pre-fault CRC was the same (5D9569EB); normal recovery and the subsequent 297 overlapping simulation frames were identical. A fresh 3-peer load-only probe loaded the historical frame-300 save and verified the saved authoritative CRC/RNG on each peer. These checks are performed by the external test harness, not an in-game consensus protocol. The capture fixture is a development tool, not a user-facing automatic checkpoint system.
+
+Reproduce with a build of this branch and staged headless runtime:
+
+    & scripts/test-private-lan-checkpoint-capture.ps1
+
+Or capture at a specific frame before an ordinary deliberate native fault:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 3 -LateToken -Seed 12345 -CaptureFrame 300 -Frame 900 -FollowFrames 300 -TimeoutSeconds 480
+
+Next milestone: exact-frame checkpoint attestation and ordered command journal. A successful historical load by itself does not re-execute commands or reconcile the live transport.
