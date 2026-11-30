@@ -4335,7 +4335,7 @@ Bool inCRCGen = FALSE;
 // Recovery-time diagnostic only. Sorted object IDs let a host distinguish
 // individual object divergence from a different list order. The regular CRC
 // remains the authority for whether recovery can resume.
-void privateLanDescribeState(UnsignedInt out[4],std::vector<UnsignedInt> &objects)
+void privateLanDescribeState(UnsignedInt *out,std::vector<UnsignedInt> &objects)
 {
     objects.clear();
     std::map<UnsignedInt,UnsignedInt> objectHashes;
