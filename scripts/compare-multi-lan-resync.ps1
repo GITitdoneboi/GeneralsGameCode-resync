@@ -37,7 +37,10 @@ param(
   [ValidateRange(-1,7)][int]$CorruptCheckpointSlot=-1,
   [ValidateRange(-1,7)][int]$CorruptJournalSlot=-1,
   [ValidateRange(0,1)][int]$CorruptJournalIndex=1,
-  [ValidateRange(-1,7)][int]$HistoryBadSlot=-1
+  [ValidateRange(-1,7)][int]$HistoryBadSlot=-1,
+  [string]$BinaryOverride,
+  [string]$RuntimeOverride,
+  [switch]$NoLegacyDependencies
 )
 $ErrorActionPreference='Stop'
 if($LiveRollback -and (!$Journal -or !$TieFault -or $ReplayProbe)){throw 'LiveRollback requires a journal tie fixture.'}
@@ -89,6 +92,10 @@ public static class RecoveryKeyTest { [DllImport("user32.dll")] public static ex
 }
 $root=Split-Path $PSScriptRoot -Parent
 $runtime=Join-Path $root $(if($Graphical){'build\graphical-runtime'}else{'build\runtime'})
+if($RuntimeOverride){
+  $runtime=(Resolve-Path -LiteralPath $RuntimeOverride).Path
+  if($runtime -notlike '*\build\*'){throw 'Use an isolated build runtime'}
+}
 if($SameCameraHeight){
   if(!$Graphical -or $LoadOnlySnapshot){throw 'Shared camera recovery fixture requires a fresh graphical match.'}
   $sourceRuntime=$runtime
@@ -112,13 +119,21 @@ if($SameCameraHeight){
   Write-Host "CAMERA_FIXTURE height=$SameCameraHeight runtime=$runtime sha256=$((Get-FileHash (Join-Path $data 'INI\\GameData.ini')).Hash)"
 }
 $binary=Join-Path $root 'build\resync\GeneralsMD\generalszh.exe'
+if($BinaryOverride){$binary=(Resolve-Path -LiteralPath $BinaryOverride).Path;if($binary -notlike '*\build\*'){throw 'Use an isolated candidate binary'}}
 $exe=Join-Path $runtime 'generalszh-multi-test.exe'
 Copy-Item $binary $exe -Force
-Copy-Item C:\msys64\mingw32\bin\libwinpthread-1.dll $runtime -Force
-$dx=Join-Path $runtime 'd3dx8d.dll'
-if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
-$guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
-if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
+if((Get-FileHash $binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Test copy hash mismatch'}
+if($NoLegacyDependencies){
+  foreach($name in 'd3dx8.dll','d3dx8d.dll','libwinpthread-1.dll'){
+    if(Test-Path (Join-Path $runtime $name)){throw "Unexpected dependency in SDK-free test runtime: $name"}
+  }
+}else{
+  Copy-Item C:\msys64\mingw32\bin\libwinpthread-1.dll $runtime -Force
+  $dx=Join-Path $runtime 'd3dx8d.dll'
+  if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
+  $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
+  if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
+}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
 $envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}

@@ -2,7 +2,8 @@
 param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
- [ValidateRange(120,1200)][int]$TimeoutSeconds=600
+ [ValidateRange(120,1200)][int]$TimeoutSeconds=600,
+ [switch]$NoLegacyDependencies
 )
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -16,7 +17,11 @@ New-Item -ItemType Directory -Path $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-gui-live-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary -Destination $exe
 $dependency=Join-Path $Runtime 'libwinpthread-1.dll'
-if(!(Test-Path $dependency)){
+if($NoLegacyDependencies){
+ foreach($name in 'd3dx8.dll','d3dx8d.dll','libwinpthread-1.dll'){
+  if(Test-Path (Join-Path $Runtime $name)){throw "Unexpected dependency in SDK-free test runtime: $name"}
+ }
+}elseif(!(Test-Path $dependency)){
  Copy-Item -LiteralPath 'C:\msys64\mingw32\bin\libwinpthread-1.dll' -Destination $dependency
 }
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable does not match isolated build'}

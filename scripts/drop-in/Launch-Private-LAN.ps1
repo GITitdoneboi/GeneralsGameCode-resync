@@ -12,12 +12,17 @@ $game=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path -LiteralPath (Join-Path $game 'INIZH.big'))){throw 'Place this installed patch inside your Zero Hour folder using Install-Private-LAN.cmd.'}
 $exe=Join-Path $PSScriptRoot 'generalszh-private-lan.exe'
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw|ConvertFrom-Json
-foreach($file in 'generalszh-private-lan.exe','libwinpthread-1.dll'){
+$sdkFree=($manifest.requiresLegacySdk -is [bool] -and $manifest.requiresLegacySdk -eq $false)
+$files=@('generalszh-private-lan.exe')
+if(!$sdkFree){$files+='libwinpthread-1.dll'}
+foreach($file in $files){
     $path=Join-Path $PSScriptRoot $file
     if(!(Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path).Hash -ne $manifest.files.PSObject.Properties[$file].Value){throw "Patch file missing or altered: $file. Reinstall the patch."}
 }
-$dx=Join-Path $PSScriptRoot 'd3dx8d.dll'
-if(!(Test-Path -LiteralPath $dx) -or (Get-FileHash -LiteralPath $dx).Hash -ne 'F6E4B6004BA3A6AA8D47F5D273E668123891DA09DD3D907CE29D4AAAE8BA984E'){throw 'Verified Microsoft SDK DLL missing. Reinstall the patch.'}
+if(!$sdkFree){
+    $dx=Join-Path $PSScriptRoot 'd3dx8d.dll'
+    if(!(Test-Path -LiteralPath $dx) -or (Get-FileHash -LiteralPath $dx).Hash -ne 'F6E4B6004BA3A6AA8D47F5D273E668123891DA09DD3D907CE29D4AAAE8BA984E'){throw 'Verified Microsoft SDK DLL missing. Reinstall the patch.'}
+}
 if($NewCode -and $SessionCode){throw 'Use either -NewCode or -SessionCode.'}
 if($NewCode){$SessionCode=[Guid]::NewGuid().ToString('N')}
 if(!$SessionCode){$SessionCode=Read-Host 'Enter host session code (32 hexadecimal characters)'}

@@ -20,7 +20,9 @@ $GameDirectory=(Resolve-Path -LiteralPath $GameDirectory.Trim('"')).Path
 if(!(Test-Path -LiteralPath (Join-Path $GameDirectory 'INIZH.big') -PathType Leaf)){throw "Not a Zero Hour game folder: $GameDirectory. Select the folder containing INIZH.big."}
 if(Get-Process 'generalszh-private-lan' -ErrorAction SilentlyContinue){throw 'Close the experimental game before installing/updating.'}
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
-$files=@('generalszh-private-lan.exe','libwinpthread-1.dll','Launch-Private-LAN.ps1','Start-Private-LAN.cmd','README.txt','LICENSE.md','LICENSE-winpthreads.txt')
+$sdkFree=($manifest.requiresLegacySdk -is [bool] -and $manifest.requiresLegacySdk -eq $false)
+$files=@('generalszh-private-lan.exe','Launch-Private-LAN.ps1','Start-Private-LAN.cmd','README.txt','LICENSE.md')
+if(!$sdkFree){$files+=@('libwinpthread-1.dll','LICENSE-winpthreads.txt')}
 foreach($file in $files){
     $expected=$manifest.files.PSObject.Properties[$file].Value
     if(!$expected -or !(Matches-Hash (Join-Path $PSScriptRoot $file) $expected)){throw "Package validation failed: $file"}
@@ -32,6 +34,7 @@ try {
     New-Item -ItemType Directory -Path $stage -ErrorAction Stop|Out-Null
     foreach($file in $files){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage}
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Destination $stage
+    if(!$sdkFree){
     $dx=Join-Path $stage 'd3dx8d.dll'
     # The headless test guard and all unknown DLLs are rejected by exact SHA-256.
     $existing=@((Join-Path $dest 'd3dx8d.dll'),(Join-Path $GameDirectory 'd3dx8d.dll'))|Where-Object {Matches-Hash $_ $dllSHA}|Select-Object -First 1
@@ -80,6 +83,9 @@ try {
         } finally {$zip.Dispose()}
     }
     if(!(Matches-Hash $dx $dllSHA)){throw 'Microsoft graphics DLL verification failed.'}
+    }else{
+        Write-Host 'SDK-free Microsoft build: no legacy graphics DLL or SDK download needed.'
+    }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $stage 'Play Zero Hour - Private LAN.lnk'))
     $shortcut.TargetPath = Join-Path $dest 'generalszh-private-lan.exe'
     $shortcut.WorkingDirectory = $GameDirectory
