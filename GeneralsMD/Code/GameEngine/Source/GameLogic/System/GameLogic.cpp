@@ -5404,8 +5404,9 @@ void GameLogic::xfer( Xfer *xfer )
                     fprintf(stderr,"RECOVERY_LOAD_SIDE_EFFECT index=%u name=%s temp_id=%u saved_id=%u before=%u created=%u transferred=%u\n",
                         (unsigned)i,thingTemplate->getName().str(),(unsigned)temporaryID,(unsigned)obj->getID(),
                         (unsigned)beforeCount,(unsigned)afterCreate,(unsigned)afterXfer);
-                fprintf(stderr,"RECOVERY_LOAD_OBJECT index=%u name=%s id=%u temporary=%u\n",
-                    (unsigned)i,thingTemplate->getName().str(),(unsigned)obj->getID(),(unsigned)temporaryID);
+                if (obj->getID() >= temporaryID)
+                    fprintf(stderr,"RECOVERY_LOAD_UNEXPECTED_ID index=%u name=%s id=%u temporary=%u\n",
+                        (unsigned)i,thingTemplate->getName().str(),(unsigned)obj->getID(),(unsigned)temporaryID);
             }
 
 			// end of block of data (not necessary in a load, but looks symettrically nice)
