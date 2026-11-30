@@ -193,7 +193,7 @@ static void createResyncControls()
         {
             checkboxResync->winSetWindowId(checkboxResyncID);
             checkboxResync->winSetOwner(parentLanGameOptions);
-            checkboxResync->winSetFont(TheWindowManager->winFindFont("Arial",14,TRUE));
+            checkboxResync->winSetFont(checkboxLimitSuperweapons->winGetFont());
             GadgetCheckBoxSetText(checkboxResync,UnicodeString(L"Re-sync on mismatch"));
             checkboxResync->winSetTooltip(UnicodeString(L"Trusted matches only. Everyone must tick before Accept. Session key is automatic. F8 tests recovery."));
         }
@@ -222,7 +222,8 @@ static bool commitResyncControls()
 bool exercisePrivateLanLobbyControls()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) ||
-       !checkboxResync || !TheLAN || !TheLAN->AmIHost() || resyncEnabled)return false;
+       !checkboxResync || !checkboxLimitSuperweapons || !TheLAN || !TheLAN->AmIHost() || resyncEnabled)return false;
+    if(checkboxResync->winGetFont()!=checkboxLimitSuperweapons->winGetFont())return false;
     for(int i=0;i<3;++i){
         GadgetCheckBoxToggle(checkboxResync);
         if(resyncEnabled!=(i!=1)||GadgetCheckBoxIsChecked(checkboxResync)!=resyncEnabled||!commitResyncControls()||
