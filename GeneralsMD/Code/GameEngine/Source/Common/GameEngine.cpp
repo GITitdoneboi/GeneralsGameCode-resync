@@ -1504,6 +1504,7 @@ static constexpr int PRIVATE_HISTORY_SLOTS=2;
 static constexpr int PRIVATE_HISTORY_WORDS=PRIVATE_HISTORY_ENTRY_WORDS*PRIVATE_HISTORY_SLOTS;
 static constexpr int PRIVATE_HISTORY_TABLE_WORDS=4+MAX_SLOTS*PRIVATE_HISTORY_WORDS;
 static UnsignedInt privateCheckpointMetadata[PRIVATE_HISTORY_SLOTS][5]={};
+static UnsignedInt privateCheckpointIntegrity[PRIVATE_HISTORY_SLOTS][8]={};
 static NetworkInterface *privatePeriodicNetwork=nullptr;
 static UnsignedInt privatePeriodicFrame=0,privatePeriodicRoster=0;
 static bool privatePeriodicEnabled()
@@ -1525,6 +1526,7 @@ static void privateResetPeriodicHistory()
 {
     for(int i=0;i<PRIVATE_HISTORY_SLOTS;++i)privateDiscardPeriodicJournal(i);
     memset(privateCheckpointMetadata,0,sizeof(privateCheckpointMetadata));
+    memset(privateCheckpointIntegrity,0,sizeof(privateCheckpointIntegrity));
     privatePeriodicNetwork=nullptr;privatePeriodicFrame=privatePeriodicRoster=0;
 }
 static UnsignedInt *privateHistoryRow(UnsignedInt *table,int slot){return table+4+slot*PRIVATE_HISTORY_WORDS;}
@@ -1536,27 +1538,43 @@ static bool privateHistoryNonzero(const UnsignedInt *row,int count)
     for(int i=0;i<count;++i)if(row[i])return true;
     return false;
 }
-static bool privateHistoryDigest(const AsciiString &path,UnsignedInt *result)
+// SHA-256 of a bounded file, streamed so a populated checkpoint does not
+// require another complete allocation just to verify its local disk copy.
+static bool privateHistoryDigest(const AsciiString &path,UnsignedInt *result,UnsignedInt limit=4194320)
 {
-    FILE *file=fopen(path.str(),"rb");
-    if(!file)return false;
+    FILE *file=fopen(path.str(),"rb");if(!file)return false;
     if(fseek(file,0,SEEK_END)){fclose(file);return false;}
     const long length=ftell(file);
-    if(length<16 || length>4194320 || fseek(file,0,SEEK_SET)){fclose(file);return false;}
-    std::vector<unsigned char> data((size_t)length);
-    bool ok=fread(data.data(),1,data.size(),file)==data.size();
-    fclose(file);
+    if(length<16 || (UnsignedInt)length>limit || fseek(file,0,SEEK_SET)){fclose(file);return false;}
     BCRYPT_ALG_HANDLE alg=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;
     DWORD lengthObject=0,returned=0;
-    if(ok)ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)==0;
-    if(ok)ok=BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,(PUCHAR)&lengthObject,sizeof(lengthObject),&returned,0)==0 && lengthObject && lengthObject<65536;
+    bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)==0;
+    if(ok)ok=BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,(PUCHAR)&lengthObject,sizeof(lengthObject),&returned,0)==0 &&
+             lengthObject && lengthObject<65536;
     std::vector<unsigned char> object(ok?lengthObject:0);
     if(ok)ok=BCryptCreateHash(alg,&hash,object.data(),lengthObject,nullptr,0,0)==0;
-    if(ok)ok=BCryptHashData(hash,data.data(),(ULONG)data.size(),0)==0 &&
+    unsigned char chunk[32768];
+    long remaining=length;
+    while(ok && remaining){
+        const size_t n=remaining>(long)sizeof(chunk)?sizeof(chunk):(size_t)remaining;
+        ok=fread(chunk,1,n,file)==n && BCryptHashData(hash,chunk,(ULONG)n,0)==0;
+        remaining-=(long)n;
+    }
+    if(ok)ok=fgetc(file)==EOF && feof(file) && !ferror(file) &&
              BCryptFinishHash(hash,(PUCHAR)result,32,0)==0;
+    if(fclose(file)!=0)ok=false;
     if(hash)BCryptDestroyHash(hash);
     if(alg)BCryptCloseAlgorithmProvider(alg,0);
     return ok;
+}
+static bool privateCheckpointIntact(int index)
+{
+    if(index<0 || index>=PRIVATE_HISTORY_SLOTS || !privateHistoryNonzero(privateCheckpointIntegrity[index],8))return false;
+    AsciiString name(privateHistorySaveName(index));
+    AsciiString path=TheGameState->getSaveGamePathForRead(name);
+    UnsignedInt digest[8]={};
+    return privateHistoryDigest(path,digest,RECOVERY_LIMIT) &&
+           !memcmp(digest,privateCheckpointIntegrity[index],sizeof(digest));
 }
 static bool privateHistoryRecordWire(SOCKET sock,ResyncAuth &auth,UnsignedInt *record,bool send)
 {
@@ -1568,7 +1586,7 @@ static bool privateHistoryTableWire(SOCKET sock,ResyncAuth &auth,UnsignedInt *ta
     return resyncWords(sock,table,PRIVATE_HISTORY_TABLE_WORDS,send) &&
            auth.tag(sock,13,table,PRIVATE_HISTORY_TABLE_WORDS,nullptr,0,send);
 }
-static void privateLocalHistory(const PrivateLanRecoveryConfig &cfg,UnsignedInt target,UnsignedInt *row)
+static void privateLocalHistory(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,UnsignedInt *row)
 {
     memset(row,0,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt));
     const UnsignedInt roster=privateRosterMask(cfg);
@@ -1578,8 +1596,15 @@ static void privateLocalHistory(const PrivateLanRecoveryConfig &cfg,UnsignedInt 
     for(int i=0;i<(periodic?PRIVATE_HISTORY_SLOTS:1);++i){
         auto *entry=privateHistoryEntry(row,i);
         const auto *meta=privateCheckpointMetadata[i];
-        if(!meta[0] || meta[0]>=target || target-meta[0]>10000 || meta[4]!=roster ||
-           !(periodic?privateFinalizePeriodicJournal(i,target):privateFinalizeLiveCommandJournal(target)))continue;
+        if(!meta[0] || meta[0]>=target || target-meta[0]>10000 || meta[4]!=roster)continue;
+        if(!privateCheckpointIntact(i)){
+            fprintf(log,"PRIVATE_LAN_HISTORY_LOCAL_SNAPSHOT_INVALID index=%d checkpoint=%u\n",i,meta[0]);fflush(log);
+            continue;
+        }
+        if(!(periodic?privateFinalizePeriodicJournal(i,target):privateFinalizeLiveCommandJournal(target))){
+            fprintf(log,"PRIVATE_LAN_HISTORY_LOCAL_JOURNAL_INVALID index=%d checkpoint=%u\n",i,meta[0]);fflush(log);
+            continue;
+        }
         AsciiString path=TheGlobalData->getPath_UserData();path.concat(privateHistoryJournalName(i));
         if(!privateHistoryDigest(path,entry+5)){memset(entry,0,PRIVATE_HISTORY_ENTRY_WORDS*sizeof(UnsignedInt));continue;}
         memcpy(entry,meta,sizeof(privateCheckpointMetadata[i]));
@@ -1824,7 +1849,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     UnsignedInt *hostVote=privateVote(table,cfg.localSlot);
     hostVote[0]=crc;hostVote[1]=rng;hostVote[2]=(UnsignedInt)TheGameLogic->getObjectIDCounter();
     UnsignedInt history[PRIVATE_HISTORY_TABLE_WORDS]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,roster};
-    privateLocalHistory(cfg,frame,privateHistoryRow(history,cfg.localSlot));
+    privateLocalHistory(log,cfg,frame,privateHistoryRow(history,cfg.localSlot));
     std::string diagnostic;
     for(int n=0;n<MAX_SLOTS;++n)
     {
@@ -2133,7 +2158,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     if(privateMode){
         PrivateStateDiagnostic state;state.collect();
         UnsignedInt localHistory[PRIVATE_HISTORY_WORDS]={},history[PRIVATE_HISTORY_TABLE_WORDS]={};
-        privateLocalHistory(cfg,frame,localHistory);
+        privateLocalHistory(log,cfg,frame,localHistory);
         if(!transferStateDiagnostic(peer.value,auth,state,true) ||
            !privateHistoryRecordWire(peer.value,auth,localHistory,true))return false;
         if(!privateVoteWire(peer.value,auth,table,false) || !privateValidateVotes(cfg,frame,table,badCRC,badRNG,localCounter) ||
@@ -2622,10 +2647,14 @@ static void privatePeriodicCheckpoint()
     const bool trial=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PERIODIC",nullptr,0)!=0 &&
                      GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
     if(trial && privateTestRecoveryDone)return; // preserve finalized evidence for the fixture
-    const UnsignedInt first=trial?120:300,interval=trial?120:1800;
+    char schedule[16]={};
+    GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PERIODIC",schedule,sizeof(schedule));
+    const bool accelerated=trial && strcmp(schedule,"real")!=0;
+    const UnsignedInt first=accelerated?120:300,interval=accelerated?120:1800;
     if(frame<first || (frame-first)%interval)return;
     const int index=((frame-first)/interval)%PRIVATE_HISTORY_SLOTS;
     memset(privateCheckpointMetadata[index],0,sizeof(privateCheckpointMetadata[index]));
+    memset(privateCheckpointIntegrity[index],0,sizeof(privateCheckpointIntegrity[index]));
     privateDiscardPeriodicJournal(index);
     AsciiString logPath=TheGlobalData->getPath_UserData();logPath.concat("private-periodic-checkpoint.txt");
     FILE *log=fopen(logPath.str(),"a");
@@ -2642,11 +2671,28 @@ static void privatePeriodicCheckpoint()
         CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
         AsciiString path;std::vector<unsigned char> data;UnsignedInt header[7]={};
         pass=privateCreateSnapshot(log,privateHistorySaveName(index),frame,crc,rng,counter,path,data,header);
+        if(pass)pass=privateHistoryDigest(path,privateCheckpointIntegrity[index],RECOVERY_LIMIT);
         if(pass)pass=privateStartPeriodicJournal(index,frame);
     }catch(...){pass=false;}
     if(pass){
         const UnsignedInt metadata[5]={frame,crc,rng,counter,roster};
         memcpy(privateCheckpointMetadata[index],metadata,sizeof(metadata));
+        // Fixture-only: deliberately corrupt this client's newly saved local
+        // candidate after recording its fingerprint. Healthy peers remain intact.
+        char corrupt[16]={};
+        if(accelerated && frame==240 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT",corrupt,sizeof(corrupt)) &&
+           atoi(corrupt)==cfg.localSlot){
+            AsciiString name(privateHistorySaveName(index));
+            AsciiString path=TheGameState->getSaveGamePathForRead(name);
+            FILE *bad=fopen(path.str(),"r+b");bool altered=false;
+            if(bad && fseek(bad,16,SEEK_SET)==0){
+                int byte=fgetc(bad);
+                altered=byte!=EOF && fseek(bad,16,SEEK_SET)==0 && fputc(byte^1,bad)!=EOF;
+            }
+            if(bad && fclose(bad)!=0)altered=false;
+            fprintf(log,"PERIODIC_CHECKPOINT_TEST_CORRUPTED slot=%d frame=%u ok=%d\n",index,frame,altered?1:0);
+            if(!altered)TheGameEngine->setQuitting(TRUE);
+        }
     }else privateDiscardPeriodicJournal(index);
     fprintf(log,"PERIODIC_CHECKPOINT_%s slot=%d frame=%u crc=%08X rng=%08X counter=%u roster=%02X elapsed_ms=%lu\n",
             pass?"PASS":"FAILED",index,frame,crc,rng,counter,roster,(unsigned long)(GetTickCount()-start));
@@ -2688,6 +2734,8 @@ static void privateCheckpointCaptureProbe()
             std::vector<unsigned char> data;
             UnsignedInt header[7]={};
             pass=privateCreateSnapshot(log,"resync-periodic.sav",frame,crc,rng,counter,path,data,header);
+            if(pass && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0))
+                pass=privateHistoryDigest(path,privateCheckpointIntegrity[0],RECOVERY_LIMIT);
         }catch(...){pass=false;}
     }
     if(pass && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)){
@@ -2820,7 +2868,8 @@ namespace {
 static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,int index,const UnsignedInt *row,UnsignedInt *result)
 {
     if(index<0 || index>=PRIVATE_HISTORY_SLOTS || !row[0] || row[0]>=target || target-row[0]>10000 ||
-       row[4]!=privateRosterMask(cfg) || memcmp(row,privateCheckpointMetadata[index],sizeof(privateCheckpointMetadata[index])))return false;
+       row[4]!=privateRosterMask(cfg) || memcmp(row,privateCheckpointMetadata[index],sizeof(privateCheckpointMetadata[index])) ||
+       !privateCheckpointIntact(index))return false;
     AsciiString journalPath=TheGlobalData->getPath_UserData();journalPath.concat(privateHistoryJournalName(index));
     UnsignedInt digest[8]={};
     if(!privateHistoryDigest(journalPath,digest) || memcmp(digest,row+5,sizeof(digest)))return false;
@@ -2835,6 +2884,10 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
     const int originalPlayer=ThePlayerList->getLocalPlayer()->getPlayerIndex();
     const DWORD began=GetTickCount();
     fprintf(log,"PRIVATE_LAN_ROLLBACK_BEGIN checkpoint=%u target=%u roster=%02X\n",row[0],target,row[4]);fflush(log);
+    if(!TheGlobalData->m_headless && TheInGameUI){
+        TheInGameUI->message(UnicodeString(L"Restoring agreed checkpoint and replaying match commands..."));
+        if(TheDisplay)TheDisplay->draw();
+    }
     // Detach unprocessed local events, keeping ordinary player input intact.
     // Old CRCs are deliberately discarded; they describe the divergent world.
     std::vector<GameMessage*> pending;

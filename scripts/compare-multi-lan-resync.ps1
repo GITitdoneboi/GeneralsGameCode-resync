@@ -32,12 +32,16 @@ param(
   [switch]$ReplayProbe,
   [switch]$LiveRollback,
   [switch]$PeriodicRollback,
+  [switch]$PeriodicRealSchedule,
+  [ValidateRange(-1,7)][int]$CorruptCheckpointSlot=-1,
   [ValidateRange(-1,7)][int]$HistoryBadSlot=-1
 )
 $ErrorActionPreference='Stop'
 if($LiveRollback -and (!$Journal -or !$TieFault -or $ReplayProbe)){throw 'LiveRollback requires a journal tie fixture.'}
 if($HistoryBadSlot -ge 0 -and !$LiveRollback){throw 'HistoryBadSlot requires LiveRollback.'}
-if($PeriodicRollback -and (!$LiveRollback -or $CaptureFrame -ne 120 -or $Frame -notin 220,260 -or $HistoryBadSlot -ge 0)){throw 'PeriodicRollback requires LiveRollback, CaptureFrame=120 and Frame=220 (oldest good) or 260 (newest good).'}
+if($PeriodicRealSchedule -and (!$PeriodicRollback -or $CaptureFrame -ne 300 -or $Frame -ne 2200)){throw 'Real schedule requires PeriodicRollback, CaptureFrame=300, Frame=2200.'}
+if($PeriodicRollback -and (!$LiveRollback -or (!$PeriodicRealSchedule -and ($CaptureFrame -ne 120 -or $Frame -notin 220,260)) -or $HistoryBadSlot -ge 0)){throw 'PeriodicRollback requires an eligible live rollback fixture.'}
+if($CorruptCheckpointSlot -ge 0 -and (!$PeriodicRollback -or $PeriodicRealSchedule -or $Frame -ne 260)){throw 'CorruptCheckpointSlot requires accelerated periodic fixture at frame 260.'}
 if($ReplayProbe -and (!$Journal -or $Graphical -or $KeyFault -or $FaultPlayer)){throw 'Replay probe requires the headless Journal fixture.'}
 if($Journal -and (!$CaptureFrame -or $Frame-$CaptureFrame -lt 100 -or $Frame-$CaptureFrame -gt 10000)){throw 'Journal needs a checkpoint and at least 100 frames before the fault, at most 10000.'}
 if($CaptureFrame -and ($CaptureFrame -lt 20 -or $CaptureFrame -ge $Frame -or !$LateToken -or $LoadOnlySnapshot -or $WrongToken -or $HostExitFrame -or ($TieFault -and !$LiveRollback) -or $RepeatDecision)){throw 'Capture probe needs a normal later fault, LateToken, and a frame >=20 before Frame.'}
@@ -109,7 +113,7 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -152,7 +156,9 @@ try{
     $env:GENERALS_RESYNC_TEST_JOURNAL=if($Journal){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_REPLAY_PROBE=if($ReplayProbe){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_LIVE_ROLLBACK=if($LiveRollback){'1'}else{$null}
-    $env:GENERALS_RESYNC_TEST_PERIODIC=if($PeriodicRollback){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_PERIODIC=if($PeriodicRealSchedule){'real'}elseif($PeriodicRollback){'1'}else{$null}
+    if($CorruptCheckpointSlot -ge $n){throw 'CorruptCheckpointSlot outside roster'}
+    $env:GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT=if($CorruptCheckpointSlot -ge 0){[string]$CorruptCheckpointSlot}else{$null}
     $env:GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT=if($HistoryBadSlot -ge 0){[string]$HistoryBadSlot}else{$null}
     if($HistoryBadSlot -ge $n){throw 'HistoryBadSlot is outside current roster'}
     $env:GENERALS_RESYNC_TEST_FOLLOW="$FollowFrames"
@@ -382,22 +388,28 @@ try{
         $journalName='private-command-journal.bin'
         $commandCount='([1-9]\d*)'
         if($PeriodicRollback){
-          $selected=if($Frame -eq 220){120}else{240}
-          $index=if($selected -eq 120){0}else{1}
+          $firstFrame=if($PeriodicRealSchedule){300}else{120}
+          $secondFrame=if($PeriodicRealSchedule){2100}else{240}
+          $selected=if($Frame -eq 220 -or $CorruptCheckpointSlot -ge 0){$firstFrame}else{$secondFrame}
+          $index=if($selected -eq $firstFrame){0}else{1}
           $journalName="private-command-journal-$index.bin"
-          $commandCount=if($selected -eq 120){'([1-9]\d*)'}else{'(\d+)'}
+          $commandCount=if($selected -eq $firstFrame){'([1-9]\d*)'}else{'(\d+)'}
           $first=@();$second=@()
           for($i=0;$i -lt $n;$i++){
             $capture=Get-Content (Join-Path $run "slot$i\private-periodic-checkpoint.txt") -Raw
-            if($capture -notmatch 'PERIODIC_CHECKPOINT_PASS slot=0 frame=120 crc=([0-9A-F]{8}) rng=([0-9A-F]{8}) counter=(\d+)'){throw "Missing first live checkpoint slot $i"}
+            if($capture -notmatch "PERIODIC_CHECKPOINT_PASS slot=0 frame=$firstFrame crc=([0-9A-F]{8}) rng=([0-9A-F]{8}) counter=(\d+)"){throw "Missing first live checkpoint slot $i"}
             $first+="$( $Matches[1] ) $( $Matches[2] ) $( $Matches[3] )"
-            if($capture -notmatch 'PERIODIC_CHECKPOINT_PASS slot=1 frame=240 crc=([0-9A-F]{8}) rng=([0-9A-F]{8}) counter=(\d+)'){throw "Missing second live checkpoint slot $i"}
+            if($capture -notmatch "PERIODIC_CHECKPOINT_PASS slot=1 frame=$secondFrame crc=([0-9A-F]{8}) rng=([0-9A-F]{8}) counter=(\d+)"){throw "Missing second live checkpoint slot $i"}
             $second+="$( $Matches[1] ) $( $Matches[2] ) $( $Matches[3] )"
+            if($CorruptCheckpointSlot -eq $i){
+              if($capture -notmatch 'PERIODIC_CHECKPOINT_TEST_CORRUPTED slot=1 frame=240 ok=1' -or $logs[$i] -notmatch 'PRIVATE_LAN_HISTORY_LOCAL_SNAPSHOT_INVALID index=1 checkpoint=240'){throw 'Missing local integrity rejection'}
+            }elseif($logs[$i] -match 'PRIVATE_LAN_HISTORY_LOCAL_SNAPSHOT_INVALID'){throw "Unexpected snapshot rejection on slot $i"}
           }
           if(@($first|Select-Object -Unique).Count -ne 1){throw 'First checkpoint not unanimous'}
           $uniqueSecond=@($second|Select-Object -Unique).Count
           if(($Frame -eq 220 -and $uniqueSecond -lt 2) -or ($Frame -eq 260 -and $uniqueSecond -ne 1)){throw "Unexpected second checkpoint groups $uniqueSecond"}
           Write-Host "PERIODIC_CHECKPOINT_SELECTION players=$n selected=$selected first_groups=1 second_groups=$uniqueSecond"
+          if($CorruptCheckpointSlot -ge 0){Write-Host "CHECKPOINT_CORRUPTION_REJECTED slot=$CorruptCheckpointSlot chosen=$selected"}
         }
         $journalHash=(Get-FileHash (Join-Path $run "slot0\$journalName")).Hash
         for($i=0;$i -lt $n;$i++){

@@ -28,6 +28,10 @@ foreach($n in 4,6,8){
 }
 Add-Case 'rollback-history-disagreement-4' 'quick' $multi @{Players=4;LateToken=$true;Seed=12345;CaptureFrame=120;Frame=240;Journal=$true;LiveRollback=$true;TieFault=$true;HistoryBadSlot=2;TieAuthority=2;FollowFrames=300;TimeoutSeconds=480}
 Add-Case 'rollback-graphical-4' 'quick' $multi @{Players=4;LateToken=$true;Graphical=$true;Seed=12345;CaptureFrame=120;Frame=240;Journal=$true;LiveRollback=$true;TieFault=$true;FollowFrames=300;TimeoutSeconds=480}
+Add-Case 'rollback-older-checkpoint-4' 'quick' $multi @{Players=4;LateToken=$true;Seed=12345;CaptureFrame=120;Frame=220;Journal=$true;LiveRollback=$true;TieFault=$true;PeriodicRollback=$true;FollowFrames=300;TimeoutSeconds=480}
+Add-Case 'rollback-newer-checkpoint-4' 'quick' $multi @{Players=4;LateToken=$true;Seed=12345;CaptureFrame=120;Frame=260;Journal=$true;LiveRollback=$true;TieFault=$true;PeriodicRollback=$true;FollowFrames=300;TimeoutSeconds=480}
+Add-Case 'rollback-corrupted-checkpoint-4' 'quick' $multi @{Players=4;LateToken=$true;Seed=12345;CaptureFrame=120;Frame=260;Journal=$true;LiveRollback=$true;TieFault=$true;PeriodicRollback=$true;CorruptCheckpointSlot=2;FollowFrames=300;TimeoutSeconds=480}
+Add-Case 'rollback-periodic-real-4' 'active' $multi @{Players=4;AIPlayers=4;LateToken=$true;Seed=12345;CaptureFrame=300;Frame=2200;Journal=$true;LiveRollback=$true;TieFault=$true;PeriodicRollback=$true;PeriodicRealSchedule=$true;FollowFrames=300;TimeoutSeconds=480}
 Add-Case 'rollback-active-4' 'active' $multi @{Players=4;AIPlayers=4;LateToken=$true;Seed=12345;CaptureFrame=300;Frame=900;Journal=$true;LiveRollback=$true;TieFault=$true;FollowFrames=300;TimeoutSeconds=480}
 Add-Case 'tie-host-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;TieAuthority=0;FollowFrames=300}
 Add-Case 'tie-abort-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;FollowFrames=300}

@@ -98,3 +98,11 @@ Reproduction: protocol-7 test binary and staged runtime. The PeriodicRollback fi
 
     & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -Seed 12345 -CaptureFrame 120 -Frame 220 -Journal -LiveRollback -TieFault -PeriodicRollback -FollowFrames 300 -TimeoutSeconds 480
     & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -Seed 12345 -CaptureFrame 120 -Frame 260 -Journal -LiveRollback -TieFault -PeriodicRollback -FollowFrames 300 -TimeoutSeconds 480
+
+## Local checkpoint integrity hardening (unverified follow-on)
+
+The next isolated worktree records a per-peer SHA-256 of the actual local save file at capture (not a shared digest, since save bytes can include local state). It streams bounded files rather than allocating a second snapshot-sized buffer. Before advertising a candidate, it rechecks the local save fingerprint and finalizes the journal; an unavailable/damaged local file is omitted from the vote. The fingerprint is checked again before destructive load. This is protection against ordinary local corruption, not a guarantee against malicious concurrent changes or an unserialized engine field. A local rejection is written to the recovery log.
+
+The regression suite adds a deliberately damaged newest local checkpoint on slot 2, and independently requires all four peers to select the intact older checkpoint. It also uses the real production schedule (frames 300 and 2100) in a separate active 4+4 AI fixture. Both are queued but not yet verified. A graphical replay status message is also added; it needs an actual GUI test. The verified protocol-6 and periodic prototype branches are unchanged.
+
+    & scripts/run-private-lan-stress.ps1 -Case rollback-corrupted-checkpoint-4,rollback-periodic-real-4
