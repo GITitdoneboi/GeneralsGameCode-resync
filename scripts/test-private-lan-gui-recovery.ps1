@@ -1,0 +1,86 @@
+﻿[CmdletBinding()]
+param(
+ [Parameter(Mandatory=$true)][string]$Binary,
+ [Parameter(Mandatory=$true)][string]$Runtime,
+ [ValidateRange(120,1200)][int]$TimeoutSeconds=600
+)
+$ErrorActionPreference='Stop'
+$Binary=(Resolve-Path -LiteralPath $Binary).Path
+$Runtime=(Resolve-Path -LiteralPath $Runtime).Path
+if($Runtime -notlike '*\build\*' -or $Binary -notlike '*\build\*'){throw 'Only isolated build/runtime paths are allowed'}
+$root=Split-Path $PSScriptRoot -Parent
+if(!(Test-Path (Join-Path $root 'build'))){throw 'Run from a repository scripts directory'}
+$run=Join-Path $root ('build\gui-live-tests\'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+New-Item -ItemType Directory -Path $run -Force|Out-Null
+# Keep the runtime's libraries and data adjacent to a uniquely named, verified executable.
+$exe=Join-Path $Runtime ('generalszh-gui-live-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
+Copy-Item -LiteralPath $Binary -Destination $exe
+if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable does not match isolated build'}
+$names=@('GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME')
+$saved=@{};foreach($v in $names){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
+$procs=@()
+try{
+ foreach($v in $names){[Environment]::SetEnvironmentVariable($v,$null,'Process')}
+ $env:GENERALS_RESYNC_TEST_COMPAT_LOBBY='1'
+ $env:GENERALS_RESYNC_TEST_GUI_PLAY='1'
+ $env:GENERALS_RESYNC_TEST_GRAPHICAL='1'
+ $env:GENERALS_RESYNC_TEST_PLAYERS='4'
+ $env:GENERALS_RESYNC_TEST_JOURNAL='1'
+ $env:GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME='2100'
+ $env:GENERALS_RESYNC_PRIVATE_TOKEN=[guid]::NewGuid().ToString('N')
+ Write-Host "GUI_LIVE_RUN $run hash=$((Get-FileHash $exe).Hash)"
+ for($i=0;$i -lt 4;$i++){
+  $dir=Join-Path $run "slot$i";New-Item -ItemType Directory $dir | Out-Null
+  'IdealStaticGameLOD = High','StaticGameLOD = High'|Set-Content (Join-Path $dir 'Options.ini') -Encoding ascii
+  $env:GENERALS_RESYNC_TEST_USERDATA=$dir
+  $env:GENERALS_RESYNC_TEST_SLOT="$i"
+  $env:GENERALS_RESYNC_TEST_PEER_ROLE=if($i -eq 0){'host'}else{'client'}
+  # An exact 2-v-2 tie. Both injections occur after the second checkpoint.
+  $env:GENERALS_RESYNC_PRIVATE_FAULT_FRAME=if($i -lt 2){'2200'}else{$null}
+  $procs+=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.txt') -RedirectStandardError (Join-Path $dir 'stderr.txt')
+  $t=[Diagnostics.Stopwatch]::StartNew()
+  while(!(Test-Path (Join-Path $dir 'compat-lobby-ready.txt'))){
+   if($procs[$i].HasExited -or $t.Elapsed.TotalSeconds -gt 60){throw "Slot $i did not join lobby: $run"}
+   Start-Sleep -Milliseconds 300
+  }
+  Write-Host "GUI_LIVE_LOBBY_JOIN slot=$i"
+ }
+ $t=[Diagnostics.Stopwatch]::StartNew()
+ do {
+  foreach($proc in $procs){if($proc.HasExited){throw "Graphical test process exited early: $run"}}
+  $ready=0
+  for($i=0;$i -lt 4;$i++){
+   $p=Join-Path $run "slot$i\gui-recovery-frames.txt"
+   if((Test-Path $p) -and (Get-Content $p -Tail 1) -eq 'GUI_RECOVERY_301_FRAMES_COMPLETE'){$ready++}
+  }
+  if($t.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw "Timed out waiting for the four observers: $run"}
+  if($ready -lt 4){Start-Sleep -Milliseconds 500}
+ }while($ready -lt 4)
+ if((Get-Content "$run\slot0\compat-lobby-result.txt" -Raw).Trim() -ne 'COMPAT_PASS'){throw 'GUI preflight failed'}
+ if((Get-Content "$run\slot0\gui-live-start-requested.txt" -Raw).Trim() -ne 'START_BUTTON_SELECTED'){throw 'Actual Start button was not used'}
+ $baseline=$null;$target=$null
+ for($i=0;$i -lt 4;$i++){
+  $dir=Join-Path $run "slot$i"
+  $p=Get-Content "$dir\private-periodic-checkpoint.txt" -Raw
+  if($p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=0 frame=300 ' -or $p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=1 frame=2100 '){throw "Slot $i did not use the production schedule"}
+  $r=Get-Content "$dir\private-recovery.txt" -Raw
+  if($r -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $r -notmatch 'PRIVATE_LAN_ROLLBACK_LOCAL_READY checkpoint=2100 target=(\d+) frames=\d+ commands=([1-9]\d*) '){throw "Slot $i did not use the newer authentic historical checkpoint with commands"}
+  if($null -eq $target){$target=[int]$Matches[1]}elseif([int]$Matches[1] -ne $target){throw "Slot $i restored different target"}
+  if($i -eq 0 -and $r -notmatch "PRIVATE_LAN_ROLLBACK_ALL_READY peers=4 frame=$target "){throw 'Missing four-peer authenticated barrier'}
+  $trace=Get-Content "$dir\startup-trace.txt" -Raw
+  if(($i -lt 2) -ne ($trace -match 'NATIVE_FAULT_INJECTED frame=2200 ')){throw "Incorrect fault injection slot $i"}
+  if($i -eq 1 -and $trace -notmatch 'PRIVATE_JOURNAL_MOVE_SENT frame=2130 '){throw 'Real player command not sent'}
+  $rows=@(Get-Content "$dir\gui-recovery-frames.txt")
+  if($rows.Count -ne 302){throw "Invalid observer frame count slot $i"}
+  for($j=0;$j -lt 301;$j++){if($rows[$j] -notmatch "^frame=$($target+$j) crc=[0-9A-F]{8} rng=[0-9A-F]{8} counter=\d+$"){throw "Noncontiguous observer data slot $i row $j"}}
+  $hash=(Get-FileHash "$dir\gui-recovery-frames.txt").Hash
+  if($null -eq $baseline){$baseline=$hash}elseif($hash -ne $baseline){throw "Post-recovery drift slot $i"}
+ }
+ Write-Host "GUI_LIVE_ROLLBACK_PASS players=4 checkpoint=2100 target=$target matching_frames=301 digest=$baseline"
+}finally{
+ foreach($proc in $procs){
+  try{if(!$proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue};$null=$proc.WaitForExit(15000)}
+  finally{$proc.Dispose()}
+ }
+ foreach($v in $names){[Environment]::SetEnvironmentVariable($v,$saved[$v],'Process')}
+}

@@ -2498,6 +2498,7 @@ bool queuePrivateLanFault()
     return true;
 }
 
+static bool privateGuiLiveTrial();
 static void runPrivateLanFaultProbe()
 {
     const bool regression=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
@@ -2559,7 +2560,7 @@ static void runPrivateLanFaultProbe()
     RestoreGameLogicRandomState(damaged);
     char line[160];
     snprintf(line,sizeof(line),"NATIVE_FAULT_INJECTED frame=%u before=%08X after=%08X source=F8",TheGameLogic->getFrame(),prior,TheGameLogic->getCRC(CRC_RECALC));
-    if(regression) checkpointTrace(line);
+    if(regression || privateGuiLiveTrial()) checkpointTrace(line);
     if(TheInGameUI) TheInGameUI->message(UnicodeString(L"Experimental recovery test fault injected."));
 }
 
@@ -2773,7 +2774,7 @@ static void privateCheckpointCaptureProbe()
 static void privateJournalMoveProbe()
 {
     static bool sent=false;
-    if(sent || !TheNetwork || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+    if(sent || !TheNetwork || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) && !privateGuiLiveTrial()) ||
        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_JOURNAL",nullptr,0) ||
        !TheGameLogic->isInGame())return;
     char capture[16]={},slot[16]={};
@@ -3380,9 +3381,41 @@ static void runCheckpointRoundTripProbe()
     }
 }
 
+static bool privateGuiLiveTrial()
+{
+    return GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) &&
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_PLAY",nullptr,0) &&
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0) &&
+           !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0);
+}
+
+// Record independent per-frame signatures only after ordinary recovery succeeds.
+static void privateGuiRecoveryObserver()
+{
+    if(!privateGuiLiveTrial() || !privateLastSuccessfulRecovery ||
+       !TheNetwork || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame())return;
+    static UnsignedInt start=0,last=0,count=0;
+    if(start!=privateLastSuccessfulRecovery){start=privateLastSuccessfulRecovery;last=0;count=0;}
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(count>=301 || frame==last)return;
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("gui-recovery-frames.txt");
+    FILE *f=fopen(path.str(),count?"a":"w");if(!f)return;
+    if((count==0 && frame!=start) || (count!=0 && frame!=last+1)){
+        fprintf(f,"GUI_RECOVERY_FRAME_GAP start=%u previous=%u next=%u\n",start,last,frame);
+        fclose(f);TheGameEngine->setQuitting(TRUE);return;
+    }
+    fprintf(f,"frame=%u crc=%08X rng=%08X counter=%u\n",frame,
+        TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC(),
+        (unsigned)TheGameLogic->getObjectIDCounter());
+    last=frame;++count;
+    if(count==301)fprintf(f,"GUI_RECOVERY_301_FRAMES_COMPLETE\n");
+    fclose(f);
+}
+
 static void runPrivateLanGuiSmoke()
 {
     const bool compatTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0)!=0;
+    const bool guiPlay=privateGuiLiveTrial();
     if(!compatTest && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0)) return;
     if(
        TheGlobalData->m_headless || !TheShell || !TheWindowManager) return;
@@ -3458,7 +3491,16 @@ static void runPrivateLanGuiSmoke()
     else if(compatTest && stage==4 && TheLAN && TheLAN->GetMyGame()){
         auto game=TheLAN->GetMyGame();
         if(testSlot!=0){
-            if(!game->getMap().isEmpty())TheLAN->RequestAccept();
+            if(!game->getMap().isEmpty()){
+                if(!guiPlay)TheLAN->RequestAccept();
+                else if(options && !TheWindowManager->isHidden(options)){
+                    const int local=game->getLocalSlotNum();
+                    if(local>=0 && !game->getSlot(local)->isAccepted()){
+                        GameWindow *button=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:ButtonStart"));
+                        if(button)TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
+                    }
+                }
+            }
             last=GetTickCount();
         }else{
             int humans=0,ready=0;
@@ -3467,7 +3509,14 @@ static void runPrivateLanGuiSmoke()
             }
             if(humans==testCount && ready==testCount){
                 extern bool privateLanLobbyStartCheck();
-                privateLanLobbyStartCheck();stage=5;
+                if(!guiPlay){privateLanLobbyStartCheck();stage=5;}
+                else if(options && !TheWindowManager->isHidden(options)){
+                    GameWindow *button=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:ButtonStart"));
+                    if(button){
+                        TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
+                        stage=5;last=GetTickCount();
+                    }
+                }
             }
         }
     }
@@ -3476,7 +3525,15 @@ static void runPrivateLanGuiSmoke()
         extern bool privateLanLobbyFinalCheck();
         int result=privateLanLobbyCompatibilityStatus();
         if(result>=2){
-            testWrite("compat-lobby-result.txt",result==2 && privateLanLobbyFinalCheck()?"COMPAT_PASS":"COMPAT_BLOCKED");
+            const bool passed=result==2 && privateLanLobbyFinalCheck();
+            testWrite("compat-lobby-result.txt",passed?"COMPAT_PASS":"COMPAT_BLOCKED");
+            if(guiPlay && passed){
+                if(!options || TheWindowManager->isHidden(options))return;
+                GameWindow *button=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:ButtonStart"));
+                if(!button)return;
+                TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
+                testWrite("gui-live-start-requested.txt","START_BUTTON_SELECTED");
+            }
             stage=6;
         }
     }
@@ -3521,6 +3578,7 @@ void GameEngine::update()
             if(privateHistoricalReplayProbe())return;
 			runPrivateLanFaultProbe();
             runPrivateLanRecovery();
+            privateGuiRecoveryObserver();
             runCheckpointRoundTripProbe();
 		}
 	}
