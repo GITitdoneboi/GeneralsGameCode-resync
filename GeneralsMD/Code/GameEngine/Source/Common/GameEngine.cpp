@@ -3483,6 +3483,17 @@ static void runPrivateLanGuiSmoke()
             if(testSlot==0){
                 for(int n=1;n<testCount;++n)if(!game->getLANSlot(n)->isHuman())game->getLANSlot(n)->setState(SLOT_OPEN);
                 game->setMap(AsciiString("Maps\\Twilight Flame\\Twilight Flame.map"));
+                if(guiPlay){
+                    AsciiString mapKey=game->getMap();
+                    mapKey.toLower();
+                    if(!TheMapCache){testWrite("gui-live-setup-error.txt","MAP_CACHE_MISSING");stage=7;return;}
+                    const auto it=TheMapCache->find(mapKey);
+                    if(it==TheMapCache->end()){testWrite("gui-live-setup-error.txt","MAP_METADATA_MISSING");stage=7;return;}
+                    game->getSlot(0)->setMapAvailability(true);
+                    game->setMapCRC(it->second.m_CRC);
+                    game->setMapSize(it->second.m_filesize);
+                    game->resetStartSpots();
+                }
                 TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
                 testWrite("compat-lobby-ready.txt","HOST_READY");
             }else testWrite("compat-lobby-ready.txt","GUEST_READY");
@@ -3510,11 +3521,14 @@ static void runPrivateLanGuiSmoke()
             }
             last=GetTickCount();
         }else{
-            int humans=0,ready=0;
+            int humans=0,ready=0,mapped=0;
             for(int n=0;n<MAX_SLOTS;++n)if(game->getSlot(n)->isHuman()){
                 ++humans;if(n==0 || game->getSlot(n)->isAccepted())++ready;
+                if(game->getSlot(n)->hasMap())++mapped;
             }
             if(humans==testCount && ready==testCount){
+                if(guiPlay && mapped!=testCount){testWrite("gui-live-map-ready.txt","WAITING_FOR_MAPS");return;}
+                if(guiPlay)testWrite("gui-live-map-ready.txt","ALL_MAPS_AVAILABLE");
                 extern bool privateLanLobbyStartCheck();
                 if(!guiPlay){privateLanLobbyStartCheck();stage=5;}
                 else if(options && !TheWindowManager->isHidden(options)){
