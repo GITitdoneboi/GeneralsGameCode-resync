@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   group: private-lan-auto-key
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   candidate:
     runs-on: windows-2022

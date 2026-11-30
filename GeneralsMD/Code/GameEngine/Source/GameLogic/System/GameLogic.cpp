@@ -861,7 +861,7 @@ static void populateRandomStartPosition( GameInfo *game )
 			continue;
 
 		Int posIdx = slot->getStartPos();
-		if (posIdx >= 0 || posIdx >= numPlayers)
+		if (posIdx >= 0 && posIdx < numPlayers && posIdx < MAX_SLOTS)
 		{
 			hasStartSpotBeenPicked = TRUE;
 			taken[posIdx] = TRUE;

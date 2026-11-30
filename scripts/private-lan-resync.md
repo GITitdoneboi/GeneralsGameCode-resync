@@ -1,14 +1,14 @@
 # Experimental private LAN consensus recovery (Zero Hour)
 
-Opt-in for 2-8 connected human players, with distinct private IPv4 addresses. All players need the same patched executable and matching game data/mods. The lowest connected human slot coordinates recovery; the strict majority of matching states supplies the snapshot. The original lobby creator is not permanently authoritative. All peers authenticate the recovery messages using the same randomly generated session code. The snapshot itself is not encrypted. Do not expose the recovery TCP port to the public Internet. Public/online matches, reconnecting disconnected players and hostile participants are not supported.
+Opt-in for 2-8 connected human players, with distinct private IPv4 addresses. All players need the same patched executable and matching game data/mods. The lowest connected human slot coordinates recovery; the strict majority of matching states supplies the snapshot. The original lobby creator is not permanently authoritative. All peers authenticate recovery messages using the same randomly generated per-match key, exchanged automatically during lobby preflight. The LAN key exchange and the snapshot are not encrypted by the game. Do not expose the recovery TCP port to the public Internet. Public/online matches, reconnecting disconnected players and hostile participants are not supported.
 
 ## Install and use
 
 Extract the packaged ZIP, run Install-Private-LAN.cmd once, and choose your Zero Hour game folder containing INIZH.big. The installer creates PrivateLANRecovery without overwriting original files. Launch PrivateLANRecovery/generalszh-private-lan.exe (or the Play shortcut) directly; no batch launcher or manually set environment variables are required. User data is isolated under %LOCALAPPDATA%/ZeroHourPrivateLAN/UserData.
 
 1. Open Multiplayer > Network and host or join a LAN match.
-2. Host: click Resync on mismatch to enable it, then click Copy and share the generated 32-character session code privately.
-3. Every guest: enable Resync on mismatch and copy the host's code on your PC and click Paste before clicking Accept. The setting is local opt-in, not forced on other players.
+2. Host: click Resync on mismatch to enable it.
+3. Every guest: enable Resync on mismatch before clicking Accept. The setting is local opt-in, not forced on other players. The key is generated automatically during preflight, sent only to requesting accepted private-address guests and activated by the signed match start. There is no code entry or clipboard step.
 4. Host: click Start to verify compatible game files. All players get the results in lobby chat. Once every player passes, click Start again within 60 seconds. The host and potential successor coordinators may need to permit inbound TCP 38088 on its private network firewall only.
 5. Press F8 on any one human player while in the match to deliberately inject a random-state mismatch. Normal play doesn't require F8.
 
@@ -16,7 +16,7 @@ Private-match CRC messages carry the original simulation sample frame, so peers 
 
 ## Compatibility and mismatch diagnostics
 
-With recovery enabled, Start checks an authenticated SHA-256 manifest per human slot. It covers the running executable, engine loaded-INI checksum, effective virtual Data/INI files, Data/Scripts and Data/AI, the selected map and map-specific INI/SCB/Lua/XML files that are found. The file names and hashes, not file contents or absolute personal paths, are exchanged. A missing, extra or different file prevents start; up to three details per player appear in lobby chat and the host logs the full list in private-compatibility.txt. Every guest logs the host's displayed report. Old builds or a wrong session code may not respond and fail closed. If the roster/map changes or the check expires, Start verifies again. This conservative exact-byte comparison can reject harmless INI-only cosmetic or comment changes too. It does not prove that all possible simulation inputs are identical.
+With recovery enabled, Start checks an authenticated SHA-256 manifest per human slot. It covers the running executable, engine loaded-INI checksum, effective virtual Data/INI files, Data/Scripts and Data/AI, the selected map and map-specific INI/SCB/Lua/XML files that are found. The file names and hashes, not file contents or absolute personal paths, are exchanged. A missing, extra or different file prevents start; up to three details per player appear in lobby chat and the host logs the full list in private-compatibility.txt. Every guest logs the host's displayed report. Old builds or guests who did not enable recovery may not respond and fail closed. If the roster/map changes or the check expires, Start verifies again. This conservative exact-byte comparison can reject harmless INI-only cosmetic or comment changes too. It does not prove that all possible simulation inputs are identical.
 
 The in-game recovery protocol reports RNG, objects/units/structures, player state, partition/pathfinding and AI differences relative to the selected majority authority, and the first differing object ID where available. The same authenticated report is written to private-recovery.txt by each participant and displayed in game, before snapshot transfer. These are recovery-boundary observations, not proof of the first causal event or which player is responsible. A rapid additional mismatch within 300 simulation frames after successful recovery without a confirmed recurring sole outlier halts rather than cycling snapshots.
 
@@ -41,9 +41,9 @@ Protocol 6 passed a 4-4 tie across eight independent loopback clients, four grap
 ## Separate-machine test checklist
 
 - Install the identical ZIP on each PC using the isolated patch installer; do not replace the original executable. Confirm every player uses the same mod, game data and map.
-- On the same trusted LAN, opt in and share the host's session code privately. Verify the Start compatibility check succeeds, then start the match.
+- On the same trusted LAN, all players opt in before Accept; no manual code is required. Verify the Start compatibility check succeeds, then start the match.
 - After several minutes of ordinary gameplay, press F8 on **one** non-coordinator client. Confirm recovery and continue issuing commands, building and attacking for several minutes. Repeat at a later stage of a different match. A single intentional F8 is not a 2-2 tie test.
-- Collect private-recovery.txt and private-periodic-checkpoint.txt (when present) from each isolated user-data folder. Compare frame, authority, recovery outcome and pause duration. Do not share the session code in a public issue.
+- Collect private-recovery.txt and private-periodic-checkpoint.txt (when present) from each isolated user-data folder. Compare frame, authority, recovery outcome and pause duration. Never publish session secrets or private player addresses.
 - If using Tailscale, the patch's address validator accepts the 100.64.0.0/10 IPv4 range. This does not prove LAN discovery or interface selection works on the overlay. Verify the game already joins normally on that private network before attempting recovery. Allow inbound recovery TCP 38088 only on the trusted LAN/Tailscale path on every potential coordinator; do not expose it publicly. Real separate-PC and Tailscale recovery are still release-validation work.
 
 ## Coordinator removal of a recurring mismatch outlier

@@ -825,7 +825,8 @@ void GameEngine::init()
                         char factionAudit[160];
                         snprintf(factionAudit,sizeof(factionAudit),"STRESS_FACTION slot=%d name=%s",i,chosen?chosen->getName().str():"Random");
                         checkpointTrace(factionAudit);
-                        slot->setStartPos(i+1);
+                        // GameSlot indices are zero based, including the eighth player.
+                        slot->setStartPos(i);
                         slot->setTeamNumber(-1);
                         slot->setMapAvailability(true);
                         slot->setAccept();

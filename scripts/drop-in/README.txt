@@ -16,9 +16,10 @@ INSTALLATION
 TEST A PRIVATE 2-8 PLAYER MATCH
 Every human player must install the same patch and use matching game data/mods.
 In Multiplayer > Network, create or join a match.
-Host: turn Resync on mismatch ON, click Copy and share the generated 32-character session
-code PRIVATELY with all guests.
-Every guest: turn Resync on mismatch ON, copy that code on your PC and click Paste, then Accept.
+Host and every guest: turn Resync on mismatch ON before guests click Accept.
+The host generates a fresh key during preflight and automatically sends it to
+accepted opted-in private-LAN guests. No code, copy or paste is needed.
+This key exchange is not encrypted by the game; only use a trusted private LAN.
 Host: press Start for a compatibility check. If all players pass, press Start again.
 A different executable, INI, script or selected map in the checked manifest blocks
 starting and the lobby reports the offending file(s) and player to everyone.
