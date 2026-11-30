@@ -98,3 +98,11 @@ Reproduction: protocol-7 test binary and staged runtime. The PeriodicRollback fi
 
     & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -Seed 12345 -CaptureFrame 120 -Frame 220 -Journal -LiveRollback -TieFault -PeriodicRollback -FollowFrames 300 -TimeoutSeconds 480
     & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -Seed 12345 -CaptureFrame 120 -Frame 260 -Journal -LiveRollback -TieFault -PeriodicRollback -FollowFrames 300 -TimeoutSeconds 480
+
+## Completed deep protocol-6 validation (30 November 2026)
+
+The exact protocol-6 binary 7A4EFE53478AE2E4A222091CFF9CEEF3C789708FA39EA6E43B0DE39DAD4E68A0 passed all nine retest cases, including 8-peer rollback and four graphical clients. A separate late battle (4 humans + 4 brutal AI, seed 12345) captured C=8400 on all peers with CRC 47BED5DA, RNG 9791E08D, object counter 1394. Capture times were 437, 453, 1781 and 438 ms. A real selection/move was executed at frame 8467, then the 2-2 native fault at frame 9000 was detected at T=9062. Every peer independently replayed 662 frames and 2 commands, reached CRC 586F3CFB/RNG 98A2C89D/counter 1637, all-ready released, and finished 901 byte-identical simulation trace frames. Coordinator reported 31.219s end-to-end recovery, 15.531s local replay. Independent journal verification passed (SHA256 46E504E2E119C340EB00EB62AA313EFA11CA7B0BC2A51EB5722B08E2A9E40422). This verifies a genuinely populated late battle, on one Windows PC with independent LAN processes; it does not verify separate machines or the newer periodic scheduler.
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -AIPlayers 4 -LateToken -Seed 12345 -CaptureFrame 8400 -Frame 9000 -Journal -LiveRollback -TieFault -FollowFrames 900 -TimeoutSeconds 1800
+
+A 27,000-frame majority recovery marathon runs next, followed by the protocol-7 periodic and integrity tests. No production release was replaced.
