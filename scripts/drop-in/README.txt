@@ -39,7 +39,7 @@ If the recovery fails, stop the test and share
 the logs. To play without injected faults, simply do not press F8.
 Recovery is OFF on a fresh launch; verify all players opt in before each match.
 
-HISTORICAL RECOVERY (PROTOCOL 7 DEVELOPMENT BUILD)
+HISTORICAL RECOVERY (PROTOCOL 7 PRIVATE BETA)
 For matches with 3 or more humans, the lowest connected human slot coordinates;
 a strict majority can supply a snapshot even when the original host diverges.
 When there is no majority, the experimental scheduler retains two local
@@ -51,8 +51,14 @@ state group or end the match; that choice is not proof of fault.
 Once all peers have restored and replayed the same commands, they must agree
 on the target state before resuming. Replay or connection failures may end the
 match. This prototype is not a guarantee against every mismatch.
-Protocol 7 is experimental; its periodic and integrity tests must be completed
-before this build is recommended for normal private matches.
+Protocol 7 passed its periodic checkpoint and integrity matrices, including
+rejection of damaged checkpoints/journals and safe fallback. A fresh graphical
+4-client LAN match passed preflight, real Start/Accept, a 2-2 CRC split at
+frame 2200, unanimous rollback to frame 2100, replay of 112 frames and two
+commands, and 301 matching continuation frames. Same-PC recovery took 46 seconds.
+A separate 3-human / 5-brutal-AI marathon recovered at frame 27056 after a
+frame-27000 fault (786 objects) with 1801 matching continuation frames.
+This is a private beta, not a guarantee of recovery from every desync.
 The protocol-6 fixed-checkpoint test passed 4, 6 and 8 clients, a rendered
 4-client test, and an active 4-human / 4-brutal-AI battle near frame 9062 with
 901 matching continuation frames. Those were independent processes on one PC.
@@ -71,7 +77,7 @@ matching CRC/RNG frames after the recovery at frame 3606. The host now
 also reloads its verified authoritative snapshot. A graphical F8 / kick
 regression passed afterward with 502 matching frames. A shared custom
 GameData.ini MaxCameraHeight of 600.0 was accepted by all three graphical
-lobby clients. Physical PCs, very long matches, every map/mod and all
+lobby clients. Physical PCs, Tailscale, longer and more varied matches, every map/mod and all
 possible mismatch causes are not yet verified.
 This is experimental, for trusted private LAN matches only. The recovery
 snapshot is authenticated, not encrypted. Do not use for public/online games.
@@ -81,5 +87,5 @@ This patch contains the modified GPL game executable and the redistributable
 winpthreads runtime. No original game assets or Microsoft SDK DLL are included.
 The corresponding modified source is in source.zip; dependencies and build
 configuration are identified by the source repository's build scripts.
-Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/checkpoint-integrity
+Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/gui-live-recovery
 See LICENSE.md and LICENSE-winpthreads.txt.

@@ -1,4 +1,4 @@
-﻿# Last-known-good checkpoint and replay (next recovery layer)
+ï»¿# Last-known-good checkpoint and replay (next recovery layer)
 
 Status: design, not a production rollback system. Protocol 5 uses majority recovery, explicit manual tie selection, and safe termination. A historical checksum match is not yet evidence that a replayable checkpoint exists.
 
@@ -178,3 +178,26 @@ Run build/multi-resync-tests/20261130-132940-3-eb4c545f,
 build/avenger-fix-v8-marathon-matrix.log. Started 13:29:40, ended 13:57:55 local.
 The original late-game restore blocker is resolved in this live workload.
 Integrated graphical fixture and actual separate-machine acceptance remain pending.
+
+
+### Integrated graphical LAN live recovery (2026-11-30)
+
+Exact candidate executable SHA-256: 92C1DB33A99138255A884EB78763C96B19C043F582F9B7E010928AA0BBA7BF49.
+Source executable changes at b1cf0c68a. All four independent graphical clients
+joined a real LAN match via the normal lobby, with all map metadata and map
+availability verified, preflight passed, and actual GUI Start/Accept actions.
+Production checkpoints at frames 300 and 2100 passed on all four. A player
+move was issued at frame 2130 and native F8 faults at frame 2200 on slots 0/1
+created a 2-2 CRC split. The authenticated rollback selected checkpoint 2100,
+replayed 112 frames and two commands, and all four restored frame 2212 with
+CRC CA656672, RNG 7F5BAEF9, next object ID 220. Coordinator acknowledged three
+remote peers after its own local ready. All four observed 301 contiguous matching
+frames through 2512, digest 83C3E3A75D3A27578B387450B79C414F178CE90F5F7D630785441EE9870A7F75.
+All clients displayed the shared no-fault checkpoint and replay explanation.
+Coordinator recovery elapsed 45688 ms on the four-client single-PC fixture.
+Run: build/gui-live-tests/20261130-140830-92f05369.
+Initial checker expected four remote acknowledgements instead of three;
+corrected checker revalidated the complete existing run and passed. The first
+fixture attempt omitted map metadata; corrected fixture required real map
+availability and successfully entered the game. No game data was changed.
+Physical-machine LAN and Tailscale tests remain necessary.
