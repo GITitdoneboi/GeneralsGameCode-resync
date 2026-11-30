@@ -22,7 +22,7 @@ using CompatDigest=std::array<unsigned char,32>;
 using CompatManifest=std::map<std::string,CompatDigest>;
 constexpr unsigned COMPAT_VERSION=2, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
 constexpr unsigned COMPAT_ROOT=1, COMPAT_ROOT_REPLY=2, COMPAT_CHUNKS=3, COMPAT_CHUNK_REPLY=4, COMPAT_ERROR=5;
-constexpr unsigned COMPAT_KEY_REQUEST=6, COMPAT_KEY_RESPONSE=7, COMPAT_START=8, COMPAT_START_MAGIC=0x4c414e32u;
+constexpr unsigned COMPAT_KEY_REQUEST=6, COMPAT_KEY_RESPONSE=7, COMPAT_START=8, COMPAT_KEY_CHALLENGE=9, COMPAT_START_MAGIC=0x4c414e32u;
 #pragma pack(push,1)
 struct CompatWire {
     unsigned version,kind,offset,total,count;
@@ -165,14 +165,14 @@ static CompatHost compatHost;
 static CompatGuest compatGuest;
 struct LobbySession {
     LANGameInfo *game=nullptr; UnicodeString name;
-    unsigned hostIP=0,localIP=0; bool enabled=false,preset=false,requested=false;
-    char key[33]={}; unsigned char nonce[16]={}; DWORD lastRequest=0;
+    unsigned hostIP=0,localIP=0; bool enabled=false,preset=false,requested=false,acceptedIntent=false;
+    char key[33]={}; unsigned char nonce[16]={},challenge[16]={}; DWORD lastRequest=0;
 };
 static LobbySession lobbySession;
 static bool lobbyMatches() {
     auto game=TheLAN?TheLAN->GetMyGame():nullptr;
     return game && game==lobbySession.game && !game->isGameInProgress() &&
-        game->getName()==lobbySession.name && game->getIP(0)==lobbySession.hostIP &&
+        game->getIP(0)==lobbySession.hostIP &&
         TheLAN->GetLocalIP()==lobbySession.localIP;
 }
 static bool validLobbyKey(const char *key) {
@@ -247,23 +247,50 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
     if(!game||game->isGameInProgress()||!lobbyMatches()||!lobbySession.enabled)return;
     CompatWire w={};memcpy(&w,msg.GameOptions.options,sizeof(w));
     if(w.version!=COMPAT_VERSION)return;
+    // A challenge is emitted only while the host is checking an accepted roster.
+    // Its nonce binds requests to that attempt; a guest's own nonce correlates replies.
+    if(w.kind==COMPAT_KEY_CHALLENGE){
+        if(TheLAN->AmIHost()||lobbySession.preset||!lobbySession.acceptedIntent||
+           from!=lobbySession.hostIP||w.offset||w.total||w.count)return;
+        unsigned char empty[16]={};if(!memcmp(w.nonce,empty,16))return;
+        if(memcmp(w.nonce,lobbySession.challenge,16)){
+            memcpy(lobbySession.challenge,w.nonce,16);
+            memset(lobbySession.key,0,33);compatGuest=CompatGuest();
+            lobbySession.lastRequest=0;lobbySession.requested=false;
+        }
+        if(validLobbyKey(lobbySession.key))return;
+        if(lobbySession.lastRequest&&GetTickCount()-lobbySession.lastRequest<500)return;
+        if(!lobbySession.requested){
+            if(BCryptGenRandom(nullptr,lobbySession.nonce,16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0)return;
+            lobbySession.requested=true;
+            if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))compatLog("AUTO_KEY_REQUEST_SENT");
+        }
+        lobbySession.lastRequest=GetTickCount();
+        CompatWire r={};r.version=COMPAT_VERSION;r.kind=COMPAT_KEY_REQUEST;r.count=16;
+        memcpy(r.nonce,lobbySession.nonce,16);memcpy(r.data,lobbySession.challenge,16);
+        LANMessage out={};out.messageType=LANMessage::MSG_PRIVATE_COMPAT;
+        memcpy(out.GameOptions.options,&r,sizeof(r));send(out,from);return;
+    }
     // A key request alone conveys no authority: it must come from a unique,
     // accepted guest in the current verified roster during preflight.
     if(w.kind==COMPAT_KEY_REQUEST){
         if(!TheLAN->AmIHost()||lobbySession.preset||compatHost.status!=1||
-           !compatRosterValid()||!compatToken(token)||w.offset||w.total||w.count)return;
+           !compatRosterValid()||!compatToken(token)||w.offset||w.total||w.count!=16||
+           memcmp(w.data,compatHost.nonce,16))return;
         bool accepted=false;
         for(int i=1;i<MAX_SLOTS;++i)if(compatHost.peers[i].ip==from && from)accepted=true;
         unsigned char empty[16]={};
         if(!accepted||!memcmp(w.nonce,empty,16))return;
-        CompatWire r={};r.kind=COMPAT_KEY_RESPONSE;r.count=32;
-        memcpy(r.nonce,w.nonce,16);memcpy(r.data,token,32);
+        CompatWire r={};r.kind=COMPAT_KEY_RESPONSE;r.count=48;
+        memcpy(r.nonce,w.nonce,16);memcpy(r.data,token,32);memcpy(r.data+32,compatHost.nonce,16);
+        if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))compatLog("AUTO_KEY_RESPONSE_SENT");
         compatSend(r,from,token,send);return;
     }
     if(w.kind==COMPAT_KEY_RESPONSE){
-        if(TheLAN->AmIHost()||lobbySession.preset||!localGuestAccepted()||
+        if(TheLAN->AmIHost()||lobbySession.preset||!lobbySession.acceptedIntent||
            !lobbySession.requested||from!=lobbySession.hostIP||
-           memcmp(w.nonce,lobbySession.nonce,16)||w.offset||w.total||w.count!=32)return;
+           memcmp(w.nonce,lobbySession.nonce,16)||w.offset||w.total||w.count!=48||
+           memcmp(w.data+32,lobbySession.challenge,16))return;
         char newKey[33]={};memcpy(newKey,w.data,32);
         if(!validLobbyKey(newKey)||!compatVerify(w,newKey))return;
         if(memcmp(lobbySession.key,newKey,33)){
@@ -319,17 +346,6 @@ template<class Send> static void compatTick(Send send) {
         if(compatHost.status)compatHost=CompatHost();if(compatGuest.game)compatGuest=CompatGuest();
         lobbySession=LobbySession();return;
     }
-    if(lobbyMatches()&&lobbySession.enabled&&!lobbySession.preset&&localGuestAccepted()&&
-       compatPrivateIP(lobbySession.hostIP)&&compatPrivateIP(lobbySession.localIP)&&
-       (!lobbySession.lastRequest||GetTickCount()-lobbySession.lastRequest>=1000)){
-        lobbySession.lastRequest=GetTickCount();
-        if(BCryptGenRandom(nullptr,lobbySession.nonce,16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)==0){
-            CompatWire w={};w.version=COMPAT_VERSION;w.kind=COMPAT_KEY_REQUEST;
-            memcpy(w.nonce,lobbySession.nonce,16);lobbySession.requested=true;
-            LANMessage msg={};msg.messageType=LANMessage::MSG_PRIVATE_COMPAT;
-            memcpy(msg.GameOptions.options,&w,sizeof(w));send(msg,lobbySession.hostIP);
-        }
-    }
     if(compatHost.status!=1)return;
     if(GetTickCount()-compatHost.lastSend<200)return;
     compatHost.lastSend=GetTickCount();
@@ -340,7 +356,15 @@ template<class Send> static void compatTick(Send send) {
         if(p.status<2){
             if(GetTickCount()-compatHost.started>(p.status==0?30000:90000)){p.status=4;compatSlotReport(i,"no verified response: enable recovery, check patch and connection");failed=true;continue;}
             pending=true;CompatWire w={};memcpy(w.nonce,compatHost.nonce,16);
-            if(p.status==0)w.kind=COMPAT_ROOT;else{
+            if(p.status==0){
+                if(!lobbySession.preset){
+                    CompatWire c={};c.version=COMPAT_VERSION;c.kind=COMPAT_KEY_CHALLENGE;
+                    memcpy(c.nonce,compatHost.nonce,16);
+                    LANMessage out={};out.messageType=LANMessage::MSG_PRIVATE_COMPAT;
+                    memcpy(out.GameOptions.options,&c,sizeof(c));send(out,p.ip);
+                }
+                w.kind=COMPAT_ROOT;
+            }else{
                 w.kind=COMPAT_CHUNKS;w.offset=(unsigned)(std::find(p.chunks.begin(),p.chunks.end(),0)-p.chunks.begin());
                 w.count=min(COMPAT_WINDOW,(unsigned)p.chunks.size()-w.offset);
             }
@@ -378,7 +402,8 @@ bool privateLanLobbySetOptIn(bool enabled) {
     if(!lobbyMatches()||localGuestAccepted())return false;
     if(enabled==lobbySession.enabled)return true;
     compatHost=CompatHost();compatGuest=CompatGuest();
-    memset(lobbySession.key,0,33);memset(lobbySession.nonce,0,16);
+    memset(lobbySession.key,0,33);memset(lobbySession.nonce,0,16);memset(lobbySession.challenge,0,16);
+    lobbySession.acceptedIntent=false;
     lobbySession.requested=false;lobbySession.lastRequest=0;lobbySession.preset=false;
     lobbySession.enabled=false;
     if(enabled){
@@ -386,6 +411,13 @@ bool privateLanLobbySetOptIn(bool enabled) {
         lobbySession.enabled=true;compatLog("AUTO_KEY_OPT_IN");
     }
     return true;
+}
+
+void privateLanLobbyRecordAccept(){
+    if(lobbyMatches()&&!TheLAN->AmIHost()){
+        lobbySession.acceptedIntent=true;
+        if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))compatLog("AUTO_KEY_ACCEPT_INTENT");
+    }
 }
 
 // First Start initiates verification; second Start begins the verified match.
@@ -445,7 +477,7 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
     CompatWire w={};memcpy(&w,msg.GameOptions.options,sizeof(w));
     if(w.kind!=COMPAT_START||w.offset!=COMPAT_START_MAGIC)return applyPrivateLanSessionCode(nullptr);
     char token[33]={};
-    if(w.version!=COMPAT_VERSION||!compatPrivateIP(from)||!localGuestAccepted()||
+    if(w.version!=COMPAT_VERSION||!compatPrivateIP(from)||(!lobbySession.preset&&!lobbySession.acceptedIntent)||
        !compatToken(token)||from!=lobbySession.hostIP||!compatGuest.ready||
        compatGuest.game!=lobbySession.game||compatGuest.hostIP!=from||
        compatGuest.map!=lobbySession.game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)||

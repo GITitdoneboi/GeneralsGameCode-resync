@@ -754,6 +754,9 @@ void LANAPI::RequestAccept()
 	if (m_inLobby || !m_currentGame)
 		return;
 
+#if RTS_ZEROHOUR && defined(_WIN32)
+    privateLanLobbyRecordAccept();
+#endif
 	LANMessage msg;
 	fillInLANMessage( &msg );
 	msg.messageType = LANMessage::MSG_SET_ACCEPT;

@@ -21,7 +21,7 @@ if(!(Test-Path -LiteralPath (Join-Path $GameDirectory 'INIZH.big') -PathType Lea
 if(Get-Process 'generalszh-private-lan' -ErrorAction SilentlyContinue){throw 'Close the experimental game before installing/updating.'}
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 $sdkFree=($manifest.requiresLegacySdk -is [bool] -and $manifest.requiresLegacySdk -eq $false)
-$files=@('generalszh-private-lan.exe','Launch-Private-LAN.ps1','Start-Private-LAN.cmd','README.txt','LICENSE.md')
+$files=@('generalszh-private-lan.exe','README.txt','LICENSE.md')
 if(!$sdkFree){$files+=@('libwinpthread-1.dll','LICENSE-winpthreads.txt')}
 foreach($file in $files){
     $expected=$manifest.files.PSObject.Properties[$file].Value

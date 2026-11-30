@@ -69,6 +69,13 @@ try{
   if((Get-Content "$run\slot0\compat-lobby-result.txt" -Raw).Trim() -ne 'COMPAT_BLOCKED'){throw 'Opt-out player was allowed into recovery match'}
   $r=Get-Content "$run\slot0\private-compatibility.txt" -Raw
   if($r -notmatch "Compat$OptOutSlot - no verified response: enable recovery"){throw 'Opt-out diagnostic missing'}
+  for($i=1;$i -lt 4;$i++){
+   if($i -ne $OptOutSlot){
+    if($r -notmatch "Compat$i - compatible"){throw "Other opted-in guest $i was not compatible"}
+    $g=Get-Content "$run\slot$i\private-compatibility.txt" -Raw
+    if($g -notmatch 'AUTO_KEY_ESTABLISHED'){throw "Other opted-in guest $i did not establish key"}
+   }
+  }
   if($r -match 'AUTO_KEY_START_COMMITTED'){throw 'Key activated despite failed preflight'}
   if((Test-Path "$run\slot$OptOutSlot\private-compatibility.txt") -and ((Get-Content "$run\slot$OptOutSlot\private-compatibility.txt" -Raw) -match 'AUTO_KEY_ESTABLISHED|AUTO_KEY_START_AUTHENTICATED')){throw 'Opted-out guest received key'}
   Write-Host "GUI_AUTO_KEY_OPTOUT_PASS slot=$OptOutSlot"
@@ -77,6 +84,8 @@ try{
  $t=[Diagnostics.Stopwatch]::StartNew()
  do {
   foreach($proc in $procs){if($proc.HasExited){throw "Graphical test process exited early: $run"}}
+  $compatResult=Join-Path $run 'slot0\compat-lobby-result.txt'
+  if((Test-Path $compatResult) -and (Get-Content $compatResult -Raw).Trim() -eq 'COMPAT_BLOCKED'){throw "Automatic-key preflight blocked: $run"}
   $ready=0
   for($i=0;$i -lt 4;$i++){
    $p=Join-Path $run "slot$i\gui-recovery-frames.txt"
