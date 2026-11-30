@@ -62,6 +62,7 @@ try{
  }while($ready -lt 4)
  if((Get-Content "$run\slot0\compat-lobby-result.txt" -Raw).Trim() -ne 'COMPAT_PASS'){throw 'GUI preflight failed'}
  if((Get-Content "$run\slot0\gui-live-start-requested.txt" -Raw).Trim() -ne 'START_BUTTON_SELECTED'){throw 'Actual Start button was not used'}
+ if((Get-Content "$run\slot0\gui-live-map-ready.txt" -Raw).Trim() -ne "ALL_MAPS_AVAILABLE"){throw "Map availability not verified"}
  $baseline=$null;$target=$null
  for($i=0;$i -lt 4;$i++){
   $dir=Join-Path $run "slot$i"
@@ -71,7 +72,7 @@ try{
   if($r -notmatch 'Agreed checkpoint frame 2100; replaying \d+ simulation frames\. No player is identified as at fault\.'){throw "Slot $i missing shared tie recovery explanation"}
   if($r -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $r -notmatch 'PRIVATE_LAN_ROLLBACK_LOCAL_READY checkpoint=2100 target=(\d+) frames=\d+ commands=([1-9]\d*) '){throw "Slot $i did not use the newer authentic historical checkpoint with commands"}
   if($null -eq $target){$target=[int]$Matches[1]}elseif([int]$Matches[1] -ne $target){throw "Slot $i restored different target"}
-  if($i -eq 0 -and $r -notmatch "PRIVATE_LAN_ROLLBACK_ALL_READY peers=4 frame=$target "){throw 'Missing four-peer authenticated barrier'}
+  if($i -eq 0 -and $r -notmatch "PRIVATE_LAN_ROLLBACK_ALL_READY peers=3 frame=$target "){throw 'Missing coordinator plus three authenticated remote peers'}
   $trace=Get-Content "$dir\startup-trace.txt" -Raw
   if(($i -lt 2) -ne ($trace -match 'NATIVE_FAULT_INJECTED frame=2200 ')){throw "Incorrect fault injection slot $i"}
   if($i -eq 1 -and $trace -notmatch 'PRIVATE_JOURNAL_MOVE_SENT frame=2130 '){throw 'Real player command not sent'}
