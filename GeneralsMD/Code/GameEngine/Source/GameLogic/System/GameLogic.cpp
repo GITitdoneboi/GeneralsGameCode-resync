@@ -2661,11 +2661,34 @@ struct PrivateJournalCapture {
     UnsignedInt start=0,end=0,next=0,total=0,commands=0;
 };
 static PrivateJournalCapture privateJournal;
-// Test-only live rollback freezes the history at the actual detector boundary,
-// not at the earlier deliberately injected fault frame.
-bool privateFinalizeLiveCommandJournal(UnsignedInt target)
+static PrivateJournalCapture privatePeriodicJournals[2];
+static const char *privatePeriodicJournalName(int slot)
 {
-    auto &j=privateJournal;
+    return slot==0?"private-command-journal-0.bin":"private-command-journal-1.bin";
+}
+static void privateCloseJournal(PrivateJournalCapture &j)
+{
+    if(j.file)fclose(j.file);
+    j=PrivateJournalCapture();
+}
+void privateDiscardPeriodicJournal(int slot)
+{
+    if(slot>=0 && slot<2)privateCloseJournal(privatePeriodicJournals[slot]);
+}
+bool privateStartPeriodicJournal(int slot,UnsignedInt frame)
+{
+    if(slot<0 || slot>=2 || !frame || frame>0xffffffffu-10000)return false;
+    auto &j=privatePeriodicJournals[slot];
+    privateCloseJournal(j);
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat(privatePeriodicJournalName(slot));
+    j.file=fopen(path.str(),"wb");
+    const UnsignedInt header[4]={0x4a524e31,1,frame,0};
+    if(!j.file || fwrite(header,sizeof(UnsignedInt),4,j.file)!=4){privateCloseJournal(j);return false;}
+    j.dynamic=true;j.start=j.next=frame;j.end=frame+10000;
+    return true;
+}
+static bool privateFinalizeJournal(PrivateJournalCapture &j,UnsignedInt target)
+{
     if(!j.dynamic || j.finished || !j.file || j.next!=target || target<=j.start || target-j.start>10000)return false;
     bool ok=fseek(j.file,3*sizeof(UnsignedInt),SEEK_SET)==0 &&
             fwrite(&target,sizeof(target),1,j.file)==1;
@@ -2675,31 +2698,21 @@ bool privateFinalizeLiveCommandJournal(UnsignedInt target)
             ok?"PASS":"FAILED",j.start,target-1,target-j.start,j.commands,j.total);
     return ok;
 }
-static void privateCaptureCommandJournal(CommandList *list)
+bool privateFinalizeLiveCommandJournal(UnsignedInt target){return privateFinalizeJournal(privateJournal,target);}
+bool privateFinalizePeriodicJournal(int slot,UnsignedInt target)
 {
-    static const bool enabled=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_JOURNAL",nullptr,0)!=0
-        && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
-    if(!enabled)return;
-    auto &j=privateJournal;
+    return slot>=0 && slot<2 && privateFinalizeJournal(privatePeriodicJournals[slot],target);
+}
+static void privateCaptureJournalFrame(PrivateJournalCapture &j,CommandList *list,UnsignedInt frame,const char *name,bool regression)
+{
+    if(j.finished || !j.start)return;
     bool &finished=j.finished;
     FILE *&file=j.file;
     UnsignedInt &start=j.start,&end=j.end,&next=j.next,&total=j.total,&commands=j.commands;
-    if(finished)return;
-    if(!TheNetwork || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame())return;
-    const UnsignedInt frame=TheGameLogic->getFrame();
-    if(!start){
-        char capture[16]={},fault[16]={};
-        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME",capture,sizeof(capture));
-        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME",fault,sizeof(fault));
-        start=(UnsignedInt)strtoul(capture,nullptr,10);end=(UnsignedInt)strtoul(fault,nullptr,10);next=start;
-        j.dynamic=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)!=0;
-        if(j.dynamic)end=start+10000;
-        if(start<20 || end<=start || end-start>10000){finished=true;TheGameEngine->setQuitting(TRUE);return;}
-    }
     if(frame<start)return;
     bool ok=frame==next && frame<end;
     if(ok && !file){
-        AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-command-journal.bin");
+        AsciiString path=TheGlobalData->getPath_UserData();path.concat(name);
         file=fopen(path.str(),"wb");
         const UnsignedInt header[4]={0x4a524e31,1,start,j.dynamic?0:end};
         ok=file && fwrite(header,sizeof(UnsignedInt),4,file)==4;
@@ -2727,8 +2740,33 @@ static void privateCaptureCommandJournal(CommandList *list)
         file=nullptr;finished=true;
         fprintf(stderr,"PRIVATE_JOURNAL_%s first=%u through=%u frames=%u commands=%u words=%u\n",
                 ok?"PASS":"FAILED",start,end-1,next-start,commands,total);
-        if(!ok)TheGameEngine->setQuitting(TRUE);
+        if(!ok && regression)TheGameEngine->setQuitting(TRUE);
     }
+}
+static void privateCaptureCommandJournal(CommandList *list)
+{
+    extern bool privateHistoricalReplayActive();
+    if(privateHistoricalReplayActive() || !TheNetwork || !TheGameLogic->isInGame() ||
+       TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame())return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    for(int slot=0;slot<2;++slot)
+        privateCaptureJournalFrame(privatePeriodicJournals[slot],list,frame,privatePeriodicJournalName(slot),false);
+    static const bool enabled=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_JOURNAL",nullptr,0)!=0 &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0 &&
+        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PERIODIC",nullptr,0);
+    if(!enabled)return;
+    auto &j=privateJournal;
+    if(j.finished)return;
+    if(!j.start){
+        char capture[16]={},fault[16]={};
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME",capture,sizeof(capture));
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME",fault,sizeof(fault));
+        j.start=(UnsignedInt)strtoul(capture,nullptr,10);j.end=(UnsignedInt)strtoul(fault,nullptr,10);j.next=j.start;
+        j.dynamic=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)!=0;
+        if(j.dynamic)j.end=j.start+10000;
+        if(j.start<20 || j.end<=j.start || j.end-j.start>10000){j.finished=true;TheGameEngine->setQuitting(TRUE);return;}
+    }
+    privateCaptureJournalFrame(j,list,frame,"private-command-journal.bin",true);
 }
 void GameLogic::processCommandList( CommandList *list )
 {

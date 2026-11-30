@@ -28,6 +28,9 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 extern bool privateFinalizeLiveCommandJournal(UnsignedInt target);
+extern bool privateStartPeriodicJournal(int slot,UnsignedInt frame);
+extern bool privateFinalizePeriodicJournal(int slot,UnsignedInt target);
+extern void privateDiscardPeriodicJournal(int slot);
 
 #include "Common/ActionManager.h"
 #include "Common/AudioAffect.h"
@@ -1055,7 +1058,7 @@ static bool privateRecoveryPumpWait=false;
 static int privateLastKickedSlot=-1;
 static UnsignedInt privateLastKickFrame=0;
 const UnsignedInt RECOVERY_MAGIC = 0x5253594e; // RSYN
-const UnsignedInt RECOVERY_PROTOCOL = 6;
+const UnsignedInt RECOVERY_PROTOCOL = 7;
 const UnsignedInt RECOVERY_LIMIT = 64u * 1024u * 1024u;
 struct ResyncSocket
 {
@@ -1494,14 +1497,40 @@ static bool privateWriteReceivedSnapshot(const std::vector<unsigned char> &data,
     return fclose(file)==0 && ok;
 }
 
-// Regression-only eligibility: no automatic historical rollback is enabled
-// in an ordinary game yet. Each authenticated row binds the checkpoint and
-// exact executed journal to the current roster and detector boundary.
-static constexpr int PRIVATE_HISTORY_WORDS=13;
+// Two independent bounded candidates. Each authenticated entry binds an
+// outside-update checkpoint and its exact executed journal to this roster.
+static constexpr int PRIVATE_HISTORY_ENTRY_WORDS=13;
+static constexpr int PRIVATE_HISTORY_SLOTS=2;
+static constexpr int PRIVATE_HISTORY_WORDS=PRIVATE_HISTORY_ENTRY_WORDS*PRIVATE_HISTORY_SLOTS;
 static constexpr int PRIVATE_HISTORY_TABLE_WORDS=4+MAX_SLOTS*PRIVATE_HISTORY_WORDS;
-static UnsignedInt privateCheckpointMetadata[5]={};
+static UnsignedInt privateCheckpointMetadata[PRIVATE_HISTORY_SLOTS][5]={};
+static NetworkInterface *privatePeriodicNetwork=nullptr;
+static UnsignedInt privatePeriodicFrame=0,privatePeriodicRoster=0;
+static bool privatePeriodicEnabled()
+{
+    return !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PERIODIC",nullptr,0);
+}
+static const char *privateHistorySaveName(int slot)
+{
+    if(!privatePeriodicEnabled())return "resync-periodic.sav";
+    return slot==0?"resync-periodic-0.sav":"resync-periodic-1.sav";
+}
+static const char *privateHistoryJournalName(int slot)
+{
+    if(!privatePeriodicEnabled())return "private-command-journal.bin";
+    return slot==0?"private-command-journal-0.bin":"private-command-journal-1.bin";
+}
+static void privateResetPeriodicHistory()
+{
+    for(int i=0;i<PRIVATE_HISTORY_SLOTS;++i)privateDiscardPeriodicJournal(i);
+    memset(privateCheckpointMetadata,0,sizeof(privateCheckpointMetadata));
+    privatePeriodicNetwork=nullptr;privatePeriodicFrame=privatePeriodicRoster=0;
+}
 static UnsignedInt *privateHistoryRow(UnsignedInt *table,int slot){return table+4+slot*PRIVATE_HISTORY_WORDS;}
 static const UnsignedInt *privateHistoryRow(const UnsignedInt *table,int slot){return table+4+slot*PRIVATE_HISTORY_WORDS;}
+static UnsignedInt *privateHistoryEntry(UnsignedInt *row,int slot){return row+slot*PRIVATE_HISTORY_ENTRY_WORDS;}
+static const UnsignedInt *privateHistoryEntry(const UnsignedInt *row,int slot){return row+slot*PRIVATE_HISTORY_ENTRY_WORDS;}
 static bool privateHistoryNonzero(const UnsignedInt *row,int count)
 {
     for(int i=0;i<count;++i)if(row[i])return true;
@@ -1543,19 +1572,22 @@ static void privateLocalHistory(const PrivateLanRecoveryConfig &cfg,UnsignedInt 
 {
     memset(row,0,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt));
     const UnsignedInt roster=privateRosterMask(cfg);
-    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
-       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0) ||
-       !privateCheckpointMetadata[0] || privateCheckpointMetadata[0]>=target ||
-       target-privateCheckpointMetadata[0]>10000 || privateCheckpointMetadata[4]!=roster ||
-       !privateFinalizeLiveCommandJournal(target))return;
-    AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-command-journal.bin");
-    if(!privateHistoryDigest(path,row+5)){memset(row,0,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt));return;}
-    memcpy(row,privateCheckpointMetadata,sizeof(privateCheckpointMetadata));
-    // Regression-only disagreement injection checks that an ineligible
-    // history falls back BEFORE a destructive restore, not after it.
+    const bool periodic=privatePeriodicEnabled();
+    if(!periodic && (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+                    !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)))return;
+    for(int i=0;i<(periodic?PRIVATE_HISTORY_SLOTS:1);++i){
+        auto *entry=privateHistoryEntry(row,i);
+        const auto *meta=privateCheckpointMetadata[i];
+        if(!meta[0] || meta[0]>=target || target-meta[0]>10000 || meta[4]!=roster ||
+           !(periodic?privateFinalizePeriodicJournal(i,target):privateFinalizeLiveCommandJournal(target)))continue;
+        AsciiString path=TheGlobalData->getPath_UserData();path.concat(privateHistoryJournalName(i));
+        if(!privateHistoryDigest(path,entry+5)){memset(entry,0,PRIVATE_HISTORY_ENTRY_WORDS*sizeof(UnsignedInt));continue;}
+        memcpy(entry,meta,sizeof(privateCheckpointMetadata[i]));
+    }
+    // Regression-only disagreement injection checks fallback before mutation.
     char fault[16]={};
     GetEnvironmentVariableA("GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT",fault,sizeof(fault));
-    if(*fault && atoi(fault)==cfg.localSlot)row[5]^=1;
+    if(*fault && atoi(fault)==cfg.localSlot && row[0])row[5]^=1;
 }
 static bool privateValidateHistory(const PrivateLanRecoveryConfig &cfg,UnsignedInt target,const UnsignedInt *table,const UnsignedInt *local)
 {
@@ -1564,24 +1596,36 @@ static bool privateValidateHistory(const PrivateLanRecoveryConfig &cfg,UnsignedI
        memcmp(privateHistoryRow(table,cfg.localSlot),local,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt)))return false;
     for(int n=0;n<MAX_SLOTS;++n){
         const UnsignedInt *row=privateHistoryRow(table,n);
-        if(!privateHistoryNonzero(row,PRIVATE_HISTORY_WORDS))continue;
-        if(!(roster&(1u<<n)) || !row[0] || row[0]>=target || target-row[0]>10000 ||
-           !row[3] || row[4]!=roster || !privateHistoryNonzero(row+5,8))return false;
+        for(int i=0;i<PRIVATE_HISTORY_SLOTS;++i){
+            const auto *entry=privateHistoryEntry(row,i);
+            if(!privateHistoryNonzero(entry,PRIVATE_HISTORY_ENTRY_WORDS))continue;
+            if(!(roster&(1u<<n)) || !entry[0] || entry[0]>=target || target-entry[0]>10000 ||
+               !entry[3] || entry[4]!=roster || !privateHistoryNonzero(entry+5,8))return false;
+        }
+        if(row[0] && row[0]==privateHistoryEntry(row,1)[0])return false;
     }
     return true;
 }
-static bool privateHistoryUnanimous(const UnsignedInt *table)
+// Choose the newest exact unanimous candidate; the other slot remains useful
+// when the latest snapshot was captured after the original divergence.
+static int privateHistorySelection(const UnsignedInt *table)
 {
-    const UnsignedInt *reference=nullptr;
-    for(int n=0;n<MAX_SLOTS;++n)if(table[3]&(1u<<n)){
-        const auto *row=privateHistoryRow(table,n);
-        if(!row[0])return false;
-        if(!reference)reference=row;
-        else if(memcmp(reference,row,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt)))return false;
+    int chosen=-1;UnsignedInt newest=0;
+    for(int i=0;i<PRIVATE_HISTORY_SLOTS;++i){
+        const UnsignedInt *reference=nullptr;
+        bool unanimous=true;
+        for(int n=0;n<MAX_SLOTS;++n)if(table[3]&(1u<<n)){
+            const auto *entry=privateHistoryEntry(privateHistoryRow(table,n),i);
+            if(!entry[0]){unanimous=false;break;}
+            if(!reference)reference=entry;
+            else if(memcmp(reference,entry,PRIVATE_HISTORY_ENTRY_WORDS*sizeof(UnsignedInt))){unanimous=false;break;}
+        }
+        if(unanimous && reference && reference[0]>newest){newest=reference[0];chosen=i;}
     }
-    return reference!=nullptr;
+    return chosen;
 }
-static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,const UnsignedInt *row,UnsignedInt *result);
+static bool privateHistoryUnanimous(const UnsignedInt *table){return privateHistorySelection(table)>=0;}
+static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,int index,const UnsignedInt *row,UnsignedInt *result);
 static bool privateValidateDecision(const PrivateLanRecoveryConfig &cfg,UnsignedInt frame,const UnsignedInt *choice)
 {
     const UnsignedInt roster=privateRosterMask(cfg);
@@ -1829,9 +1873,10 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     if(repeat)diagnostic+=soleOutlier==cfg.localSlot?"Repeated host outlier. Choose retry or end.\n":"Repeated sole outlier. Coordinator will choose remove, retry or end.\n";
     else if(rapid)diagnostic+="Rapid repeated mismatch without a confirmed recurring sole outlier. Ending match safely.\n";
     const bool manual=authority.donor<0;
-    const bool rollback=manual && !rapid && privateHistoryUnanimous(history);
+    const int historyIndex=privateHistorySelection(history);
+    const bool rollback=manual && !rapid && historyIndex>=0;
     if(rollback)diagnostic="No strict majority. All peers agree on a historical checkpoint and command history; attempting rollback.\n";
-    else if(manual && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0))diagnostic+="Historical checkpoint unavailable or not unanimous; manual selection remains available.\n";
+    else if(manual && (privatePeriodicEnabled() || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)))diagnostic+="Historical checkpoint unavailable or not unanimous; manual selection remains available.\n";
     showPrivateDiagnostic(log,diagnostic);
     for(int n=0;n<MAX_SLOTS;++n)
         if(peers[n].value!=INVALID_SOCKET && (!privateVoteWire(peers[n].value,auth[n],table,true) ||
@@ -1860,7 +1905,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     if(action==PRIVATE_ROLLBACK){
         for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET && !privateSetRestoreTimeout(peers[n].value))return false;
         UnsignedInt result[7]={};
-        if(!rollback || !privateReplayLiveCheckpoint(log,cfg,frame,privateHistoryRow(history,cfg.localSlot),result))return false;
+        if(!rollback || !privateReplayLiveCheckpoint(log,cfg,frame,historyIndex,privateHistoryEntry(privateHistoryRow(history,cfg.localSlot),historyIndex),result))return false;
         for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET){
             UnsignedInt ack[7]={};
             if(!resyncWords(peers[n].value,ack,7,false) || !auth[n].tag(peers[n].value,14,ack,7,nullptr,0,false) ||
@@ -2118,7 +2163,8 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         if(choice[3]==PRIVATE_ABORT)return false;
         if(choice[3]==PRIVATE_ROLLBACK){
             UnsignedInt result[7]={},released[7]={};
-            if(!privateSetRestoreTimeout(peer.value) || !privateReplayLiveCheckpoint(log,cfg,frame,localHistory,result) ||
+            const int historyIndex=privateHistorySelection(history);
+            if(historyIndex<0 || !privateSetRestoreTimeout(peer.value) || !privateReplayLiveCheckpoint(log,cfg,frame,historyIndex,privateHistoryEntry(localHistory,historyIndex),result) ||
                !resyncWords(peer.value,result,7,true) || !auth.tag(peer.value,14,result,7,nullptr,0,true) ||
                !resyncWords(peer.value,released,7,false) || !auth.tag(peer.value,15,released,7,nullptr,0,false) ||
                memcmp(result,released,sizeof(result)))return false;
@@ -2353,6 +2399,7 @@ bool applyPrivateLanSessionCode(const char *code)
 {
     if(!code || !*code)
     {
+        privateResetPeriodicHistory();
         resetPrivateCRCSamples(0);
         privateLastSuccessfulRecovery=0;privatePreviousOutlier=-1;privatePreviousOutlierIP=0;privatePreviousRoster=0;privateKickLocal=false;privateLastKickedSlot=-1;privateLastKickFrame=0;
         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr);
@@ -2370,6 +2417,7 @@ bool applyPrivateLanSessionCode(const char *code)
         else if(ch>='A' && ch<='F') normalized[i]=ch-'A'+'a';
         else return false;
     }
+    privateResetPeriodicHistory();
     resetPrivateCRCSamples(0);
     privateLastSuccessfulRecovery=0;privatePreviousOutlier=-1;privatePreviousOutlierIP=0;privatePreviousRoster=0;privateKickLocal=false;privateLastKickedSlot=-1;privateLastKickFrame=0;
     SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr);
@@ -2529,6 +2577,7 @@ static void runPrivateLanRecovery()
         TheGameEngine->setQuitting(TRUE);
         return;
     }
+    if(privatePeriodicEnabled())privateResetPeriodicHistory();
     if(pass){privateLastSuccessfulRecovery=TheGameLogic->getFrame();resetPrivateCRCSamples(privateLastSuccessfulRecovery);}
     if(regression)
     {
@@ -2550,11 +2599,66 @@ static void runPrivateLanRecovery()
     }
 }
 
+// Ordinary opted-in private LAN matches acquire snapshots at deterministic
+// outside-update frame boundaries. Two fixed slots bound disk and journal size.
+// No candidate is trusted until unanimous recovery-time attestation.
+static void privatePeriodicCheckpoint()
+{
+    if(!privatePeriodicEnabled())return;
+    PrivateLanRecoveryConfig cfg;
+    if(!TheGameLogic || !TheNetwork || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() ||
+       TheGameLogic->isInReplayGame() || !privateLanConfig(cfg) || cfg.humanCount<3 ||
+       GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr,0)){
+        if(privatePeriodicNetwork)privateResetPeriodicHistory();
+        return;
+    }
+    const UnsignedInt frame=TheGameLogic->getFrame(),roster=privateRosterMask(cfg);
+    if(privatePeriodicNetwork!=TheNetwork || privatePeriodicRoster!=roster || frame<privatePeriodicFrame){
+        privateResetPeriodicHistory();privatePeriodicNetwork=TheNetwork;privatePeriodicRoster=roster;
+    }
+    if(frame==privatePeriodicFrame)return;
+    privatePeriodicFrame=frame;
+    if(GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr,0))return;
+    const bool trial=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PERIODIC",nullptr,0)!=0 &&
+                     GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
+    if(trial && privateTestRecoveryDone)return; // preserve finalized evidence for the fixture
+    const UnsignedInt first=trial?120:300,interval=trial?120:1800;
+    if(frame<first || (frame-first)%interval)return;
+    const int index=((frame-first)/interval)%PRIVATE_HISTORY_SLOTS;
+    memset(privateCheckpointMetadata[index],0,sizeof(privateCheckpointMetadata[index]));
+    privateDiscardPeriodicJournal(index);
+    AsciiString logPath=TheGlobalData->getPath_UserData();logPath.concat("private-periodic-checkpoint.txt");
+    FILE *log=fopen(logPath.str(),"a");
+    if(!log)return;
+    const DWORD start=GetTickCount();
+    const UnsignedInt crc=TheGameLogic->getCRC(CRC_RECALC),rng=GetGameLogicRandomSeedCRC();
+    const UnsignedInt counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
+    bool pass=false;
+    try{
+        struct CaptureScope {
+            CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
+            ~CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
+        } scope;
+        CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
+        AsciiString path;std::vector<unsigned char> data;UnsignedInt header[7]={};
+        pass=privateCreateSnapshot(log,privateHistorySaveName(index),frame,crc,rng,counter,path,data,header);
+        if(pass)pass=privateStartPeriodicJournal(index,frame);
+    }catch(...){pass=false;}
+    if(pass){
+        const UnsignedInt metadata[5]={frame,crc,rng,counter,roster};
+        memcpy(privateCheckpointMetadata[index],metadata,sizeof(metadata));
+    }else privateDiscardPeriodicJournal(index);
+    fprintf(log,"PERIODIC_CHECKPOINT_%s slot=%d frame=%u crc=%08X rng=%08X counter=%u roster=%02X elapsed_ms=%lu\n",
+            pass?"PASS":"FAILED",index,frame,crc,rng,counter,roster,(unsigned long)(GetTickCount()-start));
+    fclose(log);
+}
+
 // Regression-only milestone for historical recovery. Capture an outside-update
 // state but never promote it into production consensus or rewind the network.
 static void privateCheckpointCaptureProbe()
 {
     static bool attempted=false;
+    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PERIODIC",nullptr,0))return;
     if(attempted || !TheNetwork || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN",nullptr,0) ||
        !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame())return;
@@ -2590,7 +2694,7 @@ static void privateCheckpointCaptureProbe()
         UnsignedInt roster=0;
         for(int i=0;i<MAX_SLOTS;++i)if(TheNetwork->isPlayerConnected(i))roster|=1u<<i;
         const UnsignedInt metadata[5]={frame,crc,rng,counter,roster};
-        memcpy(privateCheckpointMetadata,metadata,sizeof(metadata));
+        memcpy(privateCheckpointMetadata[0],metadata,sizeof(metadata));
     }
     fprintf(log,"CHECKPOINT_CAPTURE_%s frame=%u crc=%08X rng=%08X counter=%u elapsed_ms=%lu\n",
         pass?"PASS":"FAILED",frame,crc,rng,counter,(unsigned long)(GetTickCount()-start));
@@ -2713,12 +2817,11 @@ static bool privateReplayAppendFrame(FILE *journal,UnsignedInt frame,UnsignedInt
 // The regression-only live fixture preserves the transport and original
 // pending local messages. It never propagates any message generated by replay.
 namespace {
-static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,const UnsignedInt *row,UnsignedInt *result)
+static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,int index,const UnsignedInt *row,UnsignedInt *result)
 {
-    if(!row[0] || row[0]>=target || target-row[0]>10000 || row[4]!=privateRosterMask(cfg) ||
-       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
-       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0))return false;
-    AsciiString journalPath=TheGlobalData->getPath_UserData();journalPath.concat("private-command-journal.bin");
+    if(index<0 || index>=PRIVATE_HISTORY_SLOTS || !row[0] || row[0]>=target || target-row[0]>10000 ||
+       row[4]!=privateRosterMask(cfg) || memcmp(row,privateCheckpointMetadata[index],sizeof(privateCheckpointMetadata[index])))return false;
+    AsciiString journalPath=TheGlobalData->getPath_UserData();journalPath.concat(privateHistoryJournalName(index));
     UnsignedInt digest[8]={};
     if(!privateHistoryDigest(journalPath,digest) || memcmp(digest,row+5,sizeof(digest)))return false;
     FILE *journal=fopen(journalPath.str(),"rb");
@@ -2744,7 +2847,7 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
     {
         struct ReplayScope { ReplayScope(){privateHistoricalReplay=true;} ~ReplayScope(){privateHistoricalReplay=false;} } replayScope;
         try{
-            AsciiString name("resync-periodic.sav");
+            AsciiString name(privateHistorySaveName(index));
             AsciiString path=TheGameState->getSaveGamePathForRead(name);
             AvailableGameInfo info;info.filename=path;info.next=nullptr;info.prev=nullptr;
             TheGameState->getSaveGameInfoFromFile(path,&info.saveGameInfo);
@@ -3323,6 +3426,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
+            privatePeriodicCheckpoint();
             privateCheckpointCaptureProbe();
             privateJournalMoveProbe();
             if(privateHistoricalReplayProbe())return;

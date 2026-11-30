@@ -18,7 +18,7 @@ validation=source[start:end]
 start=source.index("static bool privateResolveDecisionAuthority(")
 end=source.index("static bool privateCheckRoster(",start)
 validation+=source[start:end]
-start=source.index("static constexpr int PRIVATE_HISTORY_WORDS=")
+start=source.index("static constexpr int PRIVATE_HISTORY_ENTRY_WORDS=")
 end=source.index("static UnsignedInt privateCheckpointMetadata",start)
 validation+=source[start:end]
 start=source.index("static UnsignedInt *privateHistoryRow(")
@@ -33,7 +33,7 @@ program=r"""
 #include <cstdlib>
 #include <cstring>
 using UnsignedInt=std::uint32_t;
-static constexpr int MAX_SLOTS=8,RECOVERY_MAGIC=42,RECOVERY_PROTOCOL=6;
+static constexpr int MAX_SLOTS=8,RECOVERY_MAGIC=42,RECOVERY_PROTOCOL=7;
 enum PrivateRecoveryChoice { PRIVATE_RETRY, PRIVATE_KICK, PRIVATE_ABORT, PRIVATE_ROLLBACK };
 struct PrivateLanRecoveryConfig {
     int humanCount=0,coordinatorSlot=0,localSlot=0;
@@ -133,7 +133,7 @@ int main()
         for(int i=0;i<8;++i)if(mask&(1u<<i))memcpy(privateHistoryRow(history,i),row,sizeof(row));
         if(!privateHistoryUnanimous(history) || !privateValidateHistory(cfg,200,history,row))return 9;
         ++historyCases;
-        for(int k=0;k<PRIVATE_HISTORY_WORDS;++k){
+        for(int k=0;k<PRIVATE_HISTORY_ENTRY_WORDS;++k){
             auto victim=privateHistoryRow(history,last);
             victim[k]^=1;
             if(privateHistoryUnanimous(history))return 10;
@@ -151,6 +151,32 @@ int main()
         auto local=privateHistoryRow(history,cfg.localSlot);
         local[5]^=1;
         if(privateValidateHistory(cfg,200,history,row))return 13;
+        ++historyCases;
+        // Two complete candidates: newest wins. Every changed field of the
+        // newer candidate must select the older exact candidate, not abort.
+        UnsignedInt both[PRIVATE_HISTORY_WORDS]={100,123,456,7,mask,1,2,3,4,5,6,7,8,
+                                                150,222,444,8,mask,9,10,11,12,13,14,15,16};
+        for(int i=0;i<8;++i)if(mask&(1u<<i))memcpy(privateHistoryRow(history,i),both,sizeof(both));
+        if(privateHistorySelection(history)!=1 || !privateValidateHistory(cfg,200,history,both))return 14;
+        ++historyCases;
+        for(int k=0;k<PRIVATE_HISTORY_ENTRY_WORDS;++k){
+            auto entry=privateHistoryEntry(privateHistoryRow(history,last),1);
+            entry[k]^=1;
+            if(privateHistorySelection(history)!=0)return 15;
+            entry[k]^=1;
+            ++historyCases;
+        }
+        auto victim=privateHistoryRow(history,last);
+        memset(privateHistoryEntry(victim,1),0,PRIVATE_HISTORY_ENTRY_WORDS*sizeof(UnsignedInt));
+        if(privateHistorySelection(history)!=0)return 16;
+        ++historyCases;
+        memset(victim,0,sizeof(both));
+        if(privateHistorySelection(history)!=-1)return 17;
+        ++historyCases;
+        for(int i=0;i<8;++i)if(mask&(1u<<i))memcpy(privateHistoryRow(history,i),both,sizeof(both));
+        // Duplicate frame in both slots must be rejected even when signed.
+        privateHistoryEntry(privateHistoryRow(history,last),1)[0]=100;
+        if(privateValidateHistory(cfg,200,history,both))return 18;
         ++historyCases;
     }
     std::printf("PRIVATE_HISTORY_VALIDATION_PASS cases=%u\n",historyCases);
