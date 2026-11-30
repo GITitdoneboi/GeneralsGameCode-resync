@@ -2614,8 +2614,101 @@ void GameLogic::processDestroyList()
 //-------------------------------------------------------------------------------------------------
 /** Process the command list passed to the logic from the network */
 //-------------------------------------------------------------------------------------------------
+// Regression-only historical command capture. These records are created
+// immediately before dispatch, not on receipt or local input. A full frame
+// record (including empty frames) is necessary for deterministic replay.
+// Encoding is explicitly word-based: no addresses, unions or padding bytes.
+static UnsignedInt privateJournalReal(Real v)
+{
+    static_assert(sizeof(v)==sizeof(UnsignedInt),"journal real must be 32 bits");
+    UnsignedInt bits=0;memcpy(&bits,&v,sizeof(bits));return bits;
+}
+static bool privateJournalArguments(std::vector<UnsignedInt> &out,const GameMessage *msg)
+{
+    const unsigned count=msg->getArgumentCount();
+    out.push_back(count);
+    for(unsigned i=0;i<count;++i){
+        const auto type=msg->getArgumentDataType(i);
+        const auto *arg=msg->getArgument(i);
+        if(!arg)return false;
+        out.push_back((UnsignedInt)type);
+        switch(type){
+        case ARGUMENTDATATYPE_INTEGER: out.push_back((UnsignedInt)arg->integer);break;
+        case ARGUMENTDATATYPE_REAL: out.push_back(privateJournalReal(arg->real));break;
+        case ARGUMENTDATATYPE_BOOLEAN: out.push_back(arg->boolean?1:0);break;
+        case ARGUMENTDATATYPE_OBJECTID: out.push_back((UnsignedInt)arg->objectID);break;
+        case ARGUMENTDATATYPE_DRAWABLEID: out.push_back((UnsignedInt)arg->drawableID);break;
+        case ARGUMENTDATATYPE_TEAMID: out.push_back(arg->teamID);break;
+        case ARGUMENTDATATYPE_LOCATION:
+            out.push_back(privateJournalReal(arg->location.x));
+            out.push_back(privateJournalReal(arg->location.y));
+            out.push_back(privateJournalReal(arg->location.z));break;
+        case ARGUMENTDATATYPE_PIXEL: out.push_back((UnsignedInt)arg->pixel.x);out.push_back((UnsignedInt)arg->pixel.y);break;
+        case ARGUMENTDATATYPE_PIXELREGION:
+            out.push_back((UnsignedInt)arg->pixelRegion.lo.x);out.push_back((UnsignedInt)arg->pixelRegion.lo.y);
+            out.push_back((UnsignedInt)arg->pixelRegion.hi.x);out.push_back((UnsignedInt)arg->pixelRegion.hi.y);break;
+        case ARGUMENTDATATYPE_TIMESTAMP: out.push_back(arg->timestamp);break;
+        case ARGUMENTDATATYPE_WIDECHAR: out.push_back((UnsignedInt)arg->wChar);break;
+        default:return false;
+        }
+        if(out.size()>16384)return false;
+    }
+    return true;
+}
+static void privateCaptureCommandJournal(CommandList *list)
+{
+    static const bool enabled=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_JOURNAL",nullptr,0)!=0
+        && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
+    if(!enabled)return;
+    static bool finished=false;
+    static FILE *file=nullptr;
+    static UnsignedInt start=0,end=0,next=0,total=0,commands=0;
+    if(finished)return;
+    if(!TheNetwork || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame())return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(!start){
+        char capture[16]={},fault[16]={};
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME",capture,sizeof(capture));
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME",fault,sizeof(fault));
+        start=(UnsignedInt)strtoul(capture,nullptr,10);end=(UnsignedInt)strtoul(fault,nullptr,10);next=start;
+        if(start<20 || end<=start || end-start>10000){finished=true;TheGameEngine->setQuitting(TRUE);return;}
+    }
+    if(frame<start)return;
+    bool ok=frame==next && frame<end;
+    if(ok && !file){
+        AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-command-journal.bin");
+        file=fopen(path.str(),"wb");
+        const UnsignedInt header[4]={0x4a524e31,1,start,end};
+        ok=file && fwrite(header,sizeof(UnsignedInt),4,file)==4;
+    }
+    std::vector<UnsignedInt> words;
+    UnsignedInt count=0;
+    if(ok)for(const GameMessage *msg=list->getFirstMessage();msg;msg=msg->next()){
+        const auto type=msg->getType();
+        if(type<=GameMessage::MSG_BEGIN_NETWORK_MESSAGES || type>=GameMessage::MSG_END_NETWORK_MESSAGES ||
+           type==GameMessage::MSG_LOGIC_CRC || type==GameMessage::MSG_SET_REPLAY_CAMERA)continue;
+        words.push_back((UnsignedInt)type);words.push_back((UnsignedInt)msg->getPlayerIndex());
+        if(words.size()>16384 || !privateJournalArguments(words,msg)){ok=false;break;}
+        ++count;
+    }
+    if(ok){
+        const UnsignedInt header[3]={frame,count,(UnsignedInt)words.size()};
+        if(total+3+words.size()>1048576)ok=false;
+        else if(fwrite(header,sizeof(UnsignedInt),3,file)!=3 ||
+                (!words.empty() && fwrite(words.data(),sizeof(UnsignedInt),words.size(),file)!=words.size()))ok=false;
+        else{total+=3+(UnsignedInt)words.size();commands+=count;++next;}
+    }
+    if(!ok || next==end){
+        if(file && fclose(file)!=0)ok=false;
+        file=nullptr;finished=true;
+        fprintf(stderr,"PRIVATE_JOURNAL_%s first=%u through=%u frames=%u commands=%u words=%u\n",
+                ok?"PASS":"FAILED",start,end-1,next-start,commands,total);
+        if(!ok)TheGameEngine->setQuitting(TRUE);
+    }
+}
 void GameLogic::processCommandList( CommandList *list )
 {
+    privateCaptureCommandJournal(list);
 	m_cachedCRCs.clear();
 	m_shouldValidateCRCs = FALSE;
 

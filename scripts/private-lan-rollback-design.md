@@ -34,3 +34,16 @@ Or capture at a specific frame before an ordinary deliberate native fault:
     & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 3 -LateToken -Seed 12345 -CaptureFrame 300 -Frame 900 -FollowFrames 300 -TimeoutSeconds 480
 
 Next milestone: exact-frame checkpoint attestation and ordered command journal. A successful historical load by itself does not re-execute commands or reconcile the live transport.
+
+## Verified delivered command journal
+
+The regression-only Journal flag captures every executed frame in [CaptureFrame, Frame). Ordered network gameplay commands include originating player, type and typed arguments; CRC and replay-camera messages are excluded. The format uses bounded 32-bit words, explicit frame records including empty frames, no pointer addresses or union padding. A malformed/missed frame, unsupported argument or size overflow fails the fixture. Files are not trusted as an on-network protocol and are not yet used for replay.
+
+At seed 12345 (3 humans, 3 brutal AI), slot 1 issued actual selection and movement commands into the regular message stream at frame 330 (object 215), followed by normal native delivery at frame 337. All 3 journals matched exactly across 600 frames, 2 executed commands, SHA256 42b2f4a16d6feb9b37d96a6ca77c2d0e13976749216d05842871b351cc46fad6. A native mismatch at 906 subsequently recovered through frame 1206. This proves recording, not re-execution.
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 3 -LateToken -Seed 12345 -CaptureFrame 300 -Frame 900 -FollowFrames 300 -Journal -TimeoutSeconds 480
+    python scripts/verify-private-lan-command-journal.py <run-directory> --players 3 --start 300 --end 900
+
+## Restore performance regression
+
+The per-contained-unit debug print was removed without changing the saved group membership. Using the same frozen authoritative save and seed, the frame-9024 reload triplet completed in 12.7s versus 111.38s for the baseline; frame-54006 reload pair completed in 44.64s versus 117.43s. All peers matched the original authoritative CRC/RNG. These are elapsed load-only harness times, including launch/teardown; not end-to-end live recovery timings. The print was gated to regression user-data mode, so do not claim the full speedup for ordinary matches.

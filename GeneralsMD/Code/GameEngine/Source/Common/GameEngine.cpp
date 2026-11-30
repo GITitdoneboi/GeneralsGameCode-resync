@@ -2450,6 +2450,40 @@ static void privateCheckpointCaptureProbe()
     if(!pass)TheGameEngine->setQuitting(TRUE);
 }
 
+// Generate an actual player command through the existing message stream,
+// rather than mutating the simulation directly. Used only by journal tests.
+static void privateJournalMoveProbe()
+{
+    static bool sent=false;
+    if(sent || !TheNetwork || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_JOURNAL",nullptr,0) ||
+       !TheGameLogic->isInGame())return;
+    char capture[16]={},slot[16]={};
+    GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME",capture,sizeof(capture));
+    GetEnvironmentVariableA("GENERALS_RESYNC_TEST_SLOT",slot,sizeof(slot));
+    if(strcmp(slot,"1"))return;
+    const UnsignedInt frame=TheGameLogic->getFrame(),target=(UnsignedInt)strtoul(capture,nullptr,10)+30;
+    if(frame<target)return;
+    sent=true;
+    Object *unit=nullptr;
+    for(Object *obj=TheGameLogic->getFirstObject();obj;obj=obj->getNextObject()){
+        if(obj->getControllingPlayer()==ThePlayerList->getLocalPlayer() &&
+           obj->getAIUpdateInterface() && !obj->isEffectivelyDead() &&
+           (obj->isKindOf(KINDOF_VEHICLE)||obj->isKindOf(KINDOF_INFANTRY))){unit=obj;break;}
+    }
+    if(frame!=target || !unit){checkpointTrace("PRIVATE_JOURNAL_MOVE_FAILED");TheGameEngine->setQuitting(TRUE);return;}
+    Coord3D destination=*unit->getPosition();
+    destination.x+=45.0f;
+    GameMessage *select=TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+    select->appendBooleanArgument(TRUE);select->appendObjectIDArgument(unit->getID());
+    GameMessage *move=TheMessageStream->appendMessage(GameMessage::MSG_DO_MOVETO);
+    move->appendLocationArgument(destination);
+    char trace[200];
+    snprintf(trace,sizeof(trace),"PRIVATE_JOURNAL_MOVE_SENT frame=%u object=%u player=%d selection_type=%d move_type=%d",
+             frame,(UnsignedInt)unit->getID(),move->getPlayerIndex(),(int)select->getType(),(int)move->getType());
+    checkpointTrace(trace);
+}
+
 static void runCheckpointRoundTripProbe()
 {
     static bool attempted = false;
@@ -2862,6 +2896,7 @@ void GameEngine::update()
 				TheGameClient->step();
 			}
             privateCheckpointCaptureProbe();
+            privateJournalMoveProbe();
 			runPrivateLanFaultProbe();
             runPrivateLanRecovery();
             runCheckpointRoundTripProbe();
