@@ -22,22 +22,43 @@ Every guest: turn Resync on mismatch ON, copy that code on your PC and click Pas
 Host: press Start for a compatibility check. If all players pass, press Start again.
 A different executable, INI, script or selected map in the checked manifest blocks
 starting and the lobby reports the offending file(s) and player to everyone.
-See private-compatibility.txt. Host may need to allow inbound TCP 38088
-on the private network only. Do not port-forward it.
-During play, press F8 on ONE non-host player to deliberately inject an RNG
-mismatch. Do not press F8 on the host. A mismatch triggers recovery automatically
+See private-compatibility.txt. Every potential coordinator may need to allow
+inbound TCP 38088 on the trusted private network only. Do not port-forward it.
+During a private test, press F8 on ONE non-coordinator player to deliberately
+inject an RNG mismatch. A mismatch triggers recovery automatically
 when all players have opted in. Expect a short pause and recovery notification,
 then "Multiplayer mismatch recovered. Match resumed." Continue playing and check
 private-recovery.txt on every PC, including the reported divergent state category.
 If the same non-host player is the sole outlier on two consecutive authenticated
-recovery checks (3 or more humans), the host sees a confirmation:
+recovery checks (3 or more humans), the current coordinator sees a confirmation:
   YES = remove that player and resume, NO = retry, CANCEL = end the match.
-The removed player exits, and the remaining players restore the host state and
-continue with the smaller roster. A rapid repeat without a clear recurring
+The removed player exits, and remaining players restore the agreeing majority
+state and continue with the smaller roster. A rapid repeat without a clear recurring
 outlier ends the match safely. All peers must reach the recovery handshake.
 If the recovery fails, stop the test and share
 the logs. To play without injected faults, simply do not press F8.
 Recovery is OFF on a fresh launch; verify all players opt in before each match.
+
+HISTORICAL RECOVERY (PROTOCOL 7 DEVELOPMENT BUILD)
+For matches with 3 or more humans, the lowest connected human slot coordinates;
+a strict majority can supply a snapshot even when the original host diverges.
+When there is no majority, the experimental scheduler retains two local
+checkpoints (first at 10 simulation seconds, then about once per minute).
+At a tie it selects the newest candidate with unanimous CRC/RNG/object-ID,
+roster and command-journal agreement. A damaged or inconsistent candidate
+is rejected. If neither qualifies, the coordinator may choose one current
+state group or end the match; that choice is not proof of fault.
+Once all peers have restored and replayed the same commands, they must agree
+on the target state before resuming. Replay or connection failures may end the
+match. This prototype is not a guarantee against every mismatch.
+Protocol 7 is experimental; its periodic and integrity tests must be completed
+before this build is recommended for normal private matches.
+The protocol-6 fixed-checkpoint test passed 4, 6 and 8 clients, a rendered
+4-client test, and an active 4-human / 4-brutal-AI battle near frame 9062 with
+901 matching continuation frames. Those were independent processes on one PC.
+For Tailscale, 100.64.0.0/10 addresses are accepted by the validator; actual
+LAN discovery, adapter selection and recovery over Tailscale are unverified.
+Do not use public port forwarding.
 
 This version passed 3-8 independent multiplayer loopback kick-and-resume
 tests, with at least 500 matching continuation frames after removal, including
@@ -60,5 +81,5 @@ This patch contains the modified GPL game executable and the redistributable
 winpthreads runtime. No original game assets or Microsoft SDK DLL are included.
 The corresponding modified source is in source.zip; dependencies and build
 configuration are identified by the source repository's build scripts.
-Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/late-game-recovery
+Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/checkpoint-integrity
 See LICENSE.md and LICENSE-winpthreads.txt.

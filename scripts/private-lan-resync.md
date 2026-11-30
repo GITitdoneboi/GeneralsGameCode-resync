@@ -22,11 +22,29 @@ The in-game recovery protocol reports RNG, objects/units/structures, player stat
 
 ## No-majority fallback and coordinator migration
 
-A split such as 2-2, 3-3 or 4-4 has no independently established correct state. The coordinator receives a dialog listing each distinct group with player names and slots. No choice is preselected. Select a group and click Use selected state, or click End match. Closing the dialog or waiting 90 seconds ends the match. Manual selection is explicitly an adoption of a state, not proof of fault or correctness. No player can be removed on an ambiguous vote. Rapid repeated mismatches without a confirmed recurring lone outlier terminate rather than repeatedly selecting states.
+A split such as 2-2, 3-3 or 4-4 has no independently established correct current state. The experimental protocol 7 first looks for an eligible historical checkpoint (below). When no unanimous checkpoint and command history are available, the coordinator receives a dialog listing each distinct group with player names and slots. No choice is preselected. Select a group and click Use selected state, or click End match. Closing the dialog or waiting 90 seconds ends the match. Manual selection is explicitly an adoption of a state, not proof of fault or correctness. No player can be removed on an ambiguous vote. Rapid repeated mismatches without a confirmed recurring lone outlier terminate rather than repeatedly selecting states.
 
 The current coordinator communicates its selected donor in the authenticated decision, and each client validates the selected slot against the matching-state table before acknowledging the commit. After the original host gracefully leaves, the lowest connected human slot coordinates subsequent recovery. CRC groups from the old roster are discarded. A hard crash, partition, unreachable coordinator during recovery, or recovery transport failure is not proven recoverable.
 
-The current protocol is revision 5; all players need exactly the same executable. The previous release does not implement these tie or migration features.
+This development branch uses recovery protocol revision 7. All players must use exactly the same executable and matching game files. Prior releases do not include all of these features. Do not substitute this experimental build for the existing release until the periodic-scheduler and integrity integration tests pass.
+
+## Experimental historical tie recovery
+
+The periodic scheduler is intended to acquire two bounded, local snapshots for opted-in private LAN matches with at least three connected humans. The first capture is at simulation frame 300 (about 10 seconds at 30 logic FPS), then another every 1,800 frames (about one minute). A checkpoint can briefly pause simulation while it is serialized. Rolling journals record executed commands including empty frames.
+
+At a tie, the recovery handshake compares checkpoint metadata and the ordered journal hash across all current peers and chooses the newest candidate with exact unanimous agreement. Local snapshots must still match their original file fingerprints and the journal must pass a non-destructive format check. If the latest is inconsistent or damaged, the other retained candidate may qualify. If neither qualifies, the explicit manual group selection or safe end-match choice remains. This is not an indefinite archive of every formerly agreed state: only two captures are retained.
+
+During a committed rollback every peer locally restores the chosen checkpoint and replays already executed commands while the native network is paused at the current boundary. Replay must not retransmit inputs or rewind the transport. The coordinator compares every peer's replayed target CRC, random state, object counter and roster before signed release. A failure or a peer departure during recovery may require ending the match; migration before a subsequent recovery is distinct from migration during a committed rollback. The checkpoint/journal candidates are invalidated after recovery or a roster/session transition. Two-player matches continue to use the explicit coordinator fallback. A reproduced deterministic bug or incompatible data can still fail.
+
+Protocol 6 passed a 4-4 tie across eight independent loopback clients, four graphical clients, and a late 4-human + 4-AI battle at frame 9062 with 901 matched follow-up frames. Protocol 7 adds the production-schedule prototype and corruption checks; the live test matrix was still pending at the time of this change. See private-lan-rollback-design.md for exact test results and limitations.
+
+## Separate-machine test checklist
+
+- Install the identical ZIP on each PC using the isolated patch installer; do not replace the original executable. Confirm every player uses the same mod, game data and map.
+- On the same trusted LAN, opt in and share the host's session code privately. Verify the Start compatibility check succeeds, then start the match.
+- After several minutes of ordinary gameplay, press F8 on **one** non-coordinator client. Confirm recovery and continue issuing commands, building and attacking for several minutes. Repeat at a later stage of a different match. A single intentional F8 is not a 2-2 tie test.
+- Collect private-recovery.txt and private-periodic-checkpoint.txt (when present) from each isolated user-data folder. Compare frame, authority, recovery outcome and pause duration. Do not share the session code in a public issue.
+- If using Tailscale, the patch's address validator accepts the 100.64.0.0/10 IPv4 range. This does not prove LAN discovery or interface selection works on the overlay. Verify the game already joins normally on that private network before attempting recovery. Allow inbound recovery TCP 38088 only on the trusted LAN/Tailscale path on every potential coordinator; do not expose it publicly. Real separate-PC and Tailscale recovery are still release-validation work.
 
 ## Coordinator removal of a recurring mismatch outlier
 

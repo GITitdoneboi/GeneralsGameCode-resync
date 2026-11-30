@@ -7,6 +7,7 @@ param(
   [ValidateRange(60,7200)][int]$TimeoutSeconds=240,
   [ValidateRange(0,100000)][int]$ObjectIDGap=0,
   [ValidateRange(0,7)][int]$DropPeerAfterSnapshot=0,
+  [ValidateRange(-1,7)][int]$DropPeerDuringRollback=-1,
   [ValidateRange(0,60)][int]$HostRestoreDelaySeconds=0,
   [ValidateRange(0,60)][int]$GuestRestoreDelaySeconds=0,
   [ValidateRange(0,2147483647)][int]$Seed=0,
@@ -41,6 +42,7 @@ param(
 $ErrorActionPreference='Stop'
 if($LiveRollback -and (!$Journal -or !$TieFault -or $ReplayProbe)){throw 'LiveRollback requires a journal tie fixture.'}
 if($HistoryBadSlot -ge 0 -and !$LiveRollback){throw 'HistoryBadSlot requires LiveRollback.'}
+if($DropPeerDuringRollback -ge 0 -and (!$LiveRollback -or $HistoryBadSlot -ge 0 -or $CorruptCheckpointSlot -ge 0 -or $CorruptJournalSlot -ge 0 -or $DropPeerAfterSnapshot -or $TieAuthority -ge 0)){throw 'DropPeerDuringRollback needs intact historical rollback without another fault fixture.'}
 if($PeriodicRealSchedule -and (!$PeriodicRollback -or $CaptureFrame -ne 300 -or $Frame -ne 2200)){throw 'Real schedule requires PeriodicRollback, CaptureFrame=300, Frame=2200.'}
 if($PeriodicRollback -and (!$LiveRollback -or (!$PeriodicRealSchedule -and ($CaptureFrame -ne 120 -or $Frame -notin 220,260)) -or $HistoryBadSlot -ge 0)){throw 'PeriodicRollback requires an eligible live rollback fixture.'}
 if(($CorruptCheckpointSlot -ge 0 -or $CorruptJournalSlot -ge 0) -and (!$PeriodicRollback -or $PeriodicRealSchedule -or $Frame -ne 260)){throw 'Corruption fixtures require accelerated periodic mode at frame 260.'}
@@ -155,6 +157,7 @@ try{
     }
     if(!$port){throw 'No available test UDP/TCP port'}
     if($DropPeerAfterSnapshot -ge $n){throw 'DropPeerAfterSnapshot must identify a non-host peer in this run.'}
+    if($DropPeerDuringRollback -ge $n){throw 'Rollback departure slot outside roster.'}
     $token=[Guid]::NewGuid().ToString('N')
     $env:GENERALS_RESYNC_TEST_FRAME="$Frame"
     $env:GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME=if($CaptureFrame){[string]$CaptureFrame}else{$null}
@@ -286,6 +289,20 @@ try{
             Write-Host "TEST_PEER_DROPPED_BEFORE_ACK slot=$DropPeerAfterSnapshot"
           }
         }
+        if($DropPeerDuringRollback -ge 0 -and !$peerDropped){
+          $faultPath=Join-Path $run "slot$DropPeerDuringRollback\checkpoint-result.txt"
+          if(Test-Path $faultPath){
+            $observed=Get-Content $faultPath -Raw
+            if($observed -match 'PRIVATE_LAN_ROLLBACK_BEGIN checkpoint='){
+              if($observed -match 'PRIVATE_LAN_ROLLBACK_LOCAL_READY'){throw 'Rollback target finished before departure fixture'}
+              $target=$procs[$DropPeerDuringRollback]
+              if($target.HasExited){throw 'Rollback target already exited'}
+              Stop-Process -Id $target.Id -Force
+              $peerDropped=$true
+              Write-Host "TEST_PEER_DROPPED_DURING_ROLLBACK slot=$DropPeerDuringRollback"
+            }
+          }
+        }
         if(!$finishSignalled){
           $completed=0
           for($j=0;$j -lt $n;$j++){
@@ -334,6 +351,17 @@ try{
         if($logs[$DropPeerAfterSnapshot] -notmatch 'LIVE_SNAPSHOT_RECEIVED'){throw 'Disconnect target did not receive snapshot'}
         if($logs[0] -match "PRIVATE_LAN_ACK slot=$DropPeerAfterSnapshot\b"){throw 'Disconnect target acknowledged before failure'}
         Write-Host "PEER_DROP_BEFORE_ACK_PASS players=$n target=$DropPeerAfterSnapshot"
+        continue
+      }
+      if($DropPeerDuringRollback -ge 0){
+        if(!$peerDropped){throw 'No isolated peer was terminated during rollback'}
+        for($i=0;$i -lt $n;$i++){
+          $l=$logs[$i]
+          if($l -match 'LIVE_HOST_RESUME|LIVE_CLIENT_RESUME|PRIVATE_LAN_ROLLBACK_ALL_READY|PRIVATE_LAN_RECOVERY_PASS'){throw "Peer $i resumed without complete rollback barrier"}
+          if($i -ne $DropPeerDuringRollback -and $l -notmatch 'PRIVATE_LAN_RECOVERY_FAILED'){throw "Survivor $i did not fail closed"}
+        }
+        if($logs[$DropPeerDuringRollback] -notmatch 'PRIVATE_LAN_ROLLBACK_BEGIN' -or $logs[$DropPeerDuringRollback] -match 'PRIVATE_LAN_ROLLBACK_LOCAL_READY'){throw 'Target was not interrupted before local ready'}
+        Write-Host "ROLLBACK_PEER_DROP_FAIL_CLOSED_PASS players=$n target=$DropPeerDuringRollback"
         continue
       }
       if($HostExitFrame){
