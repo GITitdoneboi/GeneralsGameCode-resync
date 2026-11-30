@@ -154,3 +154,13 @@ Run: build/multi-resync-tests/20261130-132631-3-868f935a.
 This verifies exact snapshot restoration, not a full late-game live resume.
 Fresh live regression and a rerun of the exact original 27000-frame
 3-human/5-brutal-AI majority scenario (follow 1800 frames) are queued.
+
+### Post-Avenger-fix live regressions
+
+All 3/3 isolated live regressions passed with exact binary
+DEB58D75BD404F552C3B90D71C197D64EB701EC179D8DFA2DFB41BE32A1164A8:
+four-player and eight-player older checkpoint fallback and normal three-player
+majority recovery. All verified 301 matching frames. Offline roster auditor
+unit matrix also passed 20/20 cases (including bad IDs, template IDs, object
+block lengths, versions, frame, and authoritative dump comparisons).
+Full marathon rerun started 13:29:40 local time (build/avenger-fix-v8-marathon-matrix.log).
