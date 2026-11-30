@@ -68,6 +68,7 @@ try{
   $p=Get-Content "$dir\private-periodic-checkpoint.txt" -Raw
   if($p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=0 frame=300 ' -or $p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=1 frame=2100 '){throw "Slot $i did not use the production schedule"}
   $r=Get-Content "$dir\private-recovery.txt" -Raw
+  if($r -notmatch 'Agreed checkpoint frame 2100; replaying \d+ simulation frames\. No player is identified as at fault\.'){throw "Slot $i missing shared tie recovery explanation"}
   if($r -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $r -notmatch 'PRIVATE_LAN_ROLLBACK_LOCAL_READY checkpoint=2100 target=(\d+) frames=\d+ commands=([1-9]\d*) '){throw "Slot $i did not use the newer authentic historical checkpoint with commands"}
   if($null -eq $target){$target=[int]$Matches[1]}elseif([int]$Matches[1] -ne $target){throw "Slot $i restored different target"}
   if($i -eq 0 -and $r -notmatch "PRIVATE_LAN_ROLLBACK_ALL_READY peers=4 frame=$target "){throw 'Missing four-peer authenticated barrier'}

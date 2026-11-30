@@ -1918,7 +1918,14 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     const bool manual=authority.donor<0;
     const int historyIndex=privateHistorySelection(history);
     const bool rollback=manual && !rapid && historyIndex>=0;
-    if(rollback)diagnostic="No strict majority. All peers agree on a historical checkpoint and command history; attempting rollback.\n";
+    if(rollback){
+        diagnostic="No strict majority. All peers agree on a historical checkpoint and command history; attempting rollback.\n";
+        const UnsignedInt checkpoint=privateHistoryEntry(privateHistoryRow(history,cfg.localSlot),historyIndex)[0];
+        char detail[200];
+        snprintf(detail,sizeof(detail),"Agreed checkpoint frame %u; replaying %u simulation frames. No player is identified as at fault.\n",
+                 checkpoint,frame-checkpoint);
+        diagnostic+=detail;
+    }
     else if(manual && (privatePeriodicEnabled() || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)))diagnostic+="Historical checkpoint unavailable or not unanimous; manual selection remains available.\n";
     showPrivateDiagnostic(log,diagnostic);
     for(int n=0;n<MAX_SLOTS;++n)
@@ -2638,7 +2645,7 @@ static void runPrivateLanRecovery()
     {
         // A failed restore may have partially changed client state. Do not resume.
         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED","1");
-        MessageBoxA(nullptr,"Private LAN recovery failed. See private-recovery.txt in the test user-data folder. The game will close to avoid continuing corrupted state.","Zero Hour - private recovery",MB_OK|MB_ICONERROR);
+        MessageBoxA(nullptr,"Private LAN recovery failed. See private-recovery.txt in your Zero Hour user-data folder. The game will close to avoid continuing corrupted state.","Zero Hour - private recovery",MB_OK|MB_ICONERROR);
         TheGameEngine->setQuitting(TRUE);
     }
 }
