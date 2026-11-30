@@ -15,6 +15,10 @@ New-Item -ItemType Directory -Path $run -Force|Out-Null
 # Keep the runtime's libraries and data adjacent to a uniquely named, verified executable.
 $exe=Join-Path $Runtime ('generalszh-gui-live-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary -Destination $exe
+$dependency=Join-Path $Runtime 'libwinpthread-1.dll'
+if(!(Test-Path $dependency)){
+ Copy-Item -LiteralPath 'C:\msys64\mingw32\bin\libwinpthread-1.dll' -Destination $dependency
+}
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable does not match isolated build'}
 $names=@('GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME')
 $saved=@{};foreach($v in $names){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
@@ -84,3 +88,4 @@ try{
  }
  foreach($v in $names){[Environment]::SetEnvironmentVariable($v,$saved[$v],'Process')}
 }
+
