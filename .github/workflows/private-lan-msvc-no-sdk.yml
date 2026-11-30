@@ -1,0 +1,52 @@
+﻿name: Private LAN MSVC no-SDK candidate
+on:
+  push:
+    branches:
+      - experimental/msvc-no-sdk
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: private-lan-msvc-no-sdk
+  cancel-in-progress: true
+jobs:
+  candidate:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x86
+      - name: Configure upstream x86 Microsoft release preset
+        shell: pwsh
+        run: |
+          cmake --preset win32 -DRTS_BUILD_ZEROHOUR=ON -DRTS_BUILD_GENERALS=OFF -DRTS_BUILD_CORE_TOOLS=OFF -DRTS_BUILD_ZEROHOUR_TOOLS=OFF -DRTS_BUILD_CORE_EXTRAS=OFF -DRTS_BUILD_ZEROHOUR_EXTRAS=OFF -DRTS_BUILD_OPTION_FFMPEG=OFF -DRTS_BUILD_OPTION_TESTS=OFF -DRTS_BUILD_OPTION_BENCHMARKS=OFF
+          if($LASTEXITCODE -ne 0){throw 'Configuration failed'}
+      - name: Build Zero Hour
+        shell: pwsh
+        run: |
+          cmake --build --preset win32 --target z_generals --parallel 3
+          if($LASTEXITCODE -ne 0){throw 'Build failed'}
+      - name: Verify imported dependencies and stage candidate
+        shell: pwsh
+        run: |
+          $candidates=@(Get-ChildItem build/win32/GeneralsMD -Recurse -File -Filter generalszh.exe)
+          if(!$candidates.Count){throw 'Missing executable'}
+          $hashes=@($candidates|Get-FileHash -Algorithm SHA256|Select-Object -ExpandProperty Hash -Unique)
+          if($hashes.Count -ne 1){throw 'Multiple differing executables'}
+          New-Item -Path candidate -ItemType Directory | Out-Null
+          Copy-Item $candidates[0].FullName candidate/generalszh.exe
+          & dumpbin.exe /dependents candidate/generalszh.exe | Tee-Object -FilePath candidate/dependencies.txt
+          if($LASTEXITCODE -ne 0){throw 'Import inspection failed'}
+          if((Get-Content candidate/dependencies.txt -Raw) -match '(?i)d3dx8d\.dll|d3dx8\.dll|libwinpthread-1\.dll'){throw 'Unexpected legacy or MinGW runtime dependency'}
+          (Get-FileHash candidate/generalszh.exe).Hash | Set-Content candidate/sha256.txt
+          (git rev-parse HEAD) | Set-Content candidate/source-revision.txt
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: zero-hour-msvc-no-sdk-candidate
+          path: candidate
+          retention-days: 7
+          if-no-files-found: error
