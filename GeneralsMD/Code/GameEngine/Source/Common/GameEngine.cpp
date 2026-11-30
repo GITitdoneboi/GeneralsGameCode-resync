@@ -2956,14 +2956,21 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
                 } loadScope;
                 loaded=TheGameState->loadGame(info);
             }
-            ok=loaded==SC_OK && TheNetwork==originalNetwork && TheMessageStream==originalStream &&
-               TheNetwork->getLocalPlayerID()==originalSlot &&
+            ok=loaded==SC_OK && TheNetwork && TheNetwork==originalNetwork && TheMessageStream==originalStream &&
+               TheNetwork->getLocalPlayerID()==originalSlot && ThePlayerList && ThePlayerList->getLocalPlayer() &&
                ThePlayerList->getLocalPlayer()->getPlayerIndex()==originalPlayer;
             if(ok){
                 auto state=privateHistoricalState();
                 ok=state.frame==row[0] && state.crc==row[1] && state.rng==row[2] && state.counter==row[3];
+                if(!ok)fprintf(log,"PRIVATE_LAN_ROLLBACK_STATE_MISMATCH expected frame=%u crc=%08X rng=%08X counter=%u actual frame=%u crc=%08X rng=%08X counter=%u\n",
+                    row[0],row[1],row[2],row[3],state.frame,state.crc,state.rng,state.counter);
+            }else{
+                fprintf(log,"PRIVATE_LAN_ROLLBACK_IDENTITY_CHECK network=%d stream=%d slot=%d player=%d\n",
+                    TheNetwork && TheNetwork==originalNetwork,TheMessageStream==originalStream,
+                    TheNetwork && TheNetwork->getLocalPlayerID()==originalSlot,
+                    ThePlayerList && ThePlayerList->getLocalPlayer() && ThePlayerList->getLocalPlayer()->getPlayerIndex()==originalPlayer);
             }
-            if(!ok)fprintf(log,"PRIVATE_LAN_ROLLBACK_LOAD_FAILED code=%d\n",(int)loaded);
+            if(!ok){fprintf(log,"PRIVATE_LAN_ROLLBACK_LOAD_FAILED code=%d\n",(int)loaded);fflush(log);}
             for(UnsignedInt f=row[0];ok && f<target;++f){
                 if(TheNetwork!=originalNetwork || TheMessageStream!=originalStream || TheGameLogic->getFrame()!=f ||
                    !privateReplayAppendFrame(journal,f,words,commands)){ok=false;break;}

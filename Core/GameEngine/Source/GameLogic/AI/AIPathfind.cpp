@@ -7491,7 +7491,12 @@ void Pathfinder::crc( Xfer *xfer )
                             (UnsignedInt)c.getGoalAircraft(), (UnsignedInt)c.getPosUnit(), (UnsignedInt)c.hasInfo(),
                             (UnsignedInt)c.getLayer(), (UnsignedInt)c.getConnectLayer(),
                             (UnsignedInt)c.isObstacleFence(), (UnsignedInt)c.isObstacleTransparent(),
-                            (UnsignedInt)c.isAircraftGoal(), (UnsignedInt)c.isBlockedByAlly()
+                            (UnsignedInt)c.isAircraftGoal(),
+#if RETAIL_COMPATIBLE_PATHFINDING_ALLOCATION
+                            (UnsignedInt)((s_useFixedPathfinding || c.hasInfo()) ? c.isBlockedByAlly() : false)
+#else
+                            (UnsignedInt)c.isBlockedByAlly()
+#endif
                         };
                         fwrite(fields, sizeof(fields), 1, grid);
                     }

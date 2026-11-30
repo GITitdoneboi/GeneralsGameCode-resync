@@ -23,8 +23,9 @@ jobs:
       - name: Configure upstream x86 Microsoft release preset
         shell: pwsh
         run: |
-          cmake --preset win32 -DRTS_BUILD_ZEROHOUR=ON -DRTS_BUILD_GENERALS=OFF -DRTS_BUILD_CORE_TOOLS=OFF -DRTS_BUILD_ZEROHOUR_TOOLS=OFF -DRTS_BUILD_CORE_EXTRAS=OFF -DRTS_BUILD_ZEROHOUR_EXTRAS=OFF -DRTS_BUILD_OPTION_FFMPEG=OFF -DRTS_BUILD_OPTION_TESTS=OFF -DRTS_BUILD_OPTION_BENCHMARKS=OFF
+          cmake --preset win32 -DRTS_BUILD_ZEROHOUR=ON -DRTS_BUILD_GENERALS=OFF -DRTS_BUILD_CORE_TOOLS=OFF -DRTS_BUILD_ZEROHOUR_TOOLS=OFF -DRTS_BUILD_CORE_EXTRAS=OFF -DRTS_BUILD_ZEROHOUR_EXTRAS=OFF -DRTS_BUILD_OPTION_FFMPEG=OFF -DRTS_BUILD_OPTION_TESTS=OFF -DRTS_BUILD_OPTION_BENCHMARKS=OFF -DRTS_BUILD_OPTION_RETAIL_COMPATIBLE_GAME=OFF
           if($LASTEXITCODE -ne 0){throw 'Configuration failed'}
+          if((Get-Content build/win32/CMakeCache.txt -Raw) -notmatch 'RTS_BUILD_OPTION_RETAIL_COMPATIBLE_GAME:STRING=OFF'){throw 'Recovery build configuration does not match the tested non-retail mode'}
       - name: Build Zero Hour
         shell: pwsh
         run: |
