@@ -5347,6 +5347,13 @@ void GameLogic::xfer( Xfer *xfer )
 		Team *defaultTeam = ThePlayerList->getNeutralPlayer()->getDefaultTeam();
 		const ThingTemplate *thingTemplate;
 
+        // Test-only trace: compare the snapshot roster against objects actually created.
+        const bool auditLoad = version >= 12 &&
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) &&
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_OBJECT_LOAD_AUDIT", nullptr, 0);
+        if (auditLoad)
+            fprintf(stderr,"RECOVERY_LOAD_AUDIT_BEGIN saved_count=%u initial_count=%u next_id=%u\n",
+                (unsigned)objectCount,(unsigned)getObjectCount(),(unsigned)m_nextObjID);
 		// read all objects
 		Int objectDataSize;
 		UnsignedShort tocID;
@@ -5382,11 +5389,24 @@ void GameLogic::xfer( Xfer *xfer )
 
 			}
 
+            const UnsignedInt beforeCount = auditLoad ? getObjectCount() : 0;
 			// create new object
 			obj = TheThingFactory->newObject( thingTemplate, defaultTeam );
+            const ObjectID temporaryID = auditLoad ? obj->getID() : INVALID_ID;
+            const UnsignedInt afterCreate = auditLoad ? getObjectCount() : 0;
 
 			// xfer the rest of the object data
 			xfer->xferSnapshot( obj );
+            if (auditLoad)
+            {
+                const UnsignedInt afterXfer = getObjectCount();
+                if (afterCreate != beforeCount + 1 || afterXfer != afterCreate)
+                    fprintf(stderr,"RECOVERY_LOAD_SIDE_EFFECT index=%u name=%s temp_id=%u saved_id=%u before=%u created=%u transferred=%u\n",
+                        (unsigned)i,thingTemplate->getName().str(),(unsigned)temporaryID,(unsigned)obj->getID(),
+                        (unsigned)beforeCount,(unsigned)afterCreate,(unsigned)afterXfer);
+                fprintf(stderr,"RECOVERY_LOAD_OBJECT index=%u name=%s id=%u temporary=%u\n",
+                    (unsigned)i,thingTemplate->getName().str(),(unsigned)obj->getID(),(unsigned)temporaryID);
+            }
 
 			// end of block of data (not necessary in a load, but looks symettrically nice)
 			xfer->endBlock();
@@ -5396,6 +5416,10 @@ void GameLogic::xfer( Xfer *xfer )
 				TheAI->pathfinder()->addWallPiece( obj );
 
 		}
+
+        if (auditLoad)
+            fprintf(stderr,"RECOVERY_LOAD_AUDIT_END saved_count=%u actual_count=%u next_id=%u\n",
+                (unsigned)objectCount,(unsigned)getObjectCount(),(unsigned)m_nextObjID);
 
 		// TheSuperHackers @fix bobtista 07/03/2026 Reverse object list after load.
 		// Objects are prepended during creation, which reverses the saved order.
@@ -5687,6 +5711,12 @@ void GameLogic::loadPostProcess()
         if (savedCounter == INVALID_ID || savedCounter < m_nextObjID)
         {
             fprintf(stderr,"RECOVERY_OBJECT_ID_INVALID saved=%u in_use_next=%u\n",(unsigned)savedCounter,(unsigned)m_nextObjID);
+            if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) &&
+                GetEnvironmentVariableA("GENERALS_RESYNC_TEST_OBJECT_LOAD_AUDIT", nullptr, 0))
+                for (Object *unexpected = getFirstObject(); unexpected; unexpected = unexpected->getNextObject())
+                    if (unexpected->getID() >= savedCounter)
+                        fprintf(stderr,"RECOVERY_UNSAVED_OBJECT id=%u name=%s\n",
+                            (unsigned)unexpected->getID(),unexpected->getTemplate()->getName().str());
             throw SC_INVALID_DATA;
         }
         if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0))
