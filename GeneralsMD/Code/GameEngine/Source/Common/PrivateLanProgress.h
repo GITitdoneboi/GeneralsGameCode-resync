@@ -13,7 +13,7 @@ class PrivateRecoveryProgress {
     bool historical = false;
     bool sending = false;
     DWORD lastPaint = 0;
-    HFONT title = nullptr, body = nullptr, small = nullptr;
+    HFONT title = nullptr, body = nullptr, detailFont = nullptr;
     static void rect(HDC dc, int x, int y, int w, int h, COLORREF color) {
         RECT r = {x,y,x+w,y+h};
         HBRUSH brush = CreateSolidBrush(color);
@@ -70,7 +70,7 @@ class PrivateRecoveryProgress {
             rect(dc,22,121,4,12,RGB(228,174,67));
             wcscpy(details,L"Working - progress not measurable in this stage");
         }
-        text(dc,small,22,143,details,RGB(194,205,214));
+        text(dc,detailFont,22,143,details,RGB(194,205,214));
         rect(dc,22,170,bw,1,RGB(65,73,81));
         const int s=(int)stage;
         const wchar_t *labels[] = { L"Mismatch detected", L"Players authenticated",
@@ -81,8 +81,8 @@ class PrivateRecoveryProgress {
         for(int i=0;i<5;++i) {
             const bool complete=s>=thresholds[i], current=!complete && s==active[i];
             const COLORREF color=complete?RGB(125,207,143):current?RGB(228,174,67):RGB(161,182,200);
-            text(dc,small,22,183+i*22,complete?L"[OK]":current?L"[ > ]":L"[   ]",color);
-            text(dc,small,74,183+i*22,labels[i],color);
+            text(dc,detailFont,22,183+i*22,complete?L"[OK]":current?L"[ > ]":L"[   ]",color);
+            text(dc,detailFont,74,183+i*22,labels[i],color);
         }
         EndPaint(hwnd,&ps);
     }
@@ -106,14 +106,14 @@ public:
         if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return;
         title=CreateFontW(-24,0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         body=CreateFontW(-18,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
-        small=CreateFontW(-16,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+        detailFont=CreateFontW(-16,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         RECT r={}; if(!GetWindowRect(owner,&r)) return;
         const int w=610,h=306;
         window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,cls,L"Recovering multiplayer match",
             WS_POPUP,r.left+(r.right-r.left-w)/2,r.top+(r.bottom-r.top-h)/2,w,h,owner,nullptr,module,this);
         if(window) { ShowWindow(window,SW_SHOWNOACTIVATE); UpdateWindow(window); }
     }
-    ~PrivateRecoveryProgress() { close(); if(title)DeleteObject(title); if(body)DeleteObject(body); if(small)DeleteObject(small); }
+    ~PrivateRecoveryProgress() { close(); if(title)DeleteObject(title); if(body)DeleteObject(body); if(detailFont)DeleteObject(detailFont); }
     void close() { if(window){DestroyWindow(window);window=nullptr;} }
     void update(RecoveryStage next,unsigned value=0,unsigned maximum=0,bool send=false) {
         if(!window) return;

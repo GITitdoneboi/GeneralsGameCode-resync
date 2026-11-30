@@ -3,6 +3,10 @@
 #include <cstdio>
 #include <cwchar>
 #include "GameNetwork/PrivateLanAddress.h"
+// Windows RPC headers may define the identifier small as a macro.
+#ifndef small
+#define small char
+#endif
 #include "PrivateLanProgress.h"
 
 // Call without arguments on a machine without Radmin, or pass the selected
