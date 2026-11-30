@@ -5418,9 +5418,18 @@ void GameLogic::xfer( Xfer *xfer )
 
 		}
 
+        const UnsignedInt restoredCount = version >= 12 ? getObjectCount() : 0;
         if (auditLoad)
             fprintf(stderr,"RECOVERY_LOAD_AUDIT_END saved_count=%u actual_count=%u next_id=%u\n",
-                (unsigned)objectCount,(unsigned)getObjectCount(),(unsigned)m_nextObjID);
+                (unsigned)objectCount,(unsigned)restoredCount,(unsigned)m_nextObjID);
+        // A private checkpoint describes the complete object roster. If load
+        // side-effects created or dropped any object, fail before postprocess.
+        if (version >= 12 && restoredCount != objectCount)
+        {
+            fprintf(stderr,"RECOVERY_OBJECT_COUNT_INVALID saved=%u restored=%u\n",
+                (unsigned)objectCount,(unsigned)restoredCount);
+            throw SC_INVALID_DATA;
+        }
 
 		// TheSuperHackers @fix bobtista 07/03/2026 Reverse object list after load.
 		// Objects are prepended during creation, which reverses the saved order.

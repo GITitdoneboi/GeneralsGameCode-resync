@@ -115,3 +115,30 @@ The actual decoder was compiled with trapped game-command side effects: 190 unit
 
     python scripts/test-private-lan-journal-preflight.py
     & scripts/run-private-lan-stress.ps1 -Case rollback-corrupt-journal-4,rollback-both-invalid-manual-4
+
+### Root cause of the frozen frame-27041 restore failure
+
+Offline script scripts/audit-private-checkpoint-roster.py verified snapshot SHA-256
+A00CF3202163AC5DD9BC847235A79A5AEA1BF10A4AA019075107FC3197B68CE3:
+GameLogic v12, frame 27041, 143 template entries, exactly 794 unique object IDs
+(1..14551, no IDs >= saved next ID 14552). All names/IDs match the donor's
+authoritative pre-recovery dump.
+
+Quiet restore audit, binary SHA-256 A38204C66EC8A03B2C81ED45C2A7E6022473917167F1149FB20D2F91A672A82F,
+logs build/multi-resync-tests/20261130-132027-3-dc26372c, reproduced all
+six unexpected object creations independently on the three peers. Five
+SupW_AmericaTankAvenger objects and one Lazr_AmericaTankAvenger invoke
+OverlordContain::onObjectCreated -> createPayload() while reconstructing the
+world. Each creates AmericaTankAvengerLaserTurret before saved state is applied.
+The saved roster already contains the real payloads. The resulting 800 objects
+include the six new IDs 14992, 15034, 15076, 15106, 15138, 15184. This accounts
+for the exact saved=14552 in_use_next=15185 rejection.
+
+Correction: suppress OverlordContain payload creation only during an actual
+private snapshot load; ordinary creation and historical replay must still
+create payloads. TransportContain/OpenContain xfer the existing payload flag
+and containment IDs. Also reject a version-12 restore when the actual object
+count differs from the serialized count. The existing ID high-water check
+remains intact. The source-extracted eight-condition guard test passed.
+Full engine frozen-save CRC/RNG verification and fresh live regressions are
+queued; do not mark the deep recovery defect resolved until these succeed.
