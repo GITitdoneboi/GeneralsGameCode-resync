@@ -159,7 +159,7 @@ static void createResyncControls()
         {
             buttonResync->winSetWindowId(buttonResyncID);
             buttonResync->winSetOwner(parentLanGameOptions);
-            buttonResync->winSetFont(TheWindowManager->winFindFont("Arial",10,FALSE));
+            buttonResync->winSetFont(TheWindowManager->winFindFont("Arial",16,TRUE));
             buttonResync->winSetTooltip(UnicodeString(L"Private LAN only. Everyone must enable before Accept. Session key is automatic. F8 tests recovery."));
         }
     }
@@ -173,7 +173,7 @@ static void toggleResyncControls()
         if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) &&
            !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))
             MessageBoxOk(UnicodeString(L"Private LAN recovery"),
-                UnicodeString(L"Recovery settings require private LAN addresses. After Accept, leave and rejoin to change your recovery choice."),nullptr);
+                UnicodeString(L"Recovery requires a trusted LAN or supported VPN route. Enable before Accept; after Accept, leave and rejoin to change your choice."),nullptr);
     }
     updateResyncControls();
 }

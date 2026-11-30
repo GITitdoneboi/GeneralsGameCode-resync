@@ -90,3 +90,16 @@ The corresponding modified source is in source.zip; dependencies and build
 configuration are identified by the source repository's build scripts.
 Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/gui-live-recovery
 See LICENSE.md and LICENSE-winpthreads.txt.
+
+Radmin VPN support: the explicitly selected 26.x.x.x source address must
+belong to the Famatech Radmin VPN Ethernet Adapter, and every 26.x.x.x peer
+must have an on-link route through that same interface. Other public or
+mixed Radmin/non-Radmin routes remain rejected. Enable recovery before
+Accept. This route validation does not certify a real Radmin session;
+separate-PC testing remains required.
+
+Recovery includes a non-activating progress panel with measured peer,
+snapshot-byte and replay-frame progress where available. Saving/loading
+and guest-side verification are indeterminate rather than guessed. The
+panel performs no gameplay update and is closed before failure/removal
+dialogs. Actual fullscreen presentation and recovery remain test gates.

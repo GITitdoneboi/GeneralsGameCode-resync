@@ -58,6 +58,8 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "Common/crc.h"
 #include <winsock.h>
 #include <bcrypt.h>
+#include "GameNetwork/PrivateLanAddress.h"
+#include "PrivateLanProgress.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/ModuleFactory.h"
 #include "Common/Debug.h"
@@ -1073,9 +1075,11 @@ struct ResyncWinsock
     ResyncWinsock() { WSADATA data; ready = WSAStartup(MAKEWORD(2,2), &data) == 0; }
     ~ResyncWinsock() { if (ready) WSACleanup(); }
 };
-static bool resyncTransfer(SOCKET sock, void *buffer, size_t count, bool sendData)
+static bool resyncTransfer(SOCKET sock, void *buffer, size_t count, bool sendData, bool showPayloadProgress=false)
 {
     char *p = static_cast<char*>(buffer);
+    const size_t total=count;
+    if(showPayloadProgress)recoveryProgress(RecoveryStage::Transfer,0,(unsigned)total,sendData);
     const DWORD start = GetTickCount();
     while (count)
     {
@@ -1092,6 +1096,7 @@ static bool resyncTransfer(SOCKET sock, void *buffer, size_t count, bool sendDat
         int n = sendData ? send(sock, p, part, 0) : recv(sock, p, part, 0);
         if (n <= 0) return false;
         p += n; count -= n;
+        if(showPayloadProgress)recoveryProgress(RecoveryStage::Transfer,(unsigned)(total-count),(unsigned)total,sendData);
     }
     return true;
 }
@@ -1121,13 +1126,9 @@ struct PrivateLanRecoveryConfig
     char token[33] = {};
 };
 
-static bool privateAddress(UnsignedInt ip)
+static bool privateAddress(UnsignedInt ip, UnsignedInt local)
 {
-    return (ip >> 24) == 10 || (ip >> 24) == 127 ||
-        (ip & 0xFFF00000u) == 0xAC100000u ||
-        (ip & 0xFFFF0000u) == 0xC0A80000u ||
-        (ip & 0xFFC00000u) == 0x64400000u ||
-        (ip & 0xFFFF0000u) == 0xA9FE0000u;
+    return privateLanAddressAllowed(ip, local);
 }
 
 static bool privateLanConfig(PrivateLanRecoveryConfig &cfg)
@@ -1153,7 +1154,7 @@ static bool privateLanConfig(PrivateLanRecoveryConfig &cfg)
             continue;
         }
         const UnsignedInt ip=game->getConstLANSlot(n)->getIP();
-        if (!privateAddress(ip) || (n!=local && !TheNetwork->isPlayerConnected(n))) return false;
+        if (!privateAddress(ip, game->getConstLANSlot(local)->getIP()) || (n!=local && !TheNetwork->isPlayerConnected(n))) return false;
         for (int j=0;j<n;++j) if (cfg.peerIPs[j]==ip) return false;
         cfg.peerIPs[n]=ip;
         if(cfg.coordinatorSlot<0)cfg.coordinatorSlot=n;
@@ -1485,7 +1486,7 @@ static bool privateSnapshotWire(SOCKET sock,ResyncAuth &auth,UnsignedInt domain,
     if(!resyncWords(sock,header,7,sending) || header[0]!=RECOVERY_MAGIC || header[1]!=RECOVERY_PROTOCOL ||
         header[2]!=frame || header[3]!=crc || header[4]!=rng || !header[5] || header[5]>RECOVERY_LIMIT)return false;
     if(!sending)data.resize(header[5]);
-    if(data.size()!=header[5] || !resyncTransfer(sock,data.data(),data.size(),sending) ||
+    if(data.size()!=header[5] || !resyncTransfer(sock,data.data(),data.size(),sending,true) ||
        !auth.tag(sock,domain,header,7,data.data(),data.size(),sending))return false;
     CRC check;check.computeCRC(data.data(),(Int)data.size());
     return check.get()==header[6];
@@ -1833,6 +1834,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
        listen(listener.value,MAX_SLOTS)) return false;
     const DWORD started=GetTickCount();
     int accepted=0;
+    recoveryProgress(RecoveryStage::Connecting,0,cfg.humanCount-1);
     while(accepted<cfg.humanCount-1)
     {
         DWORD elapsed=GetTickCount()-started;
@@ -1857,6 +1859,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
            setsockopt(incoming.value,SOL_SOCKET,SO_SNDTIMEO,(char*)&timeout,sizeof(timeout))) return false;
         peers[slot].value=incoming.value; incoming.value=INVALID_SOCKET;
         ++accepted;
+        recoveryProgress(RecoveryStage::Connecting,accepted,cfg.humanCount-1);
         fprintf(log,"LIVE_PEER_CONNECTED role=host frame=%u slot=%d\n",frame,slot); fflush(log);
     }
     listener.close();
@@ -1870,6 +1873,8 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     UnsignedInt history[PRIVATE_HISTORY_TABLE_WORDS]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,roster};
     privateLocalHistory(log,cfg,frame,privateHistoryRow(history,cfg.localSlot));
     std::string diagnostic;
+    unsigned authenticatedPeers=0;
+    recoveryProgress(RecoveryStage::Authenticate,0,cfg.humanCount-1);
     for(int n=0;n<MAX_SLOTS;++n)
     {
         if(peers[n].value==INVALID_SOCKET) continue;
@@ -1883,9 +1888,11 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
            !privateHistoryRecordWire(peers[n].value,auth[n],privateHistoryRow(history,n),false))return false;
         UnsignedInt *vote=privateVote(table,n);
         vote[0]=request[5];vote[1]=request[6];vote[2]=request[7];
+        recoveryProgress(RecoveryStage::Authenticate,++authenticatedPeers,cfg.humanCount-1);
 
     }
     fprintf(log,"PRIVATE_LAN_ALL_AUTHENTICATED peers=%d\n",accepted); fflush(log);
+    recoveryProgress(RecoveryStage::Select);
     if(!privateValidateVotes(cfg,frame,table,crc,rng,hostVote[2]) ||
        !privateValidateHistory(cfg,frame,history,privateHistoryRow(history,cfg.localSlot)))return false;
     PrivateAuthority authority=privateSelectAuthority(table,cfg.humanCount);
@@ -1957,10 +1964,13 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
         for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET && !privateSetRestoreTimeout(peers[n].value))return false;
         UnsignedInt result[7]={};
         if(!rollback || !privateReplayLiveCheckpoint(log,cfg,frame,historyIndex,privateHistoryEntry(privateHistoryRow(history,cfg.localSlot),historyIndex),result))return false;
+        unsigned verifiedPeers=0;
+        recoveryProgress(RecoveryStage::Verify,0,accepted);
         for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET){
             UnsignedInt ack[7]={};
             if(!resyncWords(peers[n].value,ack,7,false) || !auth[n].tag(peers[n].value,14,ack,7,nullptr,0,false) ||
                memcmp(ack,result,sizeof(result)))return false;
+            recoveryProgress(RecoveryStage::Verify,++verifiedPeers,accepted);
         }
         fprintf(log,"PRIVATE_LAN_ROLLBACK_ALL_READY peers=%d frame=%u crc=%08X rng=%08X counter=%u\n",accepted,frame,result[3],result[4],result[5]);fflush(log);
         for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET)
@@ -1974,6 +1984,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     for(int n=0;n<MAX_SLOTS;++n)
         if(peers[n].value!=INVALID_SOCKET && !privateSetRestoreTimeout(peers[n].value))return false;
 
+    recoveryProgress(RecoveryStage::Transfer);
     const UnsignedInt *selected=privateVote(table,authority.donor);
     crc=selected[0];rng=selected[1];
     const ObjectID authoritativeObjectIDCounter=(ObjectID)selected[2];
@@ -1996,6 +2007,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
         if(!privateSnapshotWire(peers[n].value,auth[n],2,header,data,frame,crc,rng,true))return false;
         fprintf(log,"LIVE_SNAPSHOT_SENT slot=%d bytes=%u payload_crc=%08X\n",n,header[5],header[6]);fflush(log);
     }
+    recoveryProgress(RecoveryStage::Restore);
     privateRestoreTestDelay(log,"GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS","HOST");
     // Every participant, including the host, must go through the same restore
     // path. The authoritative snapshot can reproduce the checksummed state while
@@ -2040,6 +2052,8 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
            TheGameLogic->getFrame()!=frame || TheGameLogic->getCRC(CRC_RECALC)!=crc || GetGameLogicRandomSeedCRC()!=rng)return false;
         fprintf(log,"PRIVATE_LAN_KICK_REMOVED slot=%d mask=%02X frame=%u\n",kicked,choice[6],frame);fflush(log);
     }
+    unsigned verifiedPeers=0;
+    recoveryProgress(RecoveryStage::Verify,0,accepted);
     for(int n=0;n<MAX_SLOTS;++n)
     {
         SOCKET sock=peers[n].value;
@@ -2049,6 +2063,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
            ack[0]!=RECOVERY_MAGIC || ack[1]!=RECOVERY_PROTOCOL || ack[2]!=frame ||
            ack[3]!=crc || ack[4]!=rng || ack[5]!=choice[6]) return false;
         fprintf(log,"PRIVATE_LAN_ACK slot=%d frame=%u crc=%08X rng=%08X\n",n,frame,crc,rng); fflush(log);
+        recoveryProgress(RecoveryStage::Verify,++verifiedPeers,accepted);
     }
     // Barrier: no release until every surviving client has restored and
     // verified both the snapshot and the identical reduced roster.
@@ -2108,6 +2123,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     ResyncWinsock winsock;
     if(privateMode && host) return winsock.ready && privateHostRecovery(log,cfg,frame,crc,rng);
     ResyncSocket peer;
+    if(privateMode)recoveryProgress(RecoveryStage::Connecting);
     if (!winsock.ready || !resyncConnect(peer,host,(unsigned short)port,privateMode?&cfg:nullptr))
     {
         fprintf(log,"LIVE_TRANSPORT_CONNECTION_FAILED error=%d\n", WSAGetLastError());
@@ -2116,6 +2132,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     fprintf(log,"LIVE_PEER_CONNECTED role=%s frame=%u\n",role,frame); fflush(log);
 
     ResyncAuth auth;
+    if(privateMode)recoveryProgress(RecoveryStage::Authenticate);
     if(privateMode && !auth.begin(peer.value,host,cfg.token)) return false;
     if(privateMode)privateRecoveryPumpWait=false;
     if (host)
@@ -2191,6 +2208,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
            !privateHistoryTableWire(peer.value,auth,history,false) || !privateValidateHistory(cfg,frame,history,localHistory)){
             fprintf(log,"PRIVATE_LAN_CONSENSUS_RECEIVE_FAILED wsa=%d\n",WSAGetLastError());fflush(log);return false;
         }
+        recoveryProgress(RecoveryStage::Select);
         authority=privateSelectAuthority(table,cfg.humanCount);
         privateLogAuthority(log,authority,cfg.humanCount);
         const bool manual=authority.donor<0;
@@ -2249,7 +2267,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         header[2]!=frame || (privateMode && (header[3]!=selectedCRC || header[4]!=selectedRNG)) || (!native && (header[3]!=crc || header[4]!=rng)) || (native && !privateMode && header[3]==crc) ||
         !header[5] || header[5]>RECOVERY_LIMIT) return false;
     std::vector<unsigned char> data(header[5]);
-    if (!resyncTransfer(peer.value,data.data(),data.size(),false) || (privateMode && !auth.tag(peer.value,2,header,7,data.data(),data.size(),false))) return false;
+    if (!resyncTransfer(peer.value,data.data(),data.size(),false,privateMode) || (privateMode && !auth.tag(peer.value,2,header,7,data.data(),data.size(),false))) return false;
     CRC checksum; checksum.computeCRC(data.data(),(Int)data.size());
     if (checksum.get()!=header[6]) return false;
     // Fixed local filename: a network peer cannot choose a path.
@@ -2275,6 +2293,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         { if(enabled) SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr); }
         bool enabled;
     };
+    if(privateMode)recoveryProgress(RecoveryStage::Restore);
     if(privateMode) privateRestoreTestDelay(log,"GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS","GUEST");
     SaveCode loaded;
     { ScopedRecoveryLoad scope(originalNetwork!=nullptr); loaded=TheGameState->loadGame(info); }
@@ -2294,6 +2313,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
            TheGameLogic->getFrame()!=frame || TheGameLogic->getCRC(CRC_RECALC)!=restoredCRC || GetGameLogicRandomSeedCRC()!=restoredRNG)return false;
         fprintf(log,"PRIVATE_LAN_KICK_REMOVED slot=%d mask=%02X frame=%u\n",kicked,survivorMask,frame);fflush(log);
     }
+    if(privateMode)recoveryProgress(RecoveryStage::Verify);
     UnsignedInt ack[6] = {RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,restoredCRC,restoredRNG,survivorMask};
     if (!resyncWords(peer.value,ack,privateMode?6:5,true) || (privateMode && !auth.tag(peer.value,3,ack,6,nullptr,0,true))) return false;
     UnsignedInt resume[3] = {};
@@ -2682,6 +2702,7 @@ static void runPrivateLanRecovery()
         TheGameEngine->setQuitting(TRUE);
         return;
     }
+    PrivateRecoveryProgressScope progressScope(TheGlobalData->m_headless?nullptr:ApplicationHWnd);
     if(log)
     {
         const UnsignedInt frame=TheGameLogic->getFrame();
@@ -2721,6 +2742,8 @@ static void runPrivateLanRecovery()
         try{privateFinishIncidentArchive(incidentDir,logPath.str(),incidentOffset);}catch(...){}
         privateResetRecentCommands();
     }
+    if(pass)recoveryProgress(RecoveryStage::Complete);
+    progressScope.close();
     if(privateKickLocal){
         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED","1");
         if(!regression && !TheGlobalData->m_headless)MessageBoxW(nullptr,L"The host removed you following repeated multiplayer divergence. The remaining players can continue.",L"Private LAN - removed",MB_OK|MB_ICONINFORMATION|MB_TOPMOST);
@@ -3026,6 +3049,8 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
     const auto originalSlot=TheNetwork->getLocalPlayerID();
     const int originalPlayer=ThePlayerList->getLocalPlayer()->getPlayerIndex();
     const DWORD began=GetTickCount();
+    recoveryHistoricalProgress();
+    recoveryProgress(RecoveryStage::Restore);
     fprintf(log,"PRIVATE_LAN_ROLLBACK_BEGIN checkpoint=%u target=%u roster=%02X\n",row[0],target,row[4]);fflush(log);
     if(!TheGlobalData->m_headless && TheInGameUI){
         TheInGameUI->message(UnicodeString(L"Restoring agreed checkpoint and replaying match commands..."));
@@ -3070,6 +3095,7 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
                     ThePlayerList && ThePlayerList->getLocalPlayer() && ThePlayerList->getLocalPlayer()->getPlayerIndex()==originalPlayer);
             }
             if(!ok){fprintf(log,"PRIVATE_LAN_ROLLBACK_LOAD_FAILED code=%d\n",(int)loaded);fflush(log);}
+            if(ok)recoveryProgress(RecoveryStage::Replay,0,target-row[0]);
             for(UnsignedInt f=row[0];ok && f<target;++f){
                 if(TheNetwork!=originalNetwork || TheMessageStream!=originalStream || TheGameLogic->getFrame()!=f ||
                    !privateReplayAppendFrame(journal,f,words,commands)){ok=false;break;}
@@ -3079,7 +3105,7 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
                 TheGameLogic->UPDATE();
                 if(!TheFramePacer->isTimeFrozen())TheGameClient->step();
                 ok=TheGameLogic->getFrame()==f+1;
-                if(ok)++frames;
+                if(ok){++frames; recoveryProgress(RecoveryStage::Replay,frames,target-row[0]);}
                 // Prevent large replay-generated client queues. No message is sent.
                 if(TheMessageStream==originalStream)while(auto *msg=originalStream->getFirstMessage()){
                     originalStream->removeMessage(msg);msg->friend_setNext(nullptr);msg->friend_setPrev(nullptr);deleteInstance(msg);
@@ -3104,6 +3130,7 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
     if(!ok){
         fprintf(log,"PRIVATE_LAN_ROLLBACK_LOCAL_FAILED frames=%u commands=%u\n",frames,commands);fflush(log);return false;
     }
+    recoveryProgress(RecoveryStage::Verify);
     auto state=privateHistoricalState();
     const UnsignedInt values[7]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,target,state.crc,state.rng,state.counter,row[4]};
     memcpy(result,values,sizeof(values));

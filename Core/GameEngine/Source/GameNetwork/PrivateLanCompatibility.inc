@@ -9,6 +9,7 @@
 #include "GameNetwork/LANAPICallbacks.h"
 #include "Common/file.h"
 #include <bcrypt.h>
+#include "GameNetwork/PrivateLanAddress.h"
 #include <array>
 #include <map>
 #include <string>
@@ -51,8 +52,7 @@ static bool compatDigest(const void *p,unsigned n,CompatDigest &out,const char *
     CompatHash h(key);return h.add(p,n)&&h.finish(out);
 }
 static bool compatPrivateIP(unsigned ip) {
-    return (ip>>24)==10 || (ip>>24)==127 || (ip&0xfff00000u)==0xac100000u ||
-           (ip&0xffff0000u)==0xc0a80000u || (ip&0xffc00000u)==0x64400000u || (ip&0xffff0000u)==0xa9fe0000u;
+    return TheLAN && privateLanAddressAllowed(ip, TheLAN->GetLocalIP());
 }
 static bool compatPath(const std::string &p) {
     if(p.empty()||p.size()>240||p.find("..")!=std::string::npos||p.find(':')!=std::string::npos||
