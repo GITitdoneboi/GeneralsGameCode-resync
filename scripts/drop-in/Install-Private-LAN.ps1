@@ -1,5 +1,11 @@
 [CmdletBinding()]
-param([string]$GameDirectory,[string]$SdkArchive,[switch]$DownloadSdk)
+param(
+    [string]$GameDirectory,
+    [ValidateSet('Default','600')][string]$CameraHeight,
+    [string]$SdkArchive,[switch]$DownloadSdk,
+    [switch]$NoDesktopShortcut,[string]$DesktopShortcutDirectory,
+    [switch]$ElevationChild
+)
 $ErrorActionPreference='Stop'
 $archiveSHA='73F6791E0AE7F8A1D74F71D8EBE517A79C0CBF03FD344424696FD7A3816D2D02'
 $dllSHA='F6E4B6004BA3A6AA8D47F5D273E668123891DA09DD3D907CE29D4AAAE8BA984E'
@@ -7,17 +13,52 @@ $uri='https://web.archive.org/web/20040108202259id_/http://download.microsoft.co
 function Matches-Hash([string]$File,[string]$Hash){
     return ((Test-Path -LiteralPath $File -PathType Leaf) -and ((Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -eq $Hash))
 }
-if(!$GameDirectory){
-    Write-Host 'Select the existing Zero Hour game folder (the folder containing INIZH.big).'
+. (Join-Path $PSScriptRoot 'Find-ZeroHour.ps1')
+$interactive = !$GameDirectory
+function Browse-ZeroHourDirectory {
     Add-Type -AssemblyName System.Windows.Forms
     $dialog=New-Object System.Windows.Forms.FolderBrowserDialog
-    $dialog.Description='Select your Zero Hour installation folder (contains INIZH.big)'
-    $dialog.ShowNewFolderButton=$false
-    if($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return}
-    $GameDirectory=$dialog.SelectedPath
+    try {
+        $dialog.Description='Select your Zero Hour installation folder (contains INIZH.big)'
+        $dialog.ShowNewFolderButton=$false
+        if($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK){return $dialog.SelectedPath}
+    } finally {$dialog.Dispose()}
 }
-$GameDirectory=(Resolve-Path -LiteralPath $GameDirectory.Trim('"')).Path
-if(!(Test-Path -LiteralPath (Join-Path $GameDirectory 'INIZH.big') -PathType Leaf)){throw "Not a Zero Hour game folder: $GameDirectory. Select the folder containing INIZH.big."}
+if(!$GameDirectory){
+    Write-Host 'Looking for installed copies of Zero Hour (EA App, Steam and retail)...'
+    $candidates=@(Find-ZeroHourInstallations)
+    if($candidates.Count -eq 1){
+        $GameDirectory=$candidates[0]
+        Write-Host "Found: $GameDirectory"
+    }elseif($candidates.Count -gt 1){
+        Write-Host 'Multiple Zero Hour installations were found:'
+        for($i=0;$i -lt $candidates.Count;$i++){Write-Host "$($i+1). $($candidates[$i])"}
+        do {
+            $answer=Read-Host 'Choose an installation number, B to browse, or Q to cancel'
+            $index=0
+            if($answer -eq 'Q'){return}
+            if($answer -eq 'B'){$GameDirectory=Browse-ZeroHourDirectory;if(!$GameDirectory){return};break}
+            if([int]::TryParse($answer,[ref]$index) -and $index -ge 1 -and $index -le $candidates.Count){
+                $GameDirectory=$candidates[$index-1]
+            }
+        }while(!$GameDirectory)
+    }else{
+        Write-Host 'No installation was found automatically. Select your game folder.'
+        $GameDirectory=Browse-ZeroHourDirectory
+        if(!$GameDirectory){return}
+    }
+}
+$GameDirectory=(Resolve-Path -LiteralPath $GameDirectory.Trim('"')).ProviderPath
+if(!(Test-ZeroHourDirectory $GameDirectory)){throw "Not a Zero Hour game folder: $GameDirectory. Select the directory containing INIZH.big and the game executable."}
+if(!$CameraHeight){
+    $CameraHeight='Default'
+    if($interactive){
+        do {$choice=Read-Host 'Use extended camera height 600 (zoom out further)? [Y/N]'}
+        while($choice -notmatch '^(?i:y|yes|n|no)$')
+        if($choice -match '^(?i:y|yes)$'){$CameraHeight='600'}
+    }
+}
+Write-Host "Camera height: $CameraHeight"
 if(Get-Process 'generalszh-private-lan' -ErrorAction SilentlyContinue){throw 'Close the experimental game before installing/updating.'}
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 $sdkFree=($manifest.requiresLegacySdk -is [bool] -and $manifest.requiresLegacySdk -eq $false)
@@ -28,8 +69,63 @@ foreach($file in $files){
     if(!$expected -or !(Matches-Hash (Join-Path $PSScriptRoot $file) $expected)){throw "Package validation failed: $file"}
 }
 $dest=Join-Path $GameDirectory 'PrivateLANRecovery'
-$stage=Join-Path $GameDirectory ('.PrivateLANRecovery.install-'+[Guid]::NewGuid().ToString('N'))
+$stage=Join-Path $GameDirectory ('.PrivateLANRecovery.install-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 $backup=$null
+$shortcutName='Play Zero Hour - Private LAN.lnk'
+function Add-DesktopShortcut {
+    if($NoDesktopShortcut){return}
+    if(!$DesktopShortcutDirectory){
+        $DesktopShortcutDirectory=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+    }
+    if(!$DesktopShortcutDirectory -or !(Test-Path -LiteralPath $DesktopShortcutDirectory -PathType Container)){
+        Write-Warning 'Desktop folder unavailable; use the shortcut inside PrivateLANRecovery instead.'
+        return
+    }
+    $localShortcut=Join-Path $dest $shortcutName
+    $desktopShortcut=Join-Path $DesktopShortcutDirectory $shortcutName
+    try {
+        if(Test-Path -LiteralPath $desktopShortcut -PathType Leaf){
+            $previous=(New-Object -ComObject WScript.Shell).CreateShortcut($desktopShortcut)
+            if($previous.TargetPath -ne (Join-Path $dest 'generalszh-private-lan.exe')){
+                # Preserve an unrelated shortcut or one for another installation.
+                # Reuse any existing shortcut that points to this installation.
+                $shell=New-Object -ComObject WScript.Shell
+                $matching=Get-ChildItem -LiteralPath $DesktopShortcutDirectory -Filter 'Play Zero Hour - Private LAN*.lnk' -File |
+                    Where-Object { $shell.CreateShortcut($_.FullName).TargetPath -eq (Join-Path $dest 'generalszh-private-lan.exe') } |
+                    Select-Object -First 1
+                if($matching){$desktopShortcut=$matching.FullName}
+                else{$desktopShortcut=Join-Path $DesktopShortcutDirectory ('Play Zero Hour - Private LAN ('+[guid]::NewGuid().ToString('N').Substring(0,8)+').lnk')}
+            }
+        }
+        Copy-Item -LiteralPath $localShortcut -Destination $desktopShortcut -Force
+        Write-Host "Desktop shortcut: $desktopShortcut"
+    }catch{Write-Warning "Could not create desktop shortcut: $_. Open $localShortcut instead."}
+}
+# Test write access to the actual installation before changing anything.
+$probe=Join-Path $GameDirectory ('.PrivateLANRecovery.write-test-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+$needsElevation=$false
+try {
+    $stream=[IO.File]::Open($probe,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    $stream.Dispose()
+    Remove-Item -LiteralPath $probe -Force
+}catch [UnauthorizedAccessException]{$needsElevation=$true}
+if($needsElevation){
+    if($ElevationChild){throw "No write access to $GameDirectory even with elevation."}
+    Write-Host 'Windows requires administrator permission to install in this folder.'
+    # The elevated child installs only; the original user creates their desktop shortcut.
+    $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$PSCommandPath+'"'),
+        '-GameDirectory',('"'+$GameDirectory.TrimEnd('\')+'"'),'-CameraHeight',$CameraHeight,
+        '-NoDesktopShortcut','-ElevationChild')
+    if($SdkArchive){$argsList+=@('-SdkArchive',('"'+(Resolve-Path -LiteralPath $SdkArchive).ProviderPath+'"'))}
+    if($DownloadSdk){$argsList+='-DownloadSdk'}
+    $child=Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argsList -Wait -PassThru
+    if($child.ExitCode -ne 0 -or !(Matches-Hash (Join-Path $dest 'generalszh-private-lan.exe') $manifest.files.'generalszh-private-lan.exe')){
+        throw 'Elevated installation did not complete.'
+    }
+    Add-DesktopShortcut
+    Write-Host 'Private LAN recovery patch installed. Original files were not modified.'
+    return
+}
 try {
     New-Item -ItemType Directory -Path $stage -ErrorAction Stop|Out-Null
     foreach($file in $files){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage}
@@ -89,7 +185,8 @@ try {
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $stage 'Play Zero Hour - Private LAN.lnk'))
     $shortcut.TargetPath = Join-Path $dest 'generalszh-private-lan.exe'
     $shortcut.WorkingDirectory = $GameDirectory
-    $shortcut.Arguments = '-win -nologo -noshellmap'
+    $shortcut.Arguments = '-win -nologo -noshellmap -useCwd'
+    if($CameraHeight -eq '600'){$shortcut.Arguments += ' -lanview600'}
     $shortcut.Description = 'Play experimental private LAN recovery'
     $shortcut.Save()
     if(Test-Path -LiteralPath $dest){
@@ -101,6 +198,7 @@ try {
         if($backup -and !(Test-Path -LiteralPath $dest)){Move-Item -LiteralPath $backup -Destination $dest}
         throw
     }
+    Add-DesktopShortcut
     Write-Host 'Private LAN recovery patch installed. Original game files were not modified.'
     Write-Host "Open: $(Join-Path $dest 'Play Zero Hour - Private LAN.lnk')"
     if($backup){Write-Host "Previous patch preserved: $backup"}

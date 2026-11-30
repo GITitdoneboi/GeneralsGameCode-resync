@@ -4,7 +4,7 @@ Opt-in for 2-8 connected human players, with distinct reachable IPv4 addresses. 
 
 ## Install and use
 
-Extract the packaged ZIP, run Install-Private-LAN.cmd once, and choose your Zero Hour game folder containing INIZH.big. The installer creates PrivateLANRecovery without overwriting original files. Launch PrivateLANRecovery/generalszh-private-lan.exe (or the Play shortcut) directly; no batch launcher or manually set environment variables are required. User data is isolated under %LOCALAPPDATA%/ZeroHourPrivateLAN/UserData.
+Extract the packaged ZIP and run Install-Private-LAN.cmd once. The installer discovers EA App, Steam and retail Zero Hour installations; choose or browse only when needed. Select the normal camera or local extended height 600. It creates PrivateLANRecovery and a desktop Play Zero Hour - Private LAN shortcut without overwriting original files. Launch the shortcut directly; no batch launcher or manually set environment variables are required. User data is isolated under %LOCALAPPDATA%/ZeroHourPrivateLAN/UserData.
 
 1. Open Multiplayer > Network and host or join a LAN match.
 2. Host: tick Re-sync on mismatch beside Limit Super Weapons.

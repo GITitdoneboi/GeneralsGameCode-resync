@@ -2,15 +2,20 @@ ZERO HOUR - EXPERIMENTAL PRIVATE LAN RECOVERY
 
 INSTALLATION
 1. Extract this complete ZIP. Double-click Install-Private-LAN.cmd once.
-2. Choose the existing Zero Hour folder containing INIZH.big.
+2. The installer automatically finds Zero Hour (EA App, Steam or retail).
+   Choose an installation only if there is more than one; browse if none is found.
+   Choose normal camera height or extended height 600 (local view only).
+   Approve Windows administrator permission if required.
 3. This candidate uses the upstream Microsoft release toolchain. No legacy
    DirectX SDK download, d3dx8d.dll or MinGW threading DLL is needed.
    If Windows reports a missing Microsoft Visual C++ runtime, obtain the
    official x86 redistributable from Microsoft, not an individual DLL site.
-4. Open the Play Zero Hour - Private LAN shortcut (or generalszh-private-lan.exe)
-   inside your game folder. No batch file or command-line setup is required.
+4. Double-click Play Zero Hour - Private LAN on your desktop.
+   A second copy of the shortcut is inside the PrivateLANRecovery folder.
+   No batch file or command-line setup is required to play.
+   The shortcut's camera option does not edit GameData.ini.
    The original game executable, wrapper and saves are never overwritten.
-   Removing the dedicated PrivateLANRecovery folder uninstalls the patch.
+   Remove the dedicated PrivateLANRecovery folder and desktop shortcut to uninstall.
    Local saves and logs remain at %LOCALAPPDATA%\ZeroHourPrivateLAN\UserData.
 
 TEST A PRIVATE 2-8 PLAYER MATCH

@@ -43,6 +43,7 @@
 #include "Common/FramePacer.h"
 #include "Common/GameUtility.h"
 #include "Common/GlobalData.h"
+#include "Common/CommandLine.h"
 #include "Common/Module.h"
 #include "Common/Radar.h"
 #include "Common/RandomValue.h"
@@ -669,7 +670,7 @@ Real W3DView::getCameraOffsetZ() const
 	}
 #endif
 
-	return m_pos.z + TheGlobalData->m_maxCameraHeight;
+	return m_pos.z + CommandLine::getLocalMaxCameraHeight();
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2233,7 +2234,7 @@ void W3DView::setDefaultView(Real pitch, Real angle, Real maxHeight)
 	// MDC - we no longer want to rotate maps (design made all of them right to begin with)
 	//	m_defaultAngle = angle * WWMATH_PI/180.0f;
 	setDefaultPitch(pitch);
-	m_maxHeightAboveGround = TheGlobalData->m_maxCameraHeight*maxHeight;
+	m_maxHeightAboveGround = CommandLine::getLocalMaxCameraHeight()*maxHeight;
 	if (m_minHeightAboveGround > m_maxHeightAboveGround)
 		m_maxHeightAboveGround = m_minHeightAboveGround;
 }

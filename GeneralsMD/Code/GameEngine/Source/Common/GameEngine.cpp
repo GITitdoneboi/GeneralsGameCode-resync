@@ -3581,7 +3581,7 @@ static void runPrivateLanGuiSmoke()
         if(compatTest){
             TheWritableGlobalData->m_defaultIP=0x7f000001u+testSlot;
             char cameraHeight[40];
-            snprintf(cameraHeight,sizeof(cameraHeight),"%.1f",TheGlobalData->m_maxCameraHeight);
+            snprintf(cameraHeight,sizeof(cameraHeight),"%.1f",CommandLine::getLocalMaxCameraHeight());
             testWrite("compat-camera-height.txt",cameraHeight);
         }
         GameWindow *button=TheWindowManager->winGetWindowFromId(main,TheNameKeyGenerator->nameToKey("MainMenu.wnd:ButtonMultiplayer"));
