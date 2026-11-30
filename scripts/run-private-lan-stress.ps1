@@ -17,6 +17,19 @@ $lobby='test-private-lan-compatibility.ps1'
 foreach($n in 2..8){
   Add-Case "recover-$n" 'quick' $multi @{Players=$n;LateToken=$true;FollowFrames=300}
 }
+foreach($n in 3..8){
+  Add-Case "host-outlier-$n" 'quick' $multi @{Players=$n;LateToken=$true;HostFault=$true;FollowFrames=300;TimeoutSeconds=360}
+}
+foreach($n in 4,6,8){
+  Add-Case "tie-guest-$n" 'quick' $multi @{Players=$n;LateToken=$true;TieFault=$true;TieAuthority=[int]($n/2);FollowFrames=300;TimeoutSeconds=480}
+}
+Add-Case 'tie-host-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;TieAuthority=0;FollowFrames=300}
+Add-Case 'tie-abort-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;FollowFrames=300}
+Add-Case 'tie-gui-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;TieAuthority=2;Graphical=$true;ExerciseTieDialog=$true;FollowFrames=300;TimeoutSeconds=360}
+Add-Case 'tie-gui-abort-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;Graphical=$true;ExerciseTieDialog=$true;FollowFrames=300;TimeoutSeconds=360}
+Add-Case 'host-migration-4' 'quick' $multi @{Players=4;LateToken=$true;HostExitFrame=60;Frame=300;FollowFrames=300;TimeoutSeconds=360}
+Add-Case 'host-migration-8' 'quick' $multi @{Players=8;LateToken=$true;HostExitFrame=60;Frame=300;FollowFrames=300;TimeoutSeconds=480}
+Add-Case 'graphical-host-f8-3' 'quick' $multi @{Players=3;LateToken=$true;HostFault=$true;Graphical=$true;KeyFault=$true;FollowFrames=300;TimeoutSeconds=360}
 foreach($n in 5,8){
   Add-Case "split-crc-$n" 'quick' $multi @{Players=$n;LateToken=$true;SplitCRC=$true;FollowFrames=300}
 }
@@ -40,11 +53,14 @@ Add-Case 'lobby-identical-8' 'quick' $lobby @{Players=8}
 Add-Case 'lobby-different-exe-3' 'quick' $lobby @{Players=3;DifferentExe=$true}
 Add-Case 'lobby-different-ini-8' 'quick' $lobby @{Players=8;DifferentFile=$true}
 Add-Case 'lobby-custom-camera-3' 'quick' $lobby @{Players=3;SameCameraHeight=600}
+Add-Case 'lobby-different-map-3' 'quick' $lobby @{Players=3;DifferentMap=$true}
+Add-Case 'lobby-different-map-rule-3' 'quick' $lobby @{Players=3;DifferentMapRule=$true}
 Add-Case 'twilight-9000' 'active' $multi @{Players=3;AIPlayers=5;LateToken=$true;FaultPlayer=$true;Frame=9000;FollowFrames=1800;TimeoutSeconds=1200}
 Add-Case 'fallen-air-toxin' 'active' $multi @{Players=2;AIPlayers=2;Graphical=$true;LateToken=$true;FaultPlayer=$true;Map='Maps\Fallen Empire\Fallen Empire.map';Seed=12345;Factions=@('FactionChinaNukeGeneral','FactionGLAStealthGeneral','FactionAmericaAirForceGeneral','FactionGLAToxinGeneral');Frame=3600;FollowFrames=900;TimeoutSeconds=600}
 Add-Case 'defcon-mixed-factions' 'active' $multi @{Players=3;AIPlayers=3;LateToken=$true;Map='Maps\Defcon6\Defcon6.map';Seed=27;Factions=@('FactionAmerica','FactionChina','FactionGLA','FactionAmericaSuperWeaponGeneral','FactionChinaInfantryGeneral','FactionGLADemolitionGeneral');Frame=5400;FollowFrames=1200;TimeoutSeconds=900}
 Add-Case 'active-retry' 'active' $multi @{Players=3;AIPlayers=5;LateToken=$true;FaultPlayer=$true;RepeatDecision='retry';Frame=3600;FollowFrames=1200;TimeoutSeconds=900}
 Add-Case 'active-kick-and-recover' 'active' $multi @{Players=4;AIPlayers=4;LateToken=$true;FaultPlayer=$true;RepeatDecision='kick';PostKickFaultSlot=1;Frame=3600;FollowFrames=1600;TimeoutSeconds=900}
+Add-Case 'active-custom-camera-600' 'active' $multi @{Players=3;AIPlayers=3;Graphical=$true;LateToken=$true;KeyFault=$true;SameCameraHeight=600;Map='Maps\Defcon6\Defcon6.map';Seed=27;Factions=@('FactionAmerica','FactionChina','FactionGLA','FactionAmericaSuperWeaponGeneral','FactionChinaInfantryGeneral','FactionGLADemolitionGeneral');Frame=3600;FollowFrames=1200;TimeoutSeconds=900}
 Add-Case 'twilight-27000' 'marathon' $multi @{Players=3;AIPlayers=5;LateToken=$true;FaultPlayer=$true;Frame=27000;FollowFrames=1800;TimeoutSeconds=3000;Seed=0}
 Add-Case 'twilight-54000' 'marathon' $multi @{Players=2;AIPlayers=6;LateToken=$true;Frame=54000;FollowFrames=2400;TimeoutSeconds=5400;Seed=92}
 $selected=@($matrix|Where-Object {if($Case){$_.Name -in $Case}else{$Profile -eq 'all' -or $_.Group -eq $Profile}})

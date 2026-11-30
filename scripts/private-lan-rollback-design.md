@@ -1,0 +1,20 @@
+﻿# Last-known-good checkpoint and replay (next recovery layer)
+
+Status: design, not a production rollback system. Protocol 5 uses majority recovery, explicit manual tie selection, and safe termination. A historical checksum match is not yet evidence that a replayable checkpoint exists.
+
+## Relevant engine boundaries
+
+- GameEngine::update() defers recovery until GameLogic::UPDATE() and GameClient::step() have returned. It can save and restore a live snapshot there without advancing the network during recovery.
+- GameLogic::update() records the ordinary CRC only after script and terrain updates, before recorder and command-list processing. This is **not** the same state as the outside-update save boundary. Promoting a save based on the CRC sampled mid-update could certify the wrong state.
+- RecorderClass::updateRecord() receives the ordered, delivered TheCommandList before GameLogic::processCommandList(). Its replay serialization stores execution frame, type, player index, argument types and values. Replay playback injects commands into TheCommandList and runs in a different engine mode, so ordinary replay playback is not a live rollback algorithm.
+
+## Milestones (fail closed at every step)
+
+1. Prove a non-disruptive, recovery-format checkpoint captured by all peers at exactly the same outside-update frame. Require CRC, RNG, object-ID counter and roster agreement; do not compare whole save bytes across peers because some local camera/UI fields differ. Verify no state mutation from saving and compare later frames with a no-capture control.
+2. Add a separate tagged checkpoint attestation containing session/roster/generation, exact snapshot frame, CRC, RNG and next object ID. Retain at most two eligible checkpoints per session, promote only on unanimous complete matching attestation in current roster, disqualify on incomplete/conflicting votes or later roster/recovery transition. Bound size, CPU time and disk footprint. Do not replace the native mismatch detector.
+3. Keep a bounded command journal of *executed* ordered game messages from the checkpoint to the recovery boundary. Mirror recorder serialization, deep-copy arguments rather than pointer addresses, include empty frame boundaries, track immutable sequence and per-frame command digest. A journal gap, oversized message or unrepresentable command invalidates the checkpoint. Require unanimous journal digest and target frame for replay.
+4. Develop frozen offline rollback/replay harness first. Restore the checkpoint at frame C, feed the recorded command list for C through T-1 exactly once each, run normal deterministic simulation updates, suppress outgoing CRC/UDP, recorder duplication, local UI/audio effects and irreversible side effects. Compare an uninterrupted reference against replayed CRC/RNG/object-ID on every frame including real move/build/attack and AI commands. A bad command causing the original bug may reproduce the same failure; consensus is not proof of correctness.
+5. Integrate into authenticated live tie handshake only after the replay harness passes. Freeze all peers at T, agree on C and journal identities, replay locally without advancing actual network frame queues, restore/preserve local player identity, selection and transport objects, and verify unanimous target CRC/RNG/ID/roster and ready barrier before resuming. Never rewind the transport or retransmit already executed player messages. On a replay failure, do not attempt to continue the partially changed simulation; retain an authenticated current-state donor snapshot as fallback if validated, or stop.
+6. Stress late battles, departures, repeat divergence, sparse rosters, save failures, journal loss, network delay, actual player-issued commands, and real separate PCs. Profile long restore times before promising an unobtrusive rollback.
+
+Current manual ties are useful, but must not be described as automatic last-known-good recovery. A checkpoint can be unanimously agreed and still contain a bug that later causes deterministic failure.

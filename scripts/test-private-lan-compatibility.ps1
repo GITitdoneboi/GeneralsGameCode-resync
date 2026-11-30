@@ -1,7 +1,8 @@
 [CmdletBinding()]
-param([ValidateRange(2,8)][int]$Players=3,[switch]$DifferentExe,[switch]$DifferentFile,[ValidateRange(0,1000)][int]$SameCameraHeight=0)
+param([ValidateRange(2,8)][int]$Players=3,[switch]$DifferentExe,[switch]$DifferentFile,[switch]$DifferentMap,[switch]$DifferentMapRule,[ValidateRange(0,1000)][int]$SameCameraHeight=0)
 $ErrorActionPreference='Stop'
-if($SameCameraHeight -and ($DifferentFile -or $DifferentExe)){throw 'Camera fixture requires identical data and executables'}
+$modes=@($DifferentExe,$DifferentFile,$DifferentMap,$DifferentMapRule)|Where-Object {$_}
+if(@($modes).Count -gt 1 -or ($SameCameraHeight -and @($modes).Count)){throw 'Choose one compatibility fixture per invocation.'}
 $root=Split-Path $PSScriptRoot -Parent
 $runtime=Join-Path $root 'build\graphical-runtime'
 $exe=Join-Path $runtime 'generalszh-compat-test.exe'
@@ -14,7 +15,7 @@ if($DifferentExe){
   Copy-Item $exe $otherExe -Force
   $f=[IO.File]::Open($otherExe,[IO.FileMode]::Append);$f.WriteByte(42);$f.Dispose()
 }
-if($DifferentFile -or $SameCameraHeight){
+if($DifferentFile -or $SameCameraHeight -or $DifferentMap -or $DifferentMapRule){
   $otherRuntime=Join-Path $run 'alternate-runtime';New-Item -ItemType Directory $otherRuntime|Out-Null
   foreach($entry in Get-ChildItem $runtime){
     if($entry.Name -eq 'Data'){continue}
@@ -32,6 +33,18 @@ if($DifferentFile -or $SameCameraHeight){
   if($DifferentFile){
     $ini=Join-Path $data 'INI\Weapon';New-Item -ItemType Directory $ini -Force|Out-Null
     Set-Content (Join-Path $ini 'ZZPrivateCompatibilityTest.ini') '; compatibility fixture' -Encoding ascii
+  }
+  if($DifferentMap -or $DifferentMapRule){
+    $maps=Join-Path $otherRuntime 'Maps'
+    if(Test-Path $maps){throw 'Refusing to add test files to an existing map directory'}
+    $mapDir=Join-Path $maps 'Twilight Flame'
+    New-Item -ItemType Directory $mapDir -Force|Out-Null
+    if($DifferentMap){
+      python (Join-Path $PSScriptRoot 'prepare-map-mismatch-fixture.py') (Join-Path $runtime 'MapsZH.big') (Join-Path $mapDir 'Twilight Flame.map')
+      if($LASTEXITCODE -ne 0){throw 'Map fixture extraction failed'}
+    }else{
+      Set-Content (Join-Path $mapDir 'ZZPrivateCompatibilityTest.ini') '; map rule compatibility fixture' -Encoding ascii
+    }
   }
   $otherExe=Join-Path $otherRuntime (Split-Path $otherExe -Leaf)
   if($SameCameraHeight){
@@ -70,7 +83,7 @@ try{
   while(!(Test-Path $result)){if($timer.Elapsed.TotalSeconds -gt 120){throw "No compatibility result $run"};Start-Sleep -Milliseconds 300}
   Start-Sleep -Seconds 2
   $actual=(Get-Content $result -Raw).Trim()
-  $expected=if($DifferentExe -or $DifferentFile){'COMPAT_BLOCKED'}else{'COMPAT_PASS'}
+  $expected=if($DifferentExe -or $DifferentFile -or $DifferentMap -or $DifferentMapRule){'COMPAT_BLOCKED'}else{'COMPAT_PASS'}
   $logs=@(Get-ChildItem $run -Recurse -Filter private-compatibility.txt|ForEach-Object{Write-Host $_.FullName;Get-Content $_.FullName})
   $logs|Write-Host
   if($actual -ne $expected){throw "Expected $expected got $actual"}
@@ -78,6 +91,8 @@ try{
     $report=Get-Content (Join-Path $run "slot$i\private-compatibility.txt") -Raw
     if($DifferentExe -and $report -notmatch '@executable'){throw "Slot $i missing executable diagnosis"}
     if($DifferentFile -and $report -notmatch 'zzprivatecompatibilitytest.ini'){throw "Slot $i missing differing file diagnosis"}
+    if($DifferentMap -and $report -notmatch '@selected-map'){throw "Slot $i missing selected map diagnosis"}
+    if($DifferentMapRule -and $report -notmatch '@map/zzprivatecompatibilitytest.ini'){throw "Slot $i missing map-specific file diagnosis"}
     if($SameCameraHeight){
       $height=(Get-Content (Join-Path $run "slot$i\compat-camera-height.txt") -Raw).Trim()
       if([double]$height -ne $SameCameraHeight){throw "Slot $i did not load requested camera height: $height"}

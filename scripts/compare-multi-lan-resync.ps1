@@ -20,9 +20,18 @@ param(
   [ValidateRange(1,7)][int]$RepeatSlot=0,
   [ValidateRange(-1,7)][int]$SecondFaultSlot=-1,
   [ValidateRange(1,7)][int]$PostKickFaultSlot=0,
-  [switch]$ExerciseHostDialog
+  [ValidateRange(0,1000)][int]$SameCameraHeight=0,
+  [switch]$HostFault,
+  [switch]$TieFault,
+  [ValidateRange(0,100000)][int]$HostExitFrame=0,
+  [switch]$ExerciseHostDialog,
+  [ValidateRange(-1,7)][int]$TieAuthority=-1,
+  [switch]$ExerciseTieDialog
 )
 $ErrorActionPreference='Stop'
+if($HostExitFrame -and (!$LateToken -or $Frame -lt ($HostExitFrame+120) -or $HostFault -or $TieFault -or $WrongToken -or $RepeatDecision -or $DropPeerAfterSnapshot -or $LoadOnlySnapshot -or $ObjectIDGap -or $KeyFault)){throw 'Host departure fixture requires a later independent native fault.'}
+if($TieFault -and (!$LateToken -or $HostFault -or $KeyFault -or $FaultPlayer -or $WrongToken -or $RepeatDecision -or $DropPeerAfterSnapshot -or $LoadOnlySnapshot -or $ObjectIDGap)){throw 'Tie fixture requires native RNG injection and authenticated peers.'}
+if($HostFault -and (!$LateToken -or $WrongToken -or $LoadOnlySnapshot -or $RepeatDecision -eq 'kick' -or $DropPeerAfterSnapshot -or $ObjectIDGap)){throw 'Host fault fixture requires authenticated majority recovery without guest-removal or load-only fixtures.'}
 if($DropPeerAfterSnapshot -and (!$LateToken -or $WrongToken -or $RepeatDecision -or $LoadOnlySnapshot -or $ObjectIDGap -or $GuestRestoreDelaySeconds -lt 5)){throw 'DropPeerAfterSnapshot requires an authenticated normal fault, and guest delay of at least five seconds.'}
 if($ObjectIDGap -and (!$LateToken -or $KeyFault -or $LoadOnlySnapshot -or $WrongToken -or $RepeatDecision)){throw 'ObjectIDGap requires a normal native fault with LateToken.'}
 if(($ExpectedLoadCRC -or $ExpectedLoadRNG) -and (!$LoadOnlySnapshot -or !$ExpectedLoadCRC -or !$ExpectedLoadRNG)){throw 'ExpectedLoadCRC and ExpectedLoadRNG require each other and LoadOnlySnapshot.'}
@@ -32,7 +41,9 @@ if($RepeatSlot -and !$RepeatDecision){throw 'RepeatSlot requires RepeatDecision.
 if($SecondFaultSlot -ge 0 -and $RepeatDecision -ne 'abort'){throw 'A different second outlier is an abort test.'}
 if($PostKickFaultSlot -and ($RepeatDecision -ne 'kick' -or $FollowFrames -lt 1100)){throw 'PostKickFaultSlot requires kick and at least 1100 follow frames.'}
 if($ExerciseHostDialog -and (!$Graphical -or !$RepeatDecision)){throw 'ExerciseHostDialog requires Graphical and RepeatDecision.'}
-if($ExerciseHostDialog){
+if(($TieAuthority -ge 0 -or $ExerciseTieDialog) -and !$TieFault){throw 'Tie authority and dialog require TieFault.'}
+if($ExerciseTieDialog -and !$Graphical){throw 'ExerciseTieDialog requires Graphical.'}
+if($ExerciseHostDialog -or $ExerciseTieDialog){
   Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -41,6 +52,7 @@ public static class RecoveryDialogTest {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
 }
 "@
 }
@@ -54,6 +66,28 @@ public static class RecoveryKeyTest { [DllImport("user32.dll")] public static ex
 }
 $root=Split-Path $PSScriptRoot -Parent
 $runtime=Join-Path $root $(if($Graphical){'build\graphical-runtime'}else{'build\runtime'})
+if($SameCameraHeight){
+  if(!$Graphical -or $LoadOnlySnapshot){throw 'Shared camera recovery fixture requires a fresh graphical match.'}
+  $sourceRuntime=$runtime
+  $runtime=Join-Path $root ('build\\camera-active-runtime-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+  New-Item -ItemType Directory $runtime|Out-Null
+  foreach($entry in Get-ChildItem $sourceRuntime){
+    if($entry.Name -eq 'Data' -or $entry.Name -like 'generalszh*.exe' -or $entry.Name -eq 'libwinpthread-1.dll'){continue}
+    $target=Join-Path $runtime $entry.Name
+    if($entry.PSIsContainer){New-Item -ItemType Junction -Path $target -Target $entry.FullName|Out-Null}
+    else{New-Item -ItemType HardLink -Path $target -Target $entry.FullName|Out-Null}
+  }
+  $data=Join-Path $runtime 'Data';New-Item -ItemType Directory $data|Out-Null
+  foreach($entry in Get-ChildItem (Join-Path $sourceRuntime 'Data')){
+    $target=Join-Path $data $entry.Name
+    if($entry.Name -eq 'INI'){Copy-Item $entry.FullName $target -Recurse}
+    elseif($entry.PSIsContainer){New-Item -ItemType Junction -Path $target -Target $entry.FullName|Out-Null}
+    else{New-Item -ItemType HardLink -Path $target -Target $entry.FullName|Out-Null}
+  }
+  python (Join-Path $PSScriptRoot 'prepare-custom-camera-fixture.py') (Join-Path $runtime 'INIZH.big') (Join-Path $data 'INI\\GameData.ini') $SameCameraHeight
+  if($LASTEXITCODE -ne 0){throw 'Could not create isolated shared-camera fixture'}
+  Write-Host "CAMERA_FIXTURE height=$SameCameraHeight runtime=$runtime sha256=$((Get-FileHash (Join-Path $data 'INI\\GameData.ini')).Hash)"
+}
 $binary=Join-Path $root 'build\resync\GeneralsMD\generalszh.exe'
 $exe=Join-Path $runtime 'generalszh-multi-test.exe'
 Copy-Item $binary $exe -Force
@@ -63,7 +97,7 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -112,7 +146,15 @@ try{
     $env:GENERALS_RESYNC_TEST_PRODUCTION_XFER=if($LateToken){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_FAULT_PLAYER=if($FaultPlayer){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_PLAYERS="$n"
-    $faultSlot=if($RepeatSlot){$RepeatSlot}else{$n-1}
+    if($HostExitFrame -and $n -lt 4){throw 'Host departure fixture needs at least three survivors.'}
+    $env:GENERALS_RESYNC_TEST_HOST_EXIT_FRAME=if($HostExitFrame){[string]$HostExitFrame}else{$null}
+    if($HostFault -and $n -lt 3){throw 'Host fault requires a strict majority of at least three humans.'}
+    if($TieFault -and ($n -lt 4 -or $n%2)){throw 'Tie fixture requires an even 4-8 players.'}
+    if($TieFault -and $TieAuthority -ge 0 -and $TieAuthority -ne 0 -and $TieAuthority -ne $n/2){throw 'Choose the lowest slot of a tied group, 0 or n/2.'}
+    $env:GENERALS_RESYNC_TEST_TIE_DONOR=if($TieAuthority -ge 0 -and !$ExerciseTieDialog){[string]$TieAuthority}else{$null}
+    $faultSlot=if($HostFault -or $TieFault){0}elseif($RepeatSlot){$RepeatSlot}else{$n-1}
+    $env:GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT=if($HostFault -or $TieFault){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_FAULT_MASK=if($TieFault){[string]((1 -shl ([int]($n/2)))-1)}else{$null}
     if($RepeatDecision -and ($n -lt 3 -or $faultSlot -ge $n)){throw 'Repeat removal requires at least 3 players and a valid non-host slot.'}
     $env:GENERALS_RESYNC_TEST_FAULT_SLOT="$faultSlot"
     $env:GENERALS_RESYNC_TEST_REPEAT=if($RepeatDecision){'1'}else{$null}
@@ -173,6 +215,34 @@ try{
             }
           }
         }
+        if($ExerciseTieDialog -and !$dialogClicked){
+          $dialog=[RecoveryDialogTest]::FindWindow('#32770','Private LAN: choose recovery state')
+          if($dialog -ne [IntPtr]::Zero){
+            [uint32]$owner=0
+            [void][RecoveryDialogTest]::GetWindowThreadProcessId($dialog,[ref]$owner)
+            if($owner -eq $procs[0].Id){
+              $list=[RecoveryDialogTest]::GetDlgItem($dialog,1001)
+              if($list -eq [IntPtr]::Zero){throw 'Tie group list not found'}
+              $count=[RecoveryDialogTest]::SendMessage($list,0x18B,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
+              if($count -ne 2){throw "Expected two genuine state groups, got $count"}
+              $id=2
+              if($TieAuthority -ge 0){
+                $index=-1
+                for($j=0;$j -lt $count;$j++){
+                  if([RecoveryDialogTest]::SendMessage($list,0x199,[IntPtr]::new($j),[IntPtr]::Zero).ToInt32() -eq $TieAuthority){$index=$j}
+                }
+                if($index -lt 0){throw 'Requested state group missing from dialog'}
+                [void][RecoveryDialogTest]::SendMessage($list,0x186,[IntPtr]::new($index),[IntPtr]::Zero)
+                [void][RecoveryDialogTest]::SendMessage($dialog,0x111,[IntPtr]::new(66537),$list)
+                $id=1
+              }
+              $button=[RecoveryDialogTest]::GetDlgItem($dialog,$id)
+              if($button -eq [IntPtr]::Zero -or ![RecoveryDialogTest]::PostMessage($dialog,0x111,[IntPtr]::new($id),$button)){throw 'Tie dialog button command failed'}
+              $dialogClicked=$true
+              Write-Host "TIE_DIALOG_CLICKED donor=$TieAuthority groups=$count"
+            }
+          }
+        }
         if($DropPeerAfterSnapshot -and !$peerDropped){
           $faultPath=Join-Path $run "slot$DropPeerAfterSnapshot\checkpoint-result.txt"
           if((Test-Path $faultPath) -and (Get-Content $faultPath -Raw) -match 'TEST_GUEST_RESTORE_DELAY_MS='){
@@ -187,7 +257,7 @@ try{
           $completed=0
           for($j=0;$j -lt $n;$j++){
             $logFile=Join-Path $run "slot$j\checkpoint-result.txt"
-            if((Test-Path $logFile) -and (Get-Content $logFile -Raw) -match 'FOLLOWUP_COMPLETE frame=|PRIVATE_LAN_REMOVED_BY_HOST'){
+            if((Test-Path $logFile) -and (Get-Content $logFile -Raw) -match 'FOLLOWUP_COMPLETE frame=|PRIVATE_LAN_REMOVED_BY_HOST|NATIVE_HOST_EXIT_SENT frame='){
               $completed++
             }
           }
@@ -233,6 +303,51 @@ try{
         Write-Host "PEER_DROP_BEFORE_ACK_PASS players=$n target=$DropPeerAfterSnapshot"
         continue
       }
+      if($HostExitFrame){
+        if($logs[0] -notmatch "NATIVE_HOST_EXIT_SENT frame=$HostExitFrame\b" -or $logs[0] -match 'PRIVATE_LAN_RECOVERY_PASS'){throw 'Original host did not leave normally at the requested frame'}
+        $coordinator=1;$mask=(1 -shl $n)-2;$maskHex='{0:X2}' -f $mask
+        $h=$logs[$coordinator]
+        if($h -notmatch 'NATIVE_CRC_MISMATCH_DETECTED frame=(\d+)'){throw 'New coordinator did not detect mismatch'}
+        $detected=[int]$Matches[1]
+        if($detected -le $Frame -or $h -notmatch "PRIVATE_LAN_ALL_READY peers=$($n-2) frame=$detected\b" -or $h -notmatch 'LIVE_HOST_RESUME'){throw 'New coordinator did not collect every survivor ACK'}
+        $ref=@(Get-Content (Join-Path $run 'slot1\checkpoint-frames.txt'))
+        if($ref.Count -ne $FollowFrames+1){throw 'Incomplete migrated coordinator trace'}
+        $sha=(Get-FileHash (Join-Path $run 'slot1\Save\resync-host.sav')).Hash
+        for($i=1;$i -lt $n;$i++){
+          $l=$logs[$i]
+          if($l -notmatch "PRIVATE_LAN_COORDINATOR slot=1 roster=$maskHex" -or
+             $l -notmatch "PRIVATE_LAN_AUTHORITY donor=1 votes=$($n-2) total=$($n-1) outlier=$($n-1) two_player_fallback=0" -or
+             $l -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $l -notmatch "FOLLOWUP_COMPLETE frame=$($detected+$FollowFrames)\b"){throw "Survivor $i did not verify migrated recovery"}
+          if($i -ne $coordinator){
+            if((Get-FileHash (Join-Path $run "slot$i\resync-received.sav")).Hash -ne $sha){throw "Survivor $i snapshot mismatch"}
+            $trace=@(Get-Content (Join-Path $run "slot$i\checkpoint-frames.txt"))
+            if($trace.Count -ne $ref.Count){throw "Survivor $i trace length differs"}
+            for($f=0;$f -lt $ref.Count;$f++){if($ref[$f] -ne $trace[$f]){throw "Survivor $i diverges at frame $($detected+$f)"}}
+          }
+        }
+        Write-Host "HOST_MIGRATION_RECOVERY_PASS original_players=$n survivors=$($n-1) coordinator=1 mask=$maskHex matching_frames=$($ref.Count)"
+        continue
+      }
+      if($TieFault){
+        if($ExerciseTieDialog -and !$dialogClicked){throw 'Actual tie dialog was not exercised'}
+        for($i=0;$i -lt $n;$i++){
+          $l=$logs[$i]
+          if($l -notmatch 'PRIVATE_LAN_AUTHORITY donor=-1 votes=0'){throw "Slot $i failed to detect no strict majority"}
+          $trace=Get-Content (Join-Path $run "slot$i\startup-trace.txt") -Raw
+          if(($i -lt $n/2) -ne ($trace -match "NATIVE_FAULT_INJECTED frame=$Frame\b")){throw "Unexpected tie fault participation on slot $i"}
+          if($TieAuthority -lt 0){
+            if($l -notmatch 'PRIVATE_LAN_RECOVERY_FAILED' -or $l -match 'LIVE_SNAPSHOT_SENT|LIVE_SNAPSHOT_RECEIVED|LIVE_DONOR_SNAPSHOT|LIVE_HOST_RESUME|LIVE_CLIENT_RESUME|PRIVATE_LAN_RECOVERY_PASS|PRIVATE_LAN_MANUAL_AUTHORITY'){throw "Tie did not fail closed on slot $i"}
+          }else{
+            if($l -notmatch "PRIVATE_LAN_MANUAL_AUTHORITY donor=$TieAuthority votes=$($n/2) total=$n\b" -or $l -match 'PRIVATE_LAN_KICKED|PRIVATE_LAN_KICK_REMOVED'){throw "Slot $i did not accept the same explicit authority without kicking"}
+          }
+        }
+        if($TieAuthority -lt 0){
+          if($logs[0] -notmatch 'PRIVATE_LAN_DECISION action=2 target=-1'){throw 'Tie did not commit abort'}
+          Write-Host "MAJORITY_TIE_FAIL_CLOSED_PASS players=$n"
+          continue
+        }
+        if($logs[0] -notmatch 'PRIVATE_LAN_DECISION action=0 target=-1'){throw 'Tie did not commit manual retry'}
+      }
       if($LoadOnlySnapshot){
         $logs|Write-Host
           foreach($l in $logs){if($l -notmatch 'LOAD_ONLY_PASS frame='){throw "Saved checkpoint failed load-only probe: $run"}}
@@ -277,7 +392,14 @@ try{
         if($RepeatDecision -eq 'kick'){$expectedMask=$expectedMask -bxor (1 -shl $faultSlot)}
         $maskHex='{0:X2}' -f $expectedMask
         $ref=@(Get-Content (Join-Path $run 'slot0\checkpoint-frames.txt'))
-        $sha=(Get-FileHash (Join-Path $run 'slot0\Save\resync-host.sav')).Hash
+        $sha=if($HostFault){
+          $expectedAuthority="PRIVATE_LAN_AUTHORITY donor=1 votes=$($n-1) total=$n outlier=0 two_player_fallback=0"
+          foreach($l in $logs){if($l -notmatch $expectedAuthority){throw 'Missing majority agreement on guest authority'}}
+          if($logs[0] -notmatch 'LIVE_DONOR_SNAPSHOT_RECEIVED slot=1' -or $logs[1] -notmatch 'LIVE_DONOR_SNAPSHOT_SENT slot=1'){throw 'Guest snapshot upload/relay not verified'}
+          $donorSha=(Get-FileHash (Join-Path $run 'slot1\Save\resync-donor.sav')).Hash
+          if((Get-FileHash (Join-Path $run 'slot0\resync-received.sav')).Hash -ne $donorSha){throw 'Host did not receive donor snapshot'}
+          $donorSha
+        }else{(Get-FileHash (Join-Path $run 'slot0\Save\resync-host.sav')).Hash}
         $compareStart=$second
         if($PostKickFaultSlot){
           $compareStart=[int]$m[2].Groups[1].Value
@@ -330,7 +452,19 @@ try{
         if([int]$Matches[1] -ge $detected){throw 'F8 fault did not precede native mismatch'}
       }elseif($fault -notmatch "NATIVE_FAULT_INJECTED frame=$Frame\b"){throw 'Missing deliberate fault'}
       $ref=@(Get-Content (Join-Path $run 'slot0\checkpoint-frames.txt'))
-      $sha=(Get-FileHash (Join-Path $run 'slot0\Save\resync-host.sav')).Hash
+      $sha=if($TieAuthority -gt 0){
+          if($logs[0] -notmatch "LIVE_DONOR_SNAPSHOT_RECEIVED slot=$TieAuthority\b" -or $logs[$TieAuthority] -notmatch "LIVE_DONOR_SNAPSHOT_SENT slot=$TieAuthority\b"){throw 'Selected tie donor upload/relay not verified'}
+          $donorSha=(Get-FileHash (Join-Path $run "slot$TieAuthority\Save\resync-donor.sav")).Hash
+          if((Get-FileHash (Join-Path $run 'slot0\resync-received.sav')).Hash -ne $donorSha){throw 'Coordinator did not receive selected tie snapshot'}
+          $donorSha
+        }elseif($HostFault){
+          $expectedAuthority="PRIVATE_LAN_AUTHORITY donor=1 votes=$($n-1) total=$n outlier=0 two_player_fallback=0"
+          foreach($l in $logs){if($l -notmatch $expectedAuthority){throw 'Missing majority agreement on guest authority'}}
+          if($logs[0] -notmatch 'LIVE_DONOR_SNAPSHOT_RECEIVED slot=1' -or $logs[1] -notmatch 'LIVE_DONOR_SNAPSHOT_SENT slot=1'){throw 'Guest snapshot upload/relay not verified'}
+          $donorSha=(Get-FileHash (Join-Path $run 'slot1\Save\resync-donor.sav')).Hash
+          if((Get-FileHash (Join-Path $run 'slot0\resync-received.sav')).Hash -ne $donorSha){throw 'Host did not receive donor snapshot'}
+          $donorSha
+        }else{(Get-FileHash (Join-Path $run 'slot0\Save\resync-host.sav')).Hash}
       if($ref.Count -ne $FollowFrames+1){throw 'Incomplete host trace'}
       for($i=0;$i -lt $n;$i++){
         $l=$logs[$i]
@@ -346,6 +480,7 @@ try{
         $dumps=@(Get-ChildItem (Join-Path $run "slot$i\CrashDumps") -File -ErrorAction SilentlyContinue)
         if($Graphical -and $dumps.Count){throw "Slot $i created graphical crash dump"}
       }
+      if($TieFault){Write-Host "MAJORITY_MANUAL_TIE_PASS players=$n donor=$TieAuthority matching_frames=$($ref.Count)"}
       Write-Host "MULTI_RECOVERY_PASS players=$n matching_frames=$($ref.Count) frames=$detected-$($detected+$FollowFrames) identical_snapshot_sha256=$sha"
     }finally{
         foreach($p in $procs){

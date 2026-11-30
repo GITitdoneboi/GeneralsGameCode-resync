@@ -1,6 +1,6 @@
-# Experimental private LAN host recovery (Zero Hour)
+# Experimental private LAN consensus recovery (Zero Hour)
 
-Opt-in for 2-8 connected human players, with distinct private IPv4 addresses. All players need the same patched executable and matching game data/mods. The host is authoritative; each guest authenticates a single shared snapshot using the same randomly generated session code. The snapshot itself is not encrypted. Do not expose the recovery TCP port to the public Internet. Public/online matches, reconnecting disconnected players and hostile participants are not supported.
+Opt-in for 2-8 connected human players, with distinct private IPv4 addresses. All players need the same patched executable and matching game data/mods. The lowest connected human slot coordinates recovery; the strict majority of matching states supplies the snapshot. The original lobby creator is not permanently authoritative. All peers authenticate the recovery messages using the same randomly generated session code. The snapshot itself is not encrypted. Do not expose the recovery TCP port to the public Internet. Public/online matches, reconnecting disconnected players and hostile participants are not supported.
 
 ## Install and use
 
@@ -9,26 +9,34 @@ Extract the packaged ZIP, run Install-Private-LAN.cmd once, and choose your Zero
 1. Open Multiplayer > Network and host or join a LAN match.
 2. Host: click Resync on mismatch to enable it, then click Copy and share the generated 32-character session code privately.
 3. Every guest: enable Resync on mismatch and copy the host's code on your PC and click Paste before clicking Accept. The setting is local opt-in, not forced on other players.
-4. Host: click Start to verify compatible game files. All players get the results in lobby chat. Once every player passes, click Start again within 60 seconds. The host may need to permit inbound TCP 38088 on its private network firewall only.
-5. Press F8 on one non-host player while in the match to deliberately inject a random-state mismatch. Normal play doesn't require F8.
+4. Host: click Start to verify compatible game files. All players get the results in lobby chat. Once every player passes, click Start again within 60 seconds. The host and potential successor coordinators may need to permit inbound TCP 38088 on its private network firewall only.
+5. Press F8 on any one human player while in the match to deliberately inject a random-state mismatch. Normal play doesn't require F8.
 
-Private-match CRC messages carry the original simulation sample frame, so peers compare the same roster even when network run-ahead places CRCs in separate command lists. The game pauses at a safe simulation boundary after mismatch detection. The host waits for every expected guest to authenticate, saves once, sends the same snapshot to all, receives verified acknowledgments from every guest, and releases the existing network session. Check for "Multiplayer mismatch recovered. Match resumed." and PRIVATE_LAN_RECOVERY_PASS in private-recovery.txt on every machine. If recovery cannot safely finish, the match closes instead of intentionally continuing with a divergent state.
+Private-match CRC messages carry the original simulation sample frame, so peers compare the same roster even when network run-ahead places CRCs in separate command lists. The game pauses at a safe simulation boundary after mismatch detection. The current coordinator waits for every expected human to authenticate and reports a vote table containing the current CRC, RNG CRC and next object ID. With three or more humans, a strict majority determines the recovery snapshot donor, which may be a guest. The donor saves once, the coordinator relays the same snapshot to everyone, all participants restore it, and the simulation resumes only after verified acknowledgements. Two-player ties retain the coordinator fallback (there is no independent majority). Check for "Multiplayer mismatch recovered. Match resumed." and PRIVATE_LAN_RECOVERY_PASS in private-recovery.txt on every machine. If recovery cannot safely finish, the match closes instead of intentionally continuing with a divergent state.
 
 ## Compatibility and mismatch diagnostics
 
 With recovery enabled, Start checks an authenticated SHA-256 manifest per human slot. It covers the running executable, engine loaded-INI checksum, effective virtual Data/INI files, Data/Scripts and Data/AI, the selected map and map-specific INI/SCB/Lua/XML files that are found. The file names and hashes, not file contents or absolute personal paths, are exchanged. A missing, extra or different file prevents start; up to three details per player appear in lobby chat and the host logs the full list in private-compatibility.txt. Every guest logs the host's displayed report. Old builds or a wrong session code may not respond and fail closed. If the roster/map changes or the check expires, Start verifies again. This conservative exact-byte comparison can reject harmless INI-only cosmetic or comment changes too. It does not prove that all possible simulation inputs are identical.
 
-The in-game recovery protocol reports RNG, objects/units/structures, player state, partition/pathfinding and AI differences relative to the host, and the first differing object ID where available. The same authenticated report is written to private-recovery.txt by each participant and displayed in game, before snapshot transfer. These are recovery-boundary observations, not proof of the first causal event or which player is responsible. A rapid additional mismatch within 300 simulation frames after successful recovery without a confirmed recurring sole outlier halts rather than cycling snapshots.
+The in-game recovery protocol reports RNG, objects/units/structures, player state, partition/pathfinding and AI differences relative to the selected majority authority, and the first differing object ID where available. The same authenticated report is written to private-recovery.txt by each participant and displayed in game, before snapshot transfer. These are recovery-boundary observations, not proof of the first causal event or which player is responsible. A rapid additional mismatch within 300 simulation frames after successful recovery without a confirmed recurring sole outlier halts rather than cycling snapshots.
 
-## Host removal of a recurring mismatch outlier
+## No-majority fallback and coordinator migration
 
-The host is offered a three-way Windows confirmation dialog if the same non-host slot is the sole checksum/RNG outlier on consecutive authenticated recovery checks with the same roster, and at least three humans are connected. The same peer must be the outlier; all other peers must agree with the host. This is evidence of divergence, not proof that the player caused the underlying issue. A host divergence or split consensus cannot be used to kick a guest. The choice is manual, not automatic:
+A split such as 2-2, 3-3 or 4-4 has no independently established correct state. The coordinator receives a dialog listing each distinct group with player names and slots. No choice is preselected. Select a group and click Use selected state, or click End match. Closing the dialog or waiting 90 seconds ends the match. Manual selection is explicitly an adoption of a state, not proof of fault or correctness. No player can be removed on an ambiguous vote. Rapid repeated mismatches without a confirmed recurring lone outlier terminate rather than repeatedly selecting states.
+
+The current coordinator communicates its selected donor in the authenticated decision, and each client validates the selected slot against the matching-state table before acknowledging the commit. After the original host gracefully leaves, the lowest connected human slot coordinates subsequent recovery. CRC groups from the old roster are discarded. A hard crash, partition, unreachable coordinator during recovery, or recovery transport failure is not proven recoverable.
+
+The current protocol is revision 5; all players need exactly the same executable. The previous release does not implement these tie or migration features.
+
+## Coordinator removal of a recurring mismatch outlier
+
+The host is offered a three-way Windows confirmation dialog if the same non-host slot is the sole checksum/RNG outlier on consecutive authenticated recovery checks with the same roster, and at least three humans are connected. The same peer must be the outlier; all other peers must agree with one another. This is evidence of divergence, not proof that the player caused the underlying issue. A coordinator divergence or split consensus cannot be used to kick a guest. The coordinator may choose retry from the majority or stop when it is the repeated sole outlier. The choice is manual, not automatic:
 
 - Yes: remove the displayed player and resume with the survivors.
 - No: retry snapshot recovery with the original roster.
 - Cancel: stop the match rather than resume a divergent state.
 
-All players receive the authenticated action, exact current simulation frame, target slot and original/reduced roster masks, acknowledge the action, and wait for the authenticated commit. The removed peer is notified and quits; it receives no second snapshot. Survivors restore the same host snapshot, apply the stock disconnect handler locally at that frame, release the target's connection and future frame commands, reject late input from its slot and IP, and acknowledge the same new roster and restored CRC/RNG before resuming. Normal synchronized destroy-player semantics remove/transfer the departed player's assets. Slots are not renumbered, and later recovery can use the smaller roster. During every recovery, the host also restores its own verified snapshot so reconstructed transient state is normalized on all survivors. During the connection barrier, the original reliable UDP transport continues relaying commands without advancing the paused simulation or triggering disconnect vote/timeouts.
+All players receive the authenticated action, exact current simulation frame, target slot and original/reduced roster masks, acknowledge the action, and wait for the authenticated commit. The removed peer is notified and quits; it receives no second snapshot. Survivors restore the same selected majority snapshot, apply the stock disconnect handler locally at that frame, release the target's connection and future frame commands, reject late input from its slot and IP, and acknowledge the same new roster and restored CRC/RNG before resuming. Normal synchronized destroy-player semantics remove/transfer the departed player's assets. Slots are not renumbered, and later recovery can use the smaller roster. During every recovery, the coordinator and donor also restore the verified selected snapshot so reconstructed transient state is normalized on all survivors. During the connection barrier, the original reliable UDP transport continues relaying commands without advancing the paused simulation or triggering disconnect vote/timeouts.
 
 All current peers, including the target, must reach and authenticate the recovery handshake; this feature does not promise to recover from a crashed, unreachable, or intentionally uncooperative peer. Guests wait up to two minutes for the host decision. If a required acknowledgement or restore verification fails, the match stops. Use matching patch versions, and only with trusted friends on a private network. This feature has no automatic kick setting.
 
@@ -79,6 +87,17 @@ Kick and Resume regression (two real faults, same slot):
     & scripts/compare-multi-lan-resync.ps1 -Players 3 -LateToken -RepeatDecision kick -PostKickFaultSlot 1 -FollowFrames 1100
 
 The kick regression requires the target to receive no second snapshot or resume, all survivors to agree on the reduced roster, the target to be defeated and disconnected on every survivor, and at least 301 identical post-decision frames. The post-kick fault test exercises a later recovery using the reduced roster. The rendered dialog option exercises the actual Yes/No/Cancel host window rather than the test-only decision override.
+
+Tie and migration regressions:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -TieFault -TieAuthority 2 -FollowFrames 300
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -TieFault -TieAuthority 0 -FollowFrames 300
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -TieFault -Graphical -ExerciseTieDialog -TieAuthority 2 -FollowFrames 300
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -TieFault -Graphical -ExerciseTieDialog
+    & scripts/compare-multi-lan-resync.ps1 -Players 8 -LateToken -HostExitFrame 60 -Frame 300 -FollowFrames 300
+    python scripts/test-private-lan-consensus.py --compiler g++
+
+The unit test extracts the actual selector and decision validation from GameEngine.cpp and enumerates sparse rosters and three state labels, including absent slot zero. The tie fixture validates both groups' injected divergence, authenticated decision, identical donor bytes, all-peer resume and frame-by-frame agreement (or no snapshot/resume on abort).
 
 Real graphical lobby checks (staged runtime; test differences are confined to a separate fixture):
 
