@@ -106,3 +106,12 @@ The next isolated worktree records a per-peer SHA-256 of the actual local save f
 The regression suite adds a deliberately damaged newest local checkpoint on slot 2, and independently requires all four peers to select the intact older checkpoint. It also uses the real production schedule (frames 300 and 2100) in a separate active 4+4 AI fixture. Both are queued but not yet verified. A graphical replay status message is also added; it needs an actual GUI test. The verified protocol-6 and periodic prototype branches are unchanged.
 
     & scripts/run-private-lan-stress.ps1 -Case rollback-corrupted-checkpoint-4,rollback-periodic-real-4
+
+## Non-destructive journal preflight
+
+The local eligibility stage now runs the actual journal decoder with command append disabled before advertising a checkpoint. It checks the header, exact frame order, total/individual record bounds, message range, player index, argument types and lengths, and end-of-file. It neither allocates a GameMessage nor resets the live command list. The same dry-run check repeats on the open journal before the committed load. A malformed local candidate is omitted, so a tie can use the other candidate or retain the explicit manual recovery path.
+
+The actual decoder was compiled with trapped game-command side effects: 190 unit cases passed, including valid typed commands and empty frames, every byte-truncation offset, invalid header/type/player/argument lengths, invalid boolean, trailing bytes and cumulative budget overflow. Engine mutations=0. Tests of actual corruption, older fallback and both histories invalid with manual donor 2 are queued, not yet passed.
+
+    python scripts/test-private-lan-journal-preflight.py
+    & scripts/run-private-lan-stress.ps1 -Case rollback-corrupt-journal-4,rollback-both-invalid-manual-4

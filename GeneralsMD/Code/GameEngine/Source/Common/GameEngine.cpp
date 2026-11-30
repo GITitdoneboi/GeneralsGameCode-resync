@@ -1586,6 +1586,7 @@ static bool privateHistoryTableWire(SOCKET sock,ResyncAuth &auth,UnsignedInt *ta
     return resyncWords(sock,table,PRIVATE_HISTORY_TABLE_WORDS,send) &&
            auth.tag(sock,13,table,PRIVATE_HISTORY_TABLE_WORDS,nullptr,0,send);
 }
+static bool privateValidateJournalFile(const AsciiString &path,UnsignedInt first,UnsignedInt target);
 static void privateLocalHistory(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,UnsignedInt *row)
 {
     memset(row,0,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt));
@@ -1606,7 +1607,24 @@ static void privateLocalHistory(FILE *log,const PrivateLanRecoveryConfig &cfg,Un
             continue;
         }
         AsciiString path=TheGlobalData->getPath_UserData();path.concat(privateHistoryJournalName(i));
-        if(!privateHistoryDigest(path,entry+5)){memset(entry,0,PRIVATE_HISTORY_ENTRY_WORDS*sizeof(UnsignedInt));continue;}
+        // Test-only damage to a finalized journal, never to a normal match.
+        char corrupt[16]={},slot[16]={};
+        if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) &&
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PERIODIC",nullptr,0) &&
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT",corrupt,sizeof(corrupt)) &&
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX",slot,sizeof(slot)) &&
+           atoi(corrupt)==cfg.localSlot && atoi(slot)==i){
+            FILE *bad=fopen(path.str(),"r+b");bool altered=false;
+            UnsignedInt invalid=0xffffffffu;
+            if(bad && fseek(bad,4*sizeof(UnsignedInt),SEEK_SET)==0)
+                altered=fwrite(&invalid,sizeof(invalid),1,bad)==1;
+            if(bad && fclose(bad)!=0)altered=false;
+            fprintf(log,"PRIVATE_LAN_TEST_JOURNAL_CORRUPTED index=%d checkpoint=%u ok=%d\n",i,meta[0],altered?1:0);fflush(log);
+        }
+        if(!privateValidateJournalFile(path,meta[0],target) || !privateHistoryDigest(path,entry+5)){
+            fprintf(log,"PRIVATE_LAN_HISTORY_LOCAL_JOURNAL_INVALID index=%d checkpoint=%u reason=structure_or_digest\n",i,meta[0]);fflush(log);
+            memset(entry,0,PRIVATE_HISTORY_ENTRY_WORDS*sizeof(UnsignedInt));continue;
+        }
         memcpy(entry,meta,sizeof(privateCheckpointMetadata[i]));
     }
     // Regression-only disagreement injection checks fallback before mutation.
@@ -2816,31 +2834,31 @@ static bool privateReplayArguments(GameMessage *msg,const std::vector<UnsignedIn
         UnsignedInt type=0,a=0,b=0,c=0,d=0;
         if(!take(type)||!take(a))return false;
         switch(type){
-        case ARGUMENTDATATYPE_INTEGER:msg->appendIntegerArgument((Int)a);break;
-        case ARGUMENTDATATYPE_REAL:msg->appendRealArgument(privateReplayReal(a));break;
-        case ARGUMENTDATATYPE_BOOLEAN:if(a>1)return false;msg->appendBooleanArgument(a!=0);break;
-        case ARGUMENTDATATYPE_OBJECTID:msg->appendObjectIDArgument((ObjectID)a);break;
-        case ARGUMENTDATATYPE_DRAWABLEID:msg->appendDrawableIDArgument((DrawableID)a);break;
-        case ARGUMENTDATATYPE_TEAMID:msg->appendTeamIDArgument(a);break;
+        case ARGUMENTDATATYPE_INTEGER:if(msg)msg->appendIntegerArgument((Int)a);break;
+        case ARGUMENTDATATYPE_REAL:if(msg)msg->appendRealArgument(privateReplayReal(a));break;
+        case ARGUMENTDATATYPE_BOOLEAN:if(a>1)return false;if(msg)msg->appendBooleanArgument(a!=0);break;
+        case ARGUMENTDATATYPE_OBJECTID:if(msg)msg->appendObjectIDArgument((ObjectID)a);break;
+        case ARGUMENTDATATYPE_DRAWABLEID:if(msg)msg->appendDrawableIDArgument((DrawableID)a);break;
+        case ARGUMENTDATATYPE_TEAMID:if(msg)msg->appendTeamIDArgument(a);break;
         case ARGUMENTDATATYPE_LOCATION:{
             if(!take(b)||!take(c))return false;
             Coord3D value;value.x=privateReplayReal(a);value.y=privateReplayReal(b);value.z=privateReplayReal(c);
-            msg->appendLocationArgument(value);break;}
+            if(msg)msg->appendLocationArgument(value);break;}
         case ARGUMENTDATATYPE_PIXEL:{
             if(!take(b))return false;
-            ICoord2D value;value.x=(Int)a;value.y=(Int)b;msg->appendPixelArgument(value);break;}
+            ICoord2D value;value.x=(Int)a;value.y=(Int)b;if(msg)msg->appendPixelArgument(value);break;}
         case ARGUMENTDATATYPE_PIXELREGION:{
             if(!take(b)||!take(c)||!take(d))return false;
             IRegion2D value;value.lo.x=(Int)a;value.lo.y=(Int)b;value.hi.x=(Int)c;value.hi.y=(Int)d;
-            msg->appendPixelRegionArgument(value);break;}
-        case ARGUMENTDATATYPE_TIMESTAMP:msg->appendTimestampArgument(a);break;
-        case ARGUMENTDATATYPE_WIDECHAR:msg->appendWideCharArgument((WideChar)a);break;
+            if(msg)msg->appendPixelRegionArgument(value);break;}
+        case ARGUMENTDATATYPE_TIMESTAMP:if(msg)msg->appendTimestampArgument(a);break;
+        case ARGUMENTDATATYPE_WIDECHAR:if(msg)msg->appendWideCharArgument((WideChar)a);break;
         default:return false;
         }
     }
     return true;
 }
-static bool privateReplayAppendFrame(FILE *journal,UnsignedInt frame,UnsignedInt &totalWords,UnsignedInt &commands)
+static bool privateReplayAppendFrame(FILE *journal,UnsignedInt frame,UnsignedInt &totalWords,UnsignedInt &commands,bool append=true)
 {
     UnsignedInt header[3]={};
     if(fread(header,sizeof(UnsignedInt),3,journal)!=3 || header[0]!=frame ||
@@ -2848,23 +2866,42 @@ static bool privateReplayAppendFrame(FILE *journal,UnsignedInt frame,UnsignedInt
     totalWords+=3+header[2];
     std::vector<UnsignedInt> words(header[2]);
     if(!words.empty() && fread(words.data(),sizeof(UnsignedInt),words.size(),journal)!=words.size())return false;
-    TheCommandList->reset();
+    if(append)TheCommandList->reset();
     size_t pos=0;
     for(UnsignedInt i=0;i<header[1];++i){
         if(words.size()-pos<3)return false;
         const UnsignedInt type=words[pos++],player=words[pos++],argc=words[pos++];
         if(type<=GameMessage::MSG_BEGIN_NETWORK_MESSAGES || type>=GameMessage::MSG_END_NETWORK_MESSAGES ||
            type==GameMessage::MSG_LOGIC_CRC || type==GameMessage::MSG_SET_REPLAY_CAMERA || player>=32)return false;
-        GameMessage *msg=newInstance(GameMessage)((GameMessage::Type)type);
-        msg->friend_setPlayerIndex((Int)player);
-        if(!privateReplayArguments(msg,words,pos,argc)){deleteInstance(msg);return false;}
-        TheCommandList->appendMessage(msg);++commands;
+        GameMessage *msg=append?newInstance(GameMessage)((GameMessage::Type)type):nullptr;
+        if(msg)msg->friend_setPlayerIndex((Int)player);
+        if(!privateReplayArguments(msg,words,pos,argc)){if(msg)deleteInstance(msg);return false;}
+        if(msg)TheCommandList->appendMessage(msg);++commands;
     }
     return pos==words.size();
 }
 // The regression-only live fixture preserves the transport and original
 // pending local messages. It never propagates any message generated by replay.
 namespace {
+static bool privateValidateJournalStream(FILE *journal,UnsignedInt first,UnsignedInt target)
+{
+    if(!journal || !first || target<=first || target-first>10000 || fseek(journal,0,SEEK_SET))return false;
+    UnsignedInt head[4]={},words=0,commands=0;
+    if(fread(head,sizeof(UnsignedInt),4,journal)!=4 ||
+       head[0]!=0x4a524e31 || head[1]!=1 || head[2]!=first || head[3]!=target)return false;
+    for(UnsignedInt frame=first;frame<target;++frame)
+        if(!privateReplayAppendFrame(journal,frame,words,commands,false))return false;
+    if(fgetc(journal)!=EOF || !feof(journal) || ferror(journal))return false;
+    return fseek(journal,4*sizeof(UnsignedInt),SEEK_SET)==0;
+}
+static bool privateValidateJournalFile(const AsciiString &path,UnsignedInt first,UnsignedInt target)
+{
+    FILE *journal=fopen(path.str(),"rb");
+    if(!journal)return false;
+    bool ok=false;
+    try{ok=privateValidateJournalStream(journal,first,target);}catch(...){ok=false;}
+    return fclose(journal)==0 && ok;
+}
 static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,int index,const UnsignedInt *row,UnsignedInt *result)
 {
     if(index<0 || index>=PRIVATE_HISTORY_SLOTS || !row[0] || row[0]>=target || target-row[0]>10000 ||
@@ -2874,9 +2911,8 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
     UnsignedInt digest[8]={};
     if(!privateHistoryDigest(journalPath,digest) || memcmp(digest,row+5,sizeof(digest)))return false;
     FILE *journal=fopen(journalPath.str(),"rb");
-    UnsignedInt head[4]={};
-    bool ok=journal && fread(head,sizeof(UnsignedInt),4,journal)==4 &&
-        head[0]==0x4a524e31 && head[1]==1 && head[2]==row[0] && head[3]==target;
+    bool ok=false;
+    try{ok=privateValidateJournalStream(journal,row[0],target);}catch(...){ok=false;}
     if(!ok){if(journal)fclose(journal);return false;}
     NetworkInterface *originalNetwork=TheNetwork;
     MessageStream *originalStream=TheMessageStream;
