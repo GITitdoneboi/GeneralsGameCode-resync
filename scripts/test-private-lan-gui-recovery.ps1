@@ -3,7 +3,8 @@ param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
  [ValidateRange(120,1200)][int]$TimeoutSeconds=600,
- [switch]$NoLegacyDependencies
+ [switch]$NoLegacyDependencies,
+ [ValidateRange(-1,3)][int]$OptOutSlot=-1
 )
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -25,7 +26,7 @@ if($NoLegacyDependencies){
  Copy-Item -LiteralPath 'C:\msys64\mingw32\bin\libwinpthread-1.dll' -Destination $dependency
 }
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable does not match isolated build'}
-$names=@('GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME')
+$names=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME')
 $saved=@{};foreach($v in $names){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try{
@@ -36,7 +37,9 @@ try{
  $env:GENERALS_RESYNC_TEST_PLAYERS='4'
  $env:GENERALS_RESYNC_TEST_JOURNAL='1'
  $env:GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME='2100'
- $env:GENERALS_RESYNC_PRIVATE_TOKEN=[guid]::NewGuid().ToString('N')
+ $env:GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY='1'
+ if($OptOutSlot -ge 1){$env:GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT=[string]$OptOutSlot}
+ elseif($OptOutSlot -eq 0){throw 'Host opt-out cannot test guest rejection'}
  Write-Host "GUI_LIVE_RUN $run hash=$((Get-FileHash $exe).Hash)"
  for($i=0;$i -lt 4;$i++){
   $dir=Join-Path $run "slot$i";New-Item -ItemType Directory $dir | Out-Null
@@ -52,7 +55,24 @@ try{
    if($procs[$i].HasExited -or $t.Elapsed.TotalSeconds -gt 60){throw "Slot $i did not join lobby: $run"}
    Start-Sleep -Milliseconds 300
   }
+  $expected=if($OptOutSlot -eq $i){'OPTED_OUT'}else{'OPTED_IN_NO_KEY'}
+  if((Get-Content "$dir\gui-auto-key-opt-in.txt" -Raw).Trim() -ne $expected){throw "Unexpected GUI opt-in state slot $i"}
   Write-Host "GUI_LIVE_LOBBY_JOIN slot=$i"
+ }
+ if($OptOutSlot -ge 1){
+  $t=[Diagnostics.Stopwatch]::StartNew()
+  while(!(Test-Path "$run\slot0\compat-lobby-result.txt")){
+   foreach($proc in $procs){if($proc.HasExited){throw 'Opt-out trial exited early'}}
+   if($t.Elapsed.TotalSeconds -gt 90){throw 'Opt-out preflight did not complete'}
+   Start-Sleep -Milliseconds 500
+  }
+  if((Get-Content "$run\slot0\compat-lobby-result.txt" -Raw).Trim() -ne 'COMPAT_BLOCKED'){throw 'Opt-out player was allowed into recovery match'}
+  $r=Get-Content "$run\slot0\private-compatibility.txt" -Raw
+  if($r -notmatch "Compat$OptOutSlot - no verified response: enable recovery"){throw 'Opt-out diagnostic missing'}
+  if($r -match 'AUTO_KEY_START_COMMITTED'){throw 'Key activated despite failed preflight'}
+  if((Test-Path "$run\slot$OptOutSlot\private-compatibility.txt") -and ((Get-Content "$run\slot$OptOutSlot\private-compatibility.txt" -Raw) -match 'AUTO_KEY_ESTABLISHED|AUTO_KEY_START_AUTHENTICATED')){throw 'Opted-out guest received key'}
+  Write-Host "GUI_AUTO_KEY_OPTOUT_PASS slot=$OptOutSlot"
+  return
  }
  $t=[Diagnostics.Stopwatch]::StartNew()
  do {
@@ -71,6 +91,12 @@ try{
  $baseline=$null;$target=$null
  for($i=0;$i -lt 4;$i++){
   $dir=Join-Path $run "slot$i"
+  $compat=Get-Content "$dir\private-compatibility.txt" -Raw
+  if($i -eq 0){
+   if($compat -notmatch 'AUTO_KEY_GENERATED' -or $compat -notmatch 'AUTO_KEY_START_COMMITTED'){throw 'Host did not generate and commit automatic key'}
+  }else{
+   if($compat -notmatch 'AUTO_KEY_ESTABLISHED' -or $compat -notmatch 'AUTO_KEY_START_AUTHENTICATED'){throw "Guest $i did not authenticate automatic key and start"}
+  }
   $p=Get-Content "$dir\private-periodic-checkpoint.txt" -Raw
   if($p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=0 frame=300 ' -or $p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=1 frame=2100 '){throw "Slot $i did not use the production schedule"}
   $r=Get-Content "$dir\private-recovery.txt" -Raw

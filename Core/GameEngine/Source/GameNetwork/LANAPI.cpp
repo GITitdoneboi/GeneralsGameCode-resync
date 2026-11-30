@@ -423,6 +423,9 @@ void LANAPI::update()
 				handleChat( msg, senderIP );
 				break;
 			case LANMessage::MSG_GAME_START:					// Hold on; we're starting!
+#if RTS_ZEROHOUR && defined(_WIN32)
+                if(m_transport->m_inBuffer[i].length!=sizeof(LANMessage))break;
+#endif
 				handleGameStart( msg, senderIP );
 				break;
 			case LANMessage::MSG_GAME_START_TIMER:
@@ -828,9 +831,12 @@ void LANAPI::RequestGameStart()
 #endif
 
 
-	LANMessage msg;
+	LANMessage msg={};
 	msg.messageType = LANMessage::MSG_GAME_START;
 	fillInLANMessage( &msg );
+#if RTS_ZEROHOUR && defined(_WIN32)
+    if(!privateLanPrepareStartMessage(msg))return;
+#endif
 	sendMessage(&msg);
 	m_transport->update(); // force a send
 

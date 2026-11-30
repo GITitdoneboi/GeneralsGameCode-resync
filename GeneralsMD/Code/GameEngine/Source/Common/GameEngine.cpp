@@ -3487,6 +3487,20 @@ static void runPrivateLanGuiSmoke()
         if(compatTest){
             auto game=TheLAN->GetMyGame();
             if(!game)return;
+            if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0)){
+                extern bool privateLanLobbyOptedIn();
+                char skip[16]={};
+                bool optOut=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT",skip,sizeof(skip)) && atoi(skip)==testSlot;
+                if(!optOut && !privateLanLobbyOptedIn()){
+                    GameWindow *toggle=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateResyncToggle"));
+                    if(!toggle)return;
+                    TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)toggle,toggle->winGetWindowId());
+                }
+                if(privateLanLobbyOptedIn()==optOut||GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr,0)){
+                    testWrite("gui-live-setup-error.txt","AUTO_KEY_OPT_IN_FAILED");stage=7;return;
+                }
+                testWrite("gui-auto-key-opt-in.txt",optOut?"OPTED_OUT":"OPTED_IN_NO_KEY");
+            }
             if(testSlot==0){
                 for(int n=1;n<testCount;++n)if(!game->getLANSlot(n)->isHuman())game->getLANSlot(n)->setState(SLOT_OPEN);
                 game->setMap(AsciiString("Maps\\Twilight Flame\\Twilight Flame.map"));

@@ -1,13 +1,13 @@
-﻿name: Private LAN MSVC no-SDK candidate
+﻿name: Private LAN automatic-key candidate
 on:
   push:
     branches:
-      - experimental/msvc-no-sdk
+      - experimental/auto-lan-session-key
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: private-lan-msvc-no-sdk
+  group: private-lan-auto-key
   cancel-in-progress: true
 jobs:
   candidate:

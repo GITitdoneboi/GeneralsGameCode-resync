@@ -128,187 +128,70 @@ static GameWindow *checkboxLimitSuperweapons = nullptr;
 static GameWindow *comboBoxStartingCash = nullptr;
 static GameWindow *windowMap = nullptr;
 static GameWindow *buttonResync = nullptr;
-static GameWindow *entryResyncCode = nullptr;
-static GameWindow *buttonResyncClipboard = nullptr;
 static NameKeyType buttonResyncID = NAMEKEY_INVALID;
-static NameKeyType entryResyncCodeID = NAMEKEY_INVALID;
-static NameKeyType buttonResyncClipboardID = NAMEKEY_INVALID;
 static bool resyncEnabled=false;
-extern bool generatePrivateLanSessionCode(char code[33]);
+extern bool privateLanLobbyBegin();
+extern bool privateLanLobbyOptedIn();
+extern bool privateLanLobbySetOptIn(bool enabled);
 extern bool applyPrivateLanSessionCode(const char *code);
+extern void privateLanLobbyCompatibilityReset();
 
 static void updateResyncControls()
 {
-    if(!buttonResync || !entryResyncCode) return;
+    if(!buttonResync)return;
+    resyncEnabled=privateLanLobbyOptedIn();
     GadgetButtonSetText(buttonResync,UnicodeString(resyncEnabled?L"Resync on mismatch: ON":L"Resync on mismatch: OFF"));
-    entryResyncCode->winHide(!resyncEnabled);
-    entryResyncCode->winEnable(resyncEnabled);
-    if(buttonResyncClipboard)
-    {
-        buttonResyncClipboard->winHide(!resyncEnabled);
-        buttonResyncClipboard->winEnable(resyncEnabled);
-        GadgetButtonSetText(buttonResyncClipboard,UnicodeString(TheLAN->AmIHost()?L"Copy":L"Paste"));
-    }
 }
 static void createResyncControls()
 {
-    if(!parentLanGameOptions || !buttonStart || !textEntryChat) return;
+    if(!parentLanGameOptions || !buttonStart) return;
+    resyncEnabled=privateLanLobbyBegin();
     buttonResyncID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateResyncToggle");
-    entryResyncCodeID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateResyncCode");
-    buttonResyncClipboardID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateResyncClipboard");
     buttonResync=TheWindowManager->winGetWindowFromId(parentLanGameOptions,buttonResyncID);
-    entryResyncCode=TheWindowManager->winGetWindowFromId(parentLanGameOptions,entryResyncCodeID);
-    buttonResyncClipboard=TheWindowManager->winGetWindowFromId(parentLanGameOptions,buttonResyncClipboardID);
     Int w=0,h=0; parentLanGameOptions->winGetSize(&w,&h);
-    if(w<=0 || h<=0) return;
+    if(w<=0 || h<=0)return;
     if(!buttonResync)
     {
-        // The LAN header has a free band to the right of the title.
         buttonResync=TheWindowManager->gogoGadgetPushButton(parentLanGameOptions,
-            WIN_STATUS_ENABLED|WIN_STATUS_IMAGE, w*326/800,h*48/600,w*175/800,h*34/600,
+            WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,w*326/800,h*48/600,w*240/800,h*34/600,
             buttonStart->winGetInstanceData(),buttonStart->winGetFont(),FALSE);
         if(buttonResync)
         {
             buttonResync->winSetWindowId(buttonResyncID);
             buttonResync->winSetOwner(parentLanGameOptions);
             buttonResync->winSetFont(TheWindowManager->winFindFont("Arial",10,FALSE));
-            buttonResync->winSetTooltip(UnicodeString(L"Experimental private LAN only. Switch on and share the host code with all players. F8 on a client tests recovery."));
+            buttonResync->winSetTooltip(UnicodeString(L"Private LAN only. Everyone must enable before Accept. Session key is automatic. F8 tests recovery."));
         }
     }
-    if(!entryResyncCode)
-    {
-        EntryData data={}; data.maxTextLen=32; data.alphaNumericalOnly=TRUE;
-        data.aSCIIOnly=TRUE; data.drawTextFromStart=TRUE;
-        entryResyncCode=TheWindowManager->gogoGadgetTextEntry(parentLanGameOptions,
-            WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,w*504/800,h*48/600,w*184/800,h*34/600,
-            textEntryChat->winGetInstanceData(),&data,textEntryChat->winGetFont(),FALSE);
-        if(entryResyncCode)
-        {
-            entryResyncCode->winSetWindowId(entryResyncCodeID);
-            entryResyncCode->winSetOwner(parentLanGameOptions);
-            GadgetTextEntrySetFont(entryResyncCode,TheWindowManager->winFindFont("Arial",10,FALSE));
-            GadgetTextEntrySetMaxLen(entryResyncCode,32);
-        }
-    }
-    if(!buttonResyncClipboard)
-    {
-        buttonResyncClipboard=TheWindowManager->gogoGadgetPushButton(parentLanGameOptions,
-            WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,w*691/800,h*48/600,w*61/800,h*34/600,
-            buttonStart->winGetInstanceData(),buttonStart->winGetFont(),FALSE);
-        if(buttonResyncClipboard)
-        {
-            buttonResyncClipboard->winSetWindowId(buttonResyncClipboardID);
-            buttonResyncClipboard->winSetOwner(parentLanGameOptions);
-            buttonResyncClipboard->winSetFont(TheWindowManager->winFindFont("Arial",10,FALSE));
-        }
-    }
-    if(!buttonResync || !entryResyncCode) return;
-    char token[33]={};
-    resyncEnabled=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",token,sizeof(token))==32;
-    UnicodeString code; if(resyncEnabled) code.translate(AsciiString(token));
-    GadgetTextEntrySetText(entryResyncCode,code);
     updateResyncControls();
 }
 static void toggleResyncControls()
 {
-    if(!buttonResync || !entryResyncCode) return;
-    resyncEnabled=!resyncEnabled;
-    if(resyncEnabled && TheLAN->AmIHost())
-    {
-        char token[33]={};
-        if(!generatePrivateLanSessionCode(token)){resyncEnabled=false;updateResyncControls();return;}
-        UnicodeString text; text.translate(AsciiString(token));
-        GadgetTextEntrySetText(entryResyncCode,text);
-    }
-    else if(!resyncEnabled)
-    {
-        applyPrivateLanSessionCode(nullptr);
-        GadgetTextEntrySetText(entryResyncCode,UnicodeString::TheEmptyString);
+    if(!buttonResync||!TheLAN)return;
+    const bool enabled=!privateLanLobbyOptedIn();
+    if(!privateLanLobbySetOptIn(enabled)){
+        if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) &&
+           !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))
+            MessageBoxOk(UnicodeString(L"Private LAN recovery"),
+                UnicodeString(L"Recovery settings can only change before accepting, and require private LAN addresses."),nullptr);
     }
     updateResyncControls();
-    if(resyncEnabled && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0))
-        MessageBoxOk(UnicodeString(L"Private LAN recovery"),
-            UnicodeString(TheLAN->AmIHost()?L"Click Copy and share the 32-character code privately with every player. All players must enable recovery and enter that code before accepting. F8 on a client deliberately tests recovery.":
-                L"Copy the host's 32-character code on your PC, click Paste, then Accept. Press F8 during the match to deliberately test recovery."),nullptr);
-}
-// Clipboard access is an explicit user action only. Never log the session code.
-static void useResyncClipboard()
-{
-    if(!resyncEnabled || !entryResyncCode || !TheLAN) return;
-    extern HWND ApplicationHWnd;
-    if(!OpenClipboard(ApplicationHWnd)) return;
-    if(TheLAN->AmIHost())
-    {
-        AsciiString code; code.translate(GadgetTextEntryGetText(entryResyncCode));
-        if(code.getLength()==32)
-        {
-            HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE,33);
-            if(memory)
-            {
-                char *buffer=static_cast<char*>(GlobalLock(memory));
-                if(buffer)
-                {
-                    memcpy(buffer,code.str(),33);
-                    GlobalUnlock(memory);
-                    if(!EmptyClipboard() || !SetClipboardData(CF_TEXT,memory)) GlobalFree(memory);
-                }
-                else GlobalFree(memory);
-            }
-        }
-    }
-    else
-    {
-        HGLOBAL memory=GetClipboardData(CF_TEXT);
-        if(memory)
-        {
-            const char *buffer=static_cast<const char*>(GlobalLock(memory));
-            if(buffer)
-            {
-                bool valid=GlobalSize(memory)>=33;
-                for(int i=0;valid && i<32;i++)
-                {
-                    const char c=buffer[i];
-                    valid=(c>='0' && c<='9') || (c>='a' && c<='f') || (c>='A' && c<='F');
-                }
-                if(valid && buffer[32]==0)
-                {
-                    UnicodeString code; code.translate(AsciiString(buffer));
-                    GadgetTextEntrySetText(entryResyncCode,code);
-                }
-                GlobalUnlock(memory);
-            }
-        }
-    }
-    CloseClipboard();
 }
 static bool commitResyncControls()
 {
-    if(!resyncEnabled) return applyPrivateLanSessionCode(nullptr);
-    if(!entryResyncCode) return false;
-    AsciiString code; code.translate(GadgetTextEntryGetText(entryResyncCode));
-    if(code.getLength()==32 && applyPrivateLanSessionCode(code.str())) return true;
-    MessageBoxOk(UnicodeString(L"Private LAN recovery"),
-        UnicodeString(L"Enter the same 32-character hexadecimal session code as the host, or turn recovery off."),nullptr);
-    return false;
+    return !resyncEnabled || privateLanLobbyOptedIn();
 }
-
 
 bool exercisePrivateLanLobbyControls()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) ||
-       !buttonResync || !entryResyncCode || !buttonResyncClipboard || !TheLAN || !TheLAN->AmIHost()) return false;
-    if(resyncEnabled || !TheWindowManager->isHidden(entryResyncCode) || !TheWindowManager->isHidden(buttonResyncClipboard)) return false;
-    TheWindowManager->winSendSystemMsg(parentLanGameOptions,GBM_SELECTED,(WindowMsgData)buttonResync,buttonResyncID);
-    if(!resyncEnabled || TheWindowManager->isHidden(entryResyncCode) || TheWindowManager->isHidden(buttonResyncClipboard) || !commitResyncControls()) return false;
-    char token[33]={};
-    if(GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",token,sizeof(token))!=32) return false;
-    TheWindowManager->winSendSystemMsg(parentLanGameOptions,GBM_SELECTED,(WindowMsgData)buttonResync,buttonResyncID);
-    if(resyncEnabled || !TheWindowManager->isHidden(entryResyncCode) ||
-       GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr,0)) return false;
-    // Leave the control enabled for visual inspection; token is committed only on Start.
-    TheWindowManager->winSendSystemMsg(parentLanGameOptions,GBM_SELECTED,(WindowMsgData)buttonResync,buttonResyncID);
-    return resyncEnabled && !TheWindowManager->isHidden(entryResyncCode) &&
-        GadgetTextEntryGetText(entryResyncCode).getLength()==32;
+       !buttonResync || !TheLAN || !TheLAN->AmIHost() || resyncEnabled)return false;
+    for(int i=0;i<3;++i){
+        TheWindowManager->winSendSystemMsg(parentLanGameOptions,GBM_SELECTED,(WindowMsgData)buttonResync,buttonResyncID);
+        if(resyncEnabled!=(i!=1)||!commitResyncControls()||
+           GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr,0))return false;
+    }
+    return true;
 }
 
 static GameWindow *comboBoxPlayer[MAX_SLOTS] = {0};
@@ -981,6 +864,7 @@ void InitLanGameGadgets()
 
 void DeinitLanGameGadgets()
 {
+    buttonResync=nullptr;resyncEnabled=false;
 	parentLanGameOptions = nullptr;
 	buttonChat = nullptr;
 	buttonSelectMap = nullptr;
@@ -1410,11 +1294,6 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				GameWindow *control = (GameWindow *)mData1;
 				Int controlID = control->winGetWindowId();
 
-                if(controlID==buttonResyncClipboardID)
-                {
-                    useResyncClipboard();
-                    return MSG_HANDLED;
-                }
                 if(controlID==buttonResyncID)
                 {
                     toggleResyncControls();
@@ -1423,6 +1302,7 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				if ( controlID == buttonBackID )
 				{
                     applyPrivateLanSessionCode(nullptr);
+                    privateLanLobbyCompatibilityReset();
 					if( mapSelectLayout )
 						{
 							mapSelectLayout->destroyWindows();

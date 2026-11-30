@@ -660,10 +660,16 @@ void LANAPI::handleChat( LANMessage *msg, UnsignedInt senderIP )
 	}
 }
 
+#if RTS_ZEROHOUR && defined(_WIN32)
+extern bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from);
+#endif
 void LANAPI::handleGameStart( LANMessage *msg, UnsignedInt senderIP )
 {
 	if (!m_inLobby && m_currentGame && m_currentGame->getIP(0) == senderIP && !m_currentGame->isGameInProgress())
 	{
+#if RTS_ZEROHOUR && defined(_WIN32)
+        if(!privateLanAcceptStartMessage(*msg,senderIP))return;
+#endif
 		OnGameStart();
 	}
 }
