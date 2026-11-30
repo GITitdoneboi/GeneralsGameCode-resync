@@ -1,9 +1,10 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
  [ValidateRange(120,1200)][int]$TimeoutSeconds=600,
  [switch]$NoLegacyDependencies,
+ [switch]$DonorSnapshot,
  [ValidateRange(-1,3)][int]$OptOutSlot=-1
 )
 $ErrorActionPreference='Stop'
@@ -47,8 +48,8 @@ try{
   $env:GENERALS_RESYNC_TEST_USERDATA=$dir
   $env:GENERALS_RESYNC_TEST_SLOT="$i"
   $env:GENERALS_RESYNC_TEST_PEER_ROLE=if($i -eq 0){'host'}else{'client'}
-  # An exact 2-v-2 tie. Both injections occur after the second checkpoint.
-  $env:GENERALS_RESYNC_PRIVATE_FAULT_FRAME=if($i -lt 2){'2200'}else{$null}
+  # Exercise both recovery paths: 2-v-2 historical rollback, or 3-v-1 donor transfer.
+  $env:GENERALS_RESYNC_PRIVATE_FAULT_FRAME=if(($DonorSnapshot -and $i -eq 1) -or (!$DonorSnapshot -and $i -lt 2)){'2200'}else{$null}
   $procs+=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.txt') -RedirectStandardError (Join-Path $dir 'stderr.txt')
   $t=[Diagnostics.Stopwatch]::StartNew()
   while(!(Test-Path (Join-Path $dir 'compat-lobby-ready.txt'))){
@@ -103,7 +104,7 @@ try{
   for($i=1;$i -lt 4;$i++){
    if((Get-Content "$run\slot$i\gui-auto-key-consent-locked.txt" -Raw).Trim() -ne 'LOCKED_AFTER_ACCEPT'){throw "Guest $i consent was not locked after Accept"}
   }
- $baseline=$null;$target=$null
+ $baseline=$null;$target=$null;$viewPositions=@()
  for($i=0;$i -lt 4;$i++){
   $dir=Join-Path $run "slot$i"
   $compat=Get-Content "$dir\private-compatibility.txt" -Raw
@@ -115,12 +116,25 @@ try{
   $p=Get-Content "$dir\private-periodic-checkpoint.txt" -Raw
   if($p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=0 frame=300 ' -or $p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=1 frame=2100 '){throw "Slot $i did not use the production schedule"}
   $r=Get-Content "$dir\private-recovery.txt" -Raw
-  if($r -notmatch 'Agreed checkpoint frame 2100; replaying \d+ simulation frames\. No player is identified as at fault\.'){throw "Slot $i missing shared tie recovery explanation"}
-  if($r -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $r -notmatch 'PRIVATE_LAN_ROLLBACK_LOCAL_READY checkpoint=2100 target=(\d+) frames=\d+ commands=([1-9]\d*) '){throw "Slot $i did not use the newer authentic historical checkpoint with commands"}
+  if($DonorSnapshot){
+   if($r -notmatch 'PRIVATE_LAN_AUTHORITY donor=0 votes=3 total=4 outlier=1 ' -or $r -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $r -notmatch 'LIVE_(?:HOST|CLIENT)_RESUME frame=(\d+) '){throw "Slot $i did not use authenticated majority-donor recovery"}
+  }else{
+   if($r -notmatch 'Agreed checkpoint frame 2100; replaying \d+ simulation frames\. No player is identified as at fault\.'){throw "Slot $i missing shared tie recovery explanation"}
+   if($r -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $r -notmatch 'PRIVATE_LAN_ROLLBACK_LOCAL_READY checkpoint=2100 target=(\d+) frames=\d+ commands=([1-9]\d*) '){throw "Slot $i did not use the newer authentic historical checkpoint with commands"}
+  }
   if($null -eq $target){$target=[int]$Matches[1]}elseif([int]$Matches[1] -ne $target){throw "Slot $i restored different target"}
-  if($i -eq 0 -and $r -notmatch "PRIVATE_LAN_ROLLBACK_ALL_READY peers=3 frame=$target "){throw 'Missing coordinator plus three authenticated remote peers'}
+  if($i -eq 0){
+   $barrier=if($DonorSnapshot){'PRIVATE_LAN_ALL_READY'}else{'PRIVATE_LAN_ROLLBACK_ALL_READY'}
+   if($r -notmatch "$barrier peers=3 frame=$target"){throw 'Missing coordinator plus three authenticated remote peers'}
+  }
+  $view=Get-Content "$dir\gui-recovery-view.txt" -Tail 1
+  if($view -notmatch '^LOCAL_VIEW frame=(\d+) player=(\d+) donor=(\d+) ghost=(\d+) camera=1 visible=([1-9]\d*) obscured=0 track_all=1 x=(-?\d+\.\d+) y=(-?\d+\.\d+)$'){throw "Local view was not restored correctly slot $i : $view"}
+  $viewFrame=[int]$Matches[1];$player=[int]$Matches[2];$donor=[int]$Matches[3];$ghost=[int]$Matches[4]
+  $viewPositions+= "$($Matches[6]),$($Matches[7])"
+  if($player -ne $ghost){throw "Slot $i retained another player's fog perspective"}
+  if($DonorSnapshot -and $i -gt 0 -and ($player -eq $donor -or $viewFrame -ne $target)){throw "Slot $i did not prove cross-player donor restore"}
   $trace=Get-Content "$dir\startup-trace.txt" -Raw
-  if(($i -lt 2) -ne ($trace -match 'NATIVE_FAULT_INJECTED frame=2200 ')){throw "Incorrect fault injection slot $i"}
+  if((($DonorSnapshot -and $i -eq 1) -or (!$DonorSnapshot -and $i -lt 2)) -ne ($trace -match 'NATIVE_FAULT_INJECTED frame=2200 ')){throw "Incorrect fault injection slot $i"}
   if($i -eq 1 -and $trace -notmatch 'PRIVATE_JOURNAL_MOVE_SENT frame=2130 '){throw 'Real player command not sent'}
   $rows=@(Get-Content "$dir\gui-recovery-frames.txt")
   if($rows.Count -ne 302){throw "Invalid observer frame count slot $i"}
@@ -128,7 +142,9 @@ try{
   $hash=(Get-FileHash "$dir\gui-recovery-frames.txt").Hash
   if($null -eq $baseline){$baseline=$hash}elseif($hash -ne $baseline){throw "Post-recovery drift slot $i"}
  }
- Write-Host "GUI_LIVE_ROLLBACK_PASS players=4 checkpoint=2100 target=$target matching_frames=301 digest=$baseline"
+ if(@($viewPositions | Select-Object -Unique).Count -lt 2){throw 'Fixture must exercise distinct pre-recovery camera positions'}
+ $mode=if($DonorSnapshot){'SNAPSHOT'}else{'ROLLBACK'}
+ Write-Host "GUI_LIVE_$($mode)_PASS players=4 target=$target matching_frames=301 distinct_local_views=$(@($viewPositions | Select-Object -Unique).Count) digest=$baseline"
 }finally{
  foreach($proc in $procs){
   try{if(!$proc.HasExited){Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue};$null=$proc.WaitForExit(15000)}

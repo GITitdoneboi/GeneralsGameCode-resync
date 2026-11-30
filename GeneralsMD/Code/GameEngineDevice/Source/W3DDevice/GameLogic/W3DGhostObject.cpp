@@ -494,15 +494,10 @@ void W3DGhostObject::restoreParentObject()
 // ------------------------------------------------------------------------------------------------
 void W3DGhostObject::freeAllSnapShots()
 {
-	if (TheGhostObjectManager->trackAllPlayers())
-	{
-		for (Int playerIndex = 0; playerIndex < MAX_PLAYER_COUNT; playerIndex++)
-			freeSnapShot(playerIndex);
-	}
-	else
-	{
-		freeSnapShot(TheGhostObjectManager->getLocalPlayerIndex());
-	}
+	// Recovery can track every player, even if the next match has that disabled.
+	// Always free every slot so a mode transition cannot leave stale fog memories.
+	for (Int playerIndex = 0; playerIndex < MAX_PLAYER_COUNT; playerIndex++)
+		freeSnapShot(playerIndex);
 }
 
 // ------------------------------------------------------------------------------------------------

@@ -38,6 +38,8 @@
 #include "Common/LatchRestore.h"
 #include "Common/MapObject.h"
 #include "Common/PlayerList.h"
+#include "Common/Player.h"
+#include "Common/GameUtility.h"
 #include "Common/RandomValue.h"
 #include "Common/Radar.h"
 #include "Common/Team.h"
@@ -47,6 +49,10 @@
 #include "GameClient/CampaignManager.h"
 #include "GameClient/GadgetListBox.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/View.h"
+#include "GameClient/ControlBar.h"
+#include "GameClient/Drawable.h"
+#include "GameLogic/Object.h"
 #include "GameClient/GameText.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/MessageBox.h"
@@ -712,6 +718,27 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 	XferLoad xferLoad;
 	xferLoad.open( filepath );
 
+	// A network recovery snapshot is shared simulation state, not a shared camera
+	// or fog-of-war perspective. Capture these receiver-local values before reset.
+	const Bool restoringNetworkView =
+		GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0) != 0 &&
+		!TheGlobalData->m_headless && ThePlayerList && ThePlayerList->getLocalPlayer();
+	ViewLocation localView;
+	Int localPlayerIndex = -1, observedIndex = -1, lookedAtIndex = -1;
+	if (restoringNetworkView)
+	{
+		localPlayerIndex = ThePlayerList->getLocalPlayer()->getPlayerIndex();
+		if (TheTacticalView)
+			TheTacticalView->getLocation(&localView);
+		if (TheControlBar)
+		{
+			if (Player *observed = TheControlBar->getObservedPlayer())
+				observedIndex = observed->getPlayerIndex();
+			if (Player *lookedAt = TheControlBar->getObserverLookAtPlayer())
+				lookedAtIndex = lookedAt->getPlayerIndex();
+		}
+	}
+
 	// clear out the game engine
 	TheGameEngine->reset();
 
@@ -745,6 +772,67 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 	{
 		// do the post-process from a save game load
 		gameStatePostProcessLoad();
+
+		if (restoringNetworkView)
+		{
+			Player *local = ThePlayerList->getLocalPlayer();
+			// Never make the snapshot donor the receiver's controlling player.
+			if (!local || local->getPlayerIndex() != localPlayerIndex)
+				throw SC_INVALID_DATA;
+
+			if (TheControlBar)
+			{
+				TheControlBar->setObservedPlayer(ThePlayerList->getNthPlayer(observedIndex));
+				TheControlBar->setObserverLookAtPlayer(ThePlayerList->getNthPlayer(lookedAtIndex));
+			}
+			const Int perspective = rts::getObservedOrLocalPlayer()->getPlayerIndex();
+			const Int donorPerspective = TheGhostObjectManager->getLocalPlayerIndex();
+			// The donor's ghost objects have now been attached to the scene.
+			// Repaint the receiver's shroud and replace donor ghosts with its own.
+			TheParticleSystemManager->setLocalPlayerIndex(perspective);
+			ThePartitionManager->refreshShroudForLocalPlayer();
+			TheGhostObjectManager->setLocalPlayerIndex(perspective);
+			TheGameClient->updateFakeDrawables();
+			TheRadar->refreshObjects();
+			TheInGameUI->deselectAllDrawables();
+
+			if (TheTacticalView && localView.isValid())
+				TheTacticalView->setLocation(&localView);
+
+			// Regression evidence for graphical recovery tests, not production telemetry.
+			if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_PLAY", nullptr, 0) &&
+				TheTacticalView && localView.isValid())
+			{
+				ViewLocation restoredView;
+				TheTacticalView->getLocation(&restoredView);
+				const Coord3D &before = localView.getPosition(), &after = restoredView.getPosition();
+				const Bool cameraOK = before.x == after.x && before.y == after.y &&
+					localView.getAngle() == restoredView.getAngle() &&
+					localView.getPitch() == restoredView.getPitch() &&
+					localView.getZoom() == restoredView.getZoom();
+				Int visible = 0, obscured = 0;
+				for (Drawable *draw = TheGameClient->firstDrawable(); draw; draw = draw->getNextDrawable())
+				{
+					Object *obj = draw->getObject();
+					if (obj && obj->getControllingPlayer() == local && obj->isKindOf(KINDOF_STRUCTURE) &&
+						obj->getShroudedStatus(perspective) < OBJECTSHROUD_FOGGED)
+					{
+						++visible;
+						if (draw->getFullyObscuredByShroud()) ++obscured;
+					}
+				}
+				AsciiString path = TheGlobalData->getPath_UserData();
+				path.concat("gui-recovery-view.txt");
+				if (FILE *log = fopen(path.str(), "a"))
+				{
+					fprintf(log, "LOCAL_VIEW frame=%u player=%d donor=%d ghost=%d camera=%d visible=%d obscured=%d track_all=%d x=%.3f y=%.3f\n",
+						TheGameLogic->getFrame(), perspective, donorPerspective,
+						TheGhostObjectManager->getLocalPlayerIndex(), cameraOK, visible, obscured,
+						TheGhostObjectManager->trackAllPlayers(), before.x, before.y);
+					fclose(log);
+				}
+			}
+		}
 	}
 	catch (...)
 	{

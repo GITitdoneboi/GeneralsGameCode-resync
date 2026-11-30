@@ -131,7 +131,10 @@ GhostObjectManager::GhostObjectManager()
 {
 	m_lockGhostObjects = FALSE;
 	m_saveLockGhostObjects = FALSE;
-	m_trackAllPlayers = TheGlobalData->m_enablePlayerObserver;
+	// A transferable recovery snapshot must contain fog memories for every player.
+	// This does not grant the ability to observe other players.
+	m_trackAllPlayers = TheGlobalData->m_enablePlayerObserver ||
+		GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN", nullptr, 0) != 0;
 	m_localPlayer = 0;
 }
 
@@ -145,7 +148,10 @@ GhostObjectManager::~GhostObjectManager()
 // ------------------------------------------------------------------------------------------------
 void GhostObjectManager::reset()
 {
-	m_trackAllPlayers = TheGlobalData->m_enablePlayerObserver;
+	// A transferable recovery snapshot must contain fog memories for every player.
+	// This does not grant the ability to observe other players.
+	m_trackAllPlayers = TheGlobalData->m_enablePlayerObserver ||
+		GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN", nullptr, 0) != 0;
 }
 
 // ------------------------------------------------------------------------------------------------

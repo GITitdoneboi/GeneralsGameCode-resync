@@ -99,6 +99,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameClient/ClientInstance.h"
 #include "GameClient/FXList.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/View.h"
 #include "GameClient/Keyboard.h"
 #include "GameClient/Shell.h"
 #include "GameClient/GameText.h"
@@ -3044,6 +3045,10 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
     MessageStream *originalStream=TheMessageStream;
     const auto originalSlot=TheNetwork->getLocalPlayerID();
     const int originalPlayer=ThePlayerList->getLocalPlayer()->getPlayerIndex();
+    // Replay can execute historical camera events. Keep the live player's view.
+    ViewLocation liveView;
+    if(!TheGlobalData->m_headless && TheTacticalView)
+        TheTacticalView->getLocation(&liveView);
     const DWORD began=GetTickCount();
     recoveryHistoricalProgress();
     recoveryProgress(RecoveryStage::Restore);
@@ -3126,6 +3131,8 @@ static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig
     if(!ok){
         fprintf(log,"PRIVATE_LAN_ROLLBACK_LOCAL_FAILED frames=%u commands=%u\n",frames,commands);fflush(log);return false;
     }
+    if(liveView.isValid() && TheTacticalView)
+        TheTacticalView->setLocation(&liveView);
     recoveryProgress(RecoveryStage::Verify);
     auto state=privateHistoricalState();
     const UnsignedInt values[7]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,target,state.crc,state.rng,state.counter,row[4]};
