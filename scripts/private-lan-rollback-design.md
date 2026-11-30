@@ -164,3 +164,17 @@ majority recovery. All verified 301 matching frames. Offline roster auditor
 unit matrix also passed 20/20 cases (including bad IDs, template IDs, object
 block lengths, versions, frame, and authoritative dump comparisons).
 Full marathon rerun started 13:29:40 local time (build/avenger-fix-v8-marathon-matrix.log).
+
+### Full late-game live marathon rerun PASSED (2026-11-30)
+
+Exact build SHA-256 DEB58D75BD404F552C3B90D71C197D64EB701EC179D8DFA2DFB41BE32A1164A8.
+3 human test clients + 5 Brutal AI; seed 0, Twilight Flame, injected player-state
+fault at frame 27000 with 786 live objects. Strict majority selected donor slot 0
+(two of three); slot 2 was the outlier. All peers restored and cleared the
+authenticated barrier at frame 27056; coordinator measured recovery 15719 ms.
+All three peers verified 1801 consecutive matching frames (27056..28856).
+Identical snapshot SHA-256 A70CD08055D014305ADDD855EA11626EC7FDF6DA283B5496E18F5BBA1F3BD3D5.
+Run build/multi-resync-tests/20261130-132940-3-eb4c545f, 
+build/avenger-fix-v8-marathon-matrix.log. Started 13:29:40, ended 13:57:55 local.
+The original late-game restore blocker is resolved in this live workload.
+Integrated graphical fixture and actual separate-machine acceptance remain pending.
