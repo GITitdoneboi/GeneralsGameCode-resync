@@ -2484,6 +2484,188 @@ static void privateJournalMoveProbe()
     checkpointTrace(trace);
 }
 
+// Regression-only rollback: independently rewind each process to its own
+// saved state, replay the already executed commands and compare every frame.
+// Do NOT resume or mutate the network transport after this destructive probe.
+static bool privateHistoricalReplay=false;
+bool privateHistoricalReplayActive(){return privateHistoricalReplay;}
+struct PrivateHistoricalReference {
+    UnsignedInt frame,crc,rng,counter;
+};
+static PrivateHistoricalReference privateHistoricalState()
+{
+    return {TheGameLogic->getFrame(),TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC(),
+            (UnsignedInt)TheGameLogic->getObjectIDCounter()};
+}
+static bool privateHistoricalEqual(const PrivateHistoricalReference &a,const PrivateHistoricalReference &b)
+{
+    return a.frame==b.frame && a.crc==b.crc && a.rng==b.rng && a.counter==b.counter;
+}
+static Real privateReplayReal(UnsignedInt bits)
+{
+    Real value=0;static_assert(sizeof(value)==sizeof(bits),"journal real");memcpy(&value,&bits,sizeof(value));return value;
+}
+static bool privateReplayArguments(GameMessage *msg,const std::vector<UnsignedInt>& words,size_t &pos,UnsignedInt count)
+{
+    if(count>255)return false;
+    const auto take=[&](UnsignedInt &value)->bool{
+        if(pos>=words.size())return false;
+        value=words[pos++];return true;
+    };
+    for(UnsignedInt i=0;i<count;++i){
+        UnsignedInt type=0,a=0,b=0,c=0,d=0;
+        if(!take(type)||!take(a))return false;
+        switch(type){
+        case ARGUMENTDATATYPE_INTEGER:msg->appendIntegerArgument((Int)a);break;
+        case ARGUMENTDATATYPE_REAL:msg->appendRealArgument(privateReplayReal(a));break;
+        case ARGUMENTDATATYPE_BOOLEAN:if(a>1)return false;msg->appendBooleanArgument(a!=0);break;
+        case ARGUMENTDATATYPE_OBJECTID:msg->appendObjectIDArgument((ObjectID)a);break;
+        case ARGUMENTDATATYPE_DRAWABLEID:msg->appendDrawableIDArgument((DrawableID)a);break;
+        case ARGUMENTDATATYPE_TEAMID:msg->appendTeamIDArgument(a);break;
+        case ARGUMENTDATATYPE_LOCATION:{
+            if(!take(b)||!take(c))return false;
+            Coord3D value;value.x=privateReplayReal(a);value.y=privateReplayReal(b);value.z=privateReplayReal(c);
+            msg->appendLocationArgument(value);break;}
+        case ARGUMENTDATATYPE_PIXEL:{
+            if(!take(b))return false;
+            ICoord2D value;value.x=(Int)a;value.y=(Int)b;msg->appendPixelArgument(value);break;}
+        case ARGUMENTDATATYPE_PIXELREGION:{
+            if(!take(b)||!take(c)||!take(d))return false;
+            IRegion2D value;value.lo.x=(Int)a;value.lo.y=(Int)b;value.hi.x=(Int)c;value.hi.y=(Int)d;
+            msg->appendPixelRegionArgument(value);break;}
+        case ARGUMENTDATATYPE_TIMESTAMP:msg->appendTimestampArgument(a);break;
+        case ARGUMENTDATATYPE_WIDECHAR:msg->appendWideCharArgument((WideChar)a);break;
+        default:return false;
+        }
+    }
+    return true;
+}
+static bool privateReplayAppendFrame(FILE *journal,UnsignedInt frame,UnsignedInt &totalWords,UnsignedInt &commands)
+{
+    UnsignedInt header[3]={};
+    if(fread(header,sizeof(UnsignedInt),3,journal)!=3 || header[0]!=frame ||
+       header[2]>16384 || header[1]>header[2]/3 || totalWords+3+header[2]>1048576)return false;
+    totalWords+=3+header[2];
+    std::vector<UnsignedInt> words(header[2]);
+    if(!words.empty() && fread(words.data(),sizeof(UnsignedInt),words.size(),journal)!=words.size())return false;
+    TheCommandList->reset();
+    size_t pos=0;
+    for(UnsignedInt i=0;i<header[1];++i){
+        if(words.size()-pos<3)return false;
+        const UnsignedInt type=words[pos++],player=words[pos++],argc=words[pos++];
+        if(type<=GameMessage::MSG_BEGIN_NETWORK_MESSAGES || type>=GameMessage::MSG_END_NETWORK_MESSAGES ||
+           type==GameMessage::MSG_LOGIC_CRC || type==GameMessage::MSG_SET_REPLAY_CAMERA || player>=32)return false;
+        GameMessage *msg=newInstance(GameMessage)((GameMessage::Type)type);
+        msg->friend_setPlayerIndex((Int)player);
+        if(!privateReplayArguments(msg,words,pos,argc)){deleteInstance(msg);return false;}
+        TheCommandList->appendMessage(msg);++commands;
+    }
+    return pos==words.size();
+}
+static bool privateHistoricalReplayProbe()
+{
+    static const bool enabled=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REPLAY_PROBE",nullptr,0)!=0 &&
+                              GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
+    if(!enabled || !TheNetwork || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() ||
+       TheGameLogic->isInReplayGame())return false;
+    static std::vector<PrivateHistoricalReference> reference;
+    static UnsignedInt start=0,end=0;
+    if(!start){
+        char capture[16]={},fault[16]={};
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME",capture,sizeof(capture));
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME",fault,sizeof(fault));
+        start=(UnsignedInt)strtoul(capture,nullptr,10);end=(UnsignedInt)strtoul(fault,nullptr,10);
+        if(start<20 || end<=start || end-start>10000){TheGameEngine->setQuitting(TRUE);return true;}
+    }
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(frame<start)return false;
+    if(frame==start+reference.size() && frame<=end)reference.push_back(privateHistoricalState());
+    else if(!reference.empty() && frame==reference.back().frame)return false;
+    else{
+        checkpointTrace("HISTORICAL_REPLAY_REFERENCE_GAP");TheGameEngine->setQuitting(TRUE);return true;
+    }
+    if(frame!=end)return false;
+    AsciiString logPath=TheGlobalData->getPath_UserData();logPath.concat("checkpoint-result.txt");
+    FILE *log=fopen(logPath.str(),"w");
+    if(!log){TheGameEngine->setQuitting(TRUE);return true;}
+    AsciiString tracePath=TheGlobalData->getPath_UserData();tracePath.concat("historical-reference.bin");
+    FILE *trace=fopen(tracePath.str(),"wb");
+    bool ok=trace!=nullptr;
+    if(trace){
+        for(const auto &r:reference){
+            const UnsignedInt record[4]={r.frame,r.crc,r.rng,r.counter};
+            if(fwrite(record,sizeof(UnsignedInt),4,trace)!=4){ok=false;break;}
+        }
+        if(fclose(trace)!=0)ok=false;
+    }
+    const auto orig=reference.back();
+    fprintf(log,"HISTORICAL_REPLAY_REFERENCE first=%u target=%u crc=%08X rng=%08X counter=%u\n",start,end,orig.crc,orig.rng,orig.counter);fflush(log);
+    AsciiString journalPath=TheGlobalData->getPath_UserData();journalPath.concat("private-command-journal.bin");
+    FILE *journal=fopen(journalPath.str(),"rb");
+    UnsignedInt head[4]={};
+    ok=ok && journal && fread(head,sizeof(UnsignedInt),4,journal)==4 &&
+       head[0]==0x4a524e31 && head[1]==1 && head[2]==start && head[3]==end;
+    NetworkInterface *originalNetwork=TheNetwork;
+    const auto originalSlot=TheNetwork->getLocalPlayerID();
+    const int originalPlayer=ThePlayerList->getLocalPlayer()->getPlayerIndex();
+    UnsignedInt matched=0,words=0,commands=0;
+    const DWORD began=GetTickCount();
+    if(ok){
+        struct ReplayScope {
+            ReplayScope(){privateHistoricalReplay=true;}
+            ~ReplayScope(){privateHistoricalReplay=false;}
+        } replayScope;
+        try{
+            AsciiString name("resync-periodic.sav");
+            AsciiString savePath=TheGameState->getSaveGamePathForRead(name);
+            AvailableGameInfo info;info.filename=savePath;info.next=nullptr;info.prev=nullptr;
+            TheGameState->getSaveGameInfoFromFile(savePath,&info.saveGameInfo);
+            SaveCode loaded;
+            {
+                struct LoadScope {
+                    LoadScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1");SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
+                    ~LoadScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
+                } loadScope;
+                loaded=TheGameState->loadGame(info);
+            }
+            ok=loaded==SC_OK && TheNetwork==originalNetwork &&
+               TheNetwork->getLocalPlayerID()==originalSlot &&
+               ThePlayerList->getLocalPlayer()->getPlayerIndex()==originalPlayer;
+            if(!ok)fprintf(log,"HISTORICAL_REPLAY_LOAD_FAILED code=%d\n",(int)loaded);
+            if(ok){
+                auto state=privateHistoricalState();
+                ok=privateHistoricalEqual(state,reference[0]);
+                if(ok)++matched;
+                else fprintf(log,"HISTORICAL_REPLAY_RESTORE_DIVERGED frame=%u crc=%08X rng=%08X id=%u expected=%08X/%08X/%u\n",
+                    state.frame,state.crc,state.rng,state.counter,reference[0].crc,reference[0].rng,reference[0].counter);
+            }
+            for(UnsignedInt f=start;ok && f<end;++f){
+                if(TheNetwork!=originalNetwork || TheGameLogic->getFrame()!=f || !privateReplayAppendFrame(journal,f,words,commands)){ok=false;break;}
+                TheGameLogic->preUpdate();
+                TheFramePacer->setTimeFrozen(TheGameEngine->isTimeFrozen());
+                TheFramePacer->setGameHalted(TheGameEngine->isGameHalted());
+                TheGameLogic->UPDATE();
+                if(!TheFramePacer->isTimeFrozen())TheGameClient->step();
+                const auto actual=privateHistoricalState();
+                const auto &expected=reference[f-start+1];
+                ok=privateHistoricalEqual(actual,expected);
+                if(ok)++matched;
+                else fprintf(log,"HISTORICAL_REPLAY_DIVERGED after=%u actual_frame=%u crc=%08X rng=%08X id=%u expected_frame=%u crc=%08X rng=%08X id=%u\n",
+                    f,actual.frame,actual.crc,actual.rng,actual.counter,expected.frame,expected.crc,expected.rng,expected.counter);
+            }
+            ok=ok && fgetc(journal)==EOF && feof(journal) && TheNetwork==originalNetwork &&
+               TheNetwork->getLocalPlayerID()==originalSlot && matched==reference.size();
+        }catch(...){ok=false;fprintf(log,"HISTORICAL_REPLAY_EXCEPTION\n");}
+    }
+    if(journal)fclose(journal);
+    fprintf(log,"HISTORICAL_REPLAY_%s first=%u target=%u matched=%u commands=%u elapsed_ms=%lu network_preserved=%d\n",
+        ok?"PASS":"FAILED",start,end,matched,commands,(unsigned long)(GetTickCount()-began),(int)(TheNetwork==originalNetwork));
+    fclose(log);
+    // No actual network resume is permitted in this probe.
+    TheGameEngine->setQuitting(TRUE);
+    return true;
+}
+
 static void runCheckpointRoundTripProbe()
 {
     static bool attempted = false;
@@ -2897,6 +3079,7 @@ void GameEngine::update()
 			}
             privateCheckpointCaptureProbe();
             privateJournalMoveProbe();
+            if(privateHistoricalReplayProbe())return;
 			runPrivateLanFaultProbe();
             runPrivateLanRecovery();
             runCheckpointRoundTripProbe();

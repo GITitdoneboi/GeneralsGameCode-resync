@@ -47,3 +47,16 @@ At seed 12345 (3 humans, 3 brutal AI), slot 1 issued actual selection and moveme
 ## Restore performance regression
 
 The per-contained-unit debug print was removed without changing the saved group membership. Using the same frozen authoritative save and seed, the frame-9024 reload triplet completed in 12.7s versus 111.38s for the baseline; frame-54006 reload pair completed in 44.64s versus 117.43s. All peers matched the original authoritative CRC/RNG. These are elapsed load-only harness times, including launch/teardown; not end-to-end live recovery timings. The print was gated to regression user-data mode, so do not claim the full speedup for ordinary matches.
+
+## Verified historical re-execution
+
+The headless ReplayProbe fixture records CRC/RNG/next-object-ID at every outside-update frame, then independently loads its own earlier recovery-format save, reconstructs actual GameMessage objects from the bounded typed journal, and executes the original GameLogic update sequence once for every recorded frame. It suppresses ordinary CRC generation and recorder updates during the replay. The original network pointer and player mapping are preserved but no live continuation is attempted; the processes stop after verification. This is deliberately a test-only feature, not the automatic tie fallback.
+
+- 2 human peers, seed 12345, frames 120-240: 121 identical reference states per peer (including selection and move), about 5.31 seconds to load and replay.
+- 3 human peers plus 3 brutal AI, seed 12345, frames 300-900: 601 identical reference states per peer, two actual player commands, about 6.61 seconds to load and replay. Reference trace SHA256 2DA4FCEBD5625429F4CBC1B96D9230BD1B04A09D7C00D0ADB424E09C3B2E6241, final CRC CCC045E9, RNG ACA8ACE9, next object ID 244.
+- Each test also verified bytewise-equal command journals from all participants.
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 2 -LateToken -Seed 12345 -CaptureFrame 120 -Frame 240 -Journal -ReplayProbe -TimeoutSeconds 480
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 3 -LateToken -Seed 12345 -CaptureFrame 300 -Frame 900 -Journal -ReplayProbe -TimeoutSeconds 480
+
+Next: authenticated historical-state eligibility and online replay result agreement at a native mismatch. No claim of restored lockstep continuity until after the all-peer barrier and post-resume frames are tested.

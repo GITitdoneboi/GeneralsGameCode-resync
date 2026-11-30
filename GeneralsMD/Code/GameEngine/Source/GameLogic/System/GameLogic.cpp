@@ -3854,7 +3854,9 @@ void GameLogic::update()
 	// would be getting the CRC anyway, so replays can get the CRCs from the exact instant in time as the original.
 	Bool isMPGameOrReplay = (TheRecorder && TheRecorder->isMultiplayer() && getGameMode() != GAME_SHELL && getGameMode() != GAME_NONE);
 	Bool isSoloGameOrReplay = (TheRecorder && !TheRecorder->isMultiplayer() && getGameMode() != GAME_SHELL && getGameMode() != GAME_NONE);
-	Bool generateForMP = (isMPGameOrReplay && (m_frame % TheGameInfo->getCRCInterval()) == 0);
+	extern bool privateHistoricalReplayActive();
+    const bool historicalReplay=privateHistoricalReplayActive();
+    Bool generateForMP = (!historicalReplay && isMPGameOrReplay && (m_frame % TheGameInfo->getCRCInterval()) == 0);
 #if RETAIL_COMPATIBLE_CRC
 	// TheSuperHackers @info The local player of a network game only goes in game on logic frame 1.
 	// Retail clients therefore never sent the CRC of logic frame 0, and their replays do not contain it.
@@ -3879,7 +3881,7 @@ void GameLogic::update()
         delayed->appendIntegerArgument(delayedSample);
         delayedSample=0;
     }
-	if (generateForSolo || generateForMP)
+	if (!historicalReplay && (generateForSolo || generateForMP))
 	{
 		m_CRC = getCRC( CRC_RECALC );
 
@@ -3928,7 +3930,7 @@ void GameLogic::update()
 
 	// Update the Recorder
 	{
-		TheRecorder->UPDATE();
+		if(!historicalReplay)TheRecorder->UPDATE();
 	}
 
 	// process client commands

@@ -28,9 +28,11 @@ param(
   [ValidateRange(-1,7)][int]$TieAuthority=-1,
   [switch]$ExerciseTieDialog,
   [ValidateRange(0,100000)][int]$CaptureFrame=0,
-  [switch]$Journal
+  [switch]$Journal,
+  [switch]$ReplayProbe
 )
 $ErrorActionPreference='Stop'
+if($ReplayProbe -and (!$Journal -or $Graphical -or $KeyFault -or $FaultPlayer)){throw 'Replay probe requires the headless Journal fixture.'}
 if($Journal -and (!$CaptureFrame -or $Frame-$CaptureFrame -lt 100 -or $Frame-$CaptureFrame -gt 10000)){throw 'Journal needs a checkpoint and at least 100 frames before the fault, at most 10000.'}
 if($CaptureFrame -and ($CaptureFrame -lt 20 -or $CaptureFrame -ge $Frame -or !$LateToken -or $LoadOnlySnapshot -or $WrongToken -or $HostExitFrame -or $TieFault -or $RepeatDecision)){throw 'Capture probe needs a normal later fault, LateToken, and a frame >=20 before Frame.'}
 if($HostExitFrame -and (!$LateToken -or $Frame -lt ($HostExitFrame+120) -or $HostFault -or $TieFault -or $WrongToken -or $RepeatDecision -or $DropPeerAfterSnapshot -or $LoadOnlySnapshot -or $ObjectIDGap -or $KeyFault)){throw 'Host departure fixture requires a later independent native fault.'}
@@ -101,7 +103,7 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -142,6 +144,7 @@ try{
     $env:GENERALS_RESYNC_TEST_FRAME="$Frame"
     $env:GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME=if($CaptureFrame){[string]$CaptureFrame}else{$null}
     $env:GENERALS_RESYNC_TEST_JOURNAL=if($Journal){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_REPLAY_PROBE=if($ReplayProbe){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_FOLLOW="$FollowFrames"
     $env:GENERALS_RESYNC_TEST_MAP=$Map
     $env:GENERALS_RESYNC_TEST_LAN='1'
@@ -345,6 +348,18 @@ try{
           if(!(Test-Path $save) -or (Get-Item $save).Length -le 0){throw "Missing nonempty checkpoint file slot $i"}
         }
         Write-Host "CHECKPOINT_CAPTURE_AGREEMENT players=$n frame=$CaptureFrame signature=$signature"
+      }
+      if($ReplayProbe){
+        $expected=$Frame-$CaptureFrame+1
+        $sha=(Get-FileHash (Join-Path $run 'slot0\historical-reference.bin')).Hash
+        for($i=0;$i -lt $n;$i++){
+          if($logs[$i] -notmatch "HISTORICAL_REPLAY_PASS first=$CaptureFrame target=$Frame matched=$expected commands=([1-9]\d*) elapsed_ms=\d+ network_preserved=1" -or $logs[$i] -match 'HISTORICAL_REPLAY_FAILED|HISTORICAL_REPLAY_DIVERGED|LIVE_CLIENT_RESUME|LIVE_HOST_RESUME'){
+            throw "Historical replay did not match every reference frame on slot $i. See $run"
+          }
+          if((Get-FileHash (Join-Path $run "slot$i\historical-reference.bin")).Hash -ne $sha){throw "Reference trace differed on slot $i"}
+        }
+        Write-Host "HISTORICAL_REPLAY_TEST_PASS players=$n first=$CaptureFrame target=$Frame matching_frames=$expected reference_sha256=$sha"
+        continue
       }
       if($TieFault){
         if($ExerciseTieDialog -and !$dialogClicked){throw 'Actual tie dialog was not exercised'}
