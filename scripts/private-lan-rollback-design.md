@@ -106,3 +106,25 @@ The exact protocol-6 binary 7A4EFE53478AE2E4A222091CFF9CEEF3C789708FA39EA6E43B0D
     & scripts/compare-multi-lan-resync.ps1 -Players 4 -AIPlayers 4 -LateToken -Seed 12345 -CaptureFrame 8400 -Frame 9000 -Journal -LiveRollback -TieFault -FollowFrames 900 -TimeoutSeconds 1800
 
 A 27,000-frame majority recovery marathon runs next, followed by the protocol-7 periodic and integrity tests. No production release was replaced.
+
+### Protocol 7 checkpoint-rotation live matrix (2026-11-30)
+
+Verified isolated binary SHA-256 693C156CE077842E7B7A42F7FCDE84316EE84210EA20912E670DC380C9722E65.
+All 7/7 live cases passed: four-peer older fallback, four-peer newest selection,
+eight-peer older fallback, graphical four-peer older fallback, fixed checkpoint
+regression, ordinary three-peer majority and ordinary two-peer recovery.
+Each successful recovery compared 301 consecutive matching simulation frames.
+Logs: build/periodic-v4-matrix.log and per-case logs. The periodic test cases
+accelerate the checkpoint interval; the real 300/1800 schedule is tested separately.
+These are isolated same-machine clients, not an inter-machine acceptance test.
+
+### Marathon majority recovery failure (not fixed by the above matrix)
+
+Independent protocol 6-era marathon: three humans and five brutal AI, native
+mismatch frame 27041 after player-state injection at 27000. The consensus selected
+donor zero and classified peer two as divergent, but all three peers rejected
+restoration: RECOVERY_OBJECT_ID_INVALID saved=14552 in_use_next=15185.
+The authoritative snapshot was 6,811,908 bytes; state CRC C6E08272, RNG ACEBBC9B.
+No peer resumed. Preserve the guard and frozen failing snapshot under
+build/multi-resync-tests/20261130-123212-3-62046d5b/slot0/Save/resync-host.sav
+for targeted restore-only diagnosis. This is an unresolved release blocker.
