@@ -29,12 +29,16 @@ param(
   [switch]$ExerciseTieDialog,
   [ValidateRange(0,100000)][int]$CaptureFrame=0,
   [switch]$Journal,
-  [switch]$ReplayProbe
+  [switch]$ReplayProbe,
+  [switch]$LiveRollback,
+  [ValidateRange(-1,7)][int]$HistoryBadSlot=-1
 )
 $ErrorActionPreference='Stop'
+if($LiveRollback -and (!$Journal -or !$TieFault -or $ReplayProbe)){throw 'LiveRollback requires a journal tie fixture.'}
+if($HistoryBadSlot -ge 0 -and !$LiveRollback){throw 'HistoryBadSlot requires LiveRollback.'}
 if($ReplayProbe -and (!$Journal -or $Graphical -or $KeyFault -or $FaultPlayer)){throw 'Replay probe requires the headless Journal fixture.'}
 if($Journal -and (!$CaptureFrame -or $Frame-$CaptureFrame -lt 100 -or $Frame-$CaptureFrame -gt 10000)){throw 'Journal needs a checkpoint and at least 100 frames before the fault, at most 10000.'}
-if($CaptureFrame -and ($CaptureFrame -lt 20 -or $CaptureFrame -ge $Frame -or !$LateToken -or $LoadOnlySnapshot -or $WrongToken -or $HostExitFrame -or $TieFault -or $RepeatDecision)){throw 'Capture probe needs a normal later fault, LateToken, and a frame >=20 before Frame.'}
+if($CaptureFrame -and ($CaptureFrame -lt 20 -or $CaptureFrame -ge $Frame -or !$LateToken -or $LoadOnlySnapshot -or $WrongToken -or $HostExitFrame -or ($TieFault -and !$LiveRollback) -or $RepeatDecision)){throw 'Capture probe needs a normal later fault, LateToken, and a frame >=20 before Frame.'}
 if($HostExitFrame -and (!$LateToken -or $Frame -lt ($HostExitFrame+120) -or $HostFault -or $TieFault -or $WrongToken -or $RepeatDecision -or $DropPeerAfterSnapshot -or $LoadOnlySnapshot -or $ObjectIDGap -or $KeyFault)){throw 'Host departure fixture requires a later independent native fault.'}
 if($TieFault -and (!$LateToken -or $HostFault -or $KeyFault -or $FaultPlayer -or $WrongToken -or $RepeatDecision -or $DropPeerAfterSnapshot -or $LoadOnlySnapshot -or $ObjectIDGap)){throw 'Tie fixture requires native RNG injection and authenticated peers.'}
 if($HostFault -and (!$LateToken -or $WrongToken -or $LoadOnlySnapshot -or $RepeatDecision -eq 'kick' -or $DropPeerAfterSnapshot -or $ObjectIDGap)){throw 'Host fault fixture requires authenticated majority recovery without guest-removal or load-only fixtures.'}
@@ -103,7 +107,7 @@ if(!(Test-Path $dx)){throw 'Stage the correct SDK or headless guard first.'}
 $guard=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dx)).Contains('Unexpected D3DX call')
 if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -145,6 +149,9 @@ try{
     $env:GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME=if($CaptureFrame){[string]$CaptureFrame}else{$null}
     $env:GENERALS_RESYNC_TEST_JOURNAL=if($Journal){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_REPLAY_PROBE=if($ReplayProbe){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_LIVE_ROLLBACK=if($LiveRollback){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT=if($HistoryBadSlot -ge 0){[string]$HistoryBadSlot}else{$null}
+    if($HistoryBadSlot -ge $n){throw 'HistoryBadSlot is outside current roster'}
     $env:GENERALS_RESYNC_TEST_FOLLOW="$FollowFrames"
     $env:GENERALS_RESYNC_TEST_MAP=$Map
     $env:GENERALS_RESYNC_TEST_LAN='1'
@@ -360,6 +367,36 @@ try{
         }
         Write-Host "HISTORICAL_REPLAY_TEST_PASS players=$n first=$CaptureFrame target=$Frame matching_frames=$expected reference_sha256=$sha"
         continue
+      }
+      if($LiveRollback -and $HistoryBadSlot -lt 0){
+        if($logs[0] -notmatch 'NATIVE_CRC_MISMATCH_DETECTED frame=(\d+)'){throw 'Missing native mismatch'}
+        $detected=[int]$Matches[1]
+        if($detected -le $Frame -or $logs[0] -notmatch "PRIVATE_LAN_DECISION action=3 target=-1" -or
+           $logs[0] -notmatch "PRIVATE_LAN_ROLLBACK_ALL_READY peers=$($n-1) frame=$detected\b"){throw 'Historical replay barrier was not committed'}
+        $ref=@(Get-Content (Join-Path $run 'slot0\checkpoint-frames.txt'))
+        if($ref.Count -ne $FollowFrames+1){throw 'Missing post-rollback trace'}
+        $journalHash=(Get-FileHash (Join-Path $run 'slot0\private-command-journal.bin')).Hash
+        for($i=0;$i -lt $n;$i++){
+          $l=$logs[$i]
+          if($l -notmatch 'PRIVATE_LAN_AUTHORITY donor=-1 votes=0' -or
+             $l -notmatch "PRIVATE_LAN_ROLLBACK_LOCAL_READY checkpoint=$CaptureFrame target=$detected frames=$($detected-$CaptureFrame) commands=([1-9]\d*)" -or
+             $l -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $l -notmatch "FOLLOWUP_COMPLETE frame=$($detected+$FollowFrames)\b" -or
+             $l -match 'LIVE_SNAPSHOT_SENT|LIVE_SNAPSHOT_RECEIVED|LIVE_DONOR_SNAPSHOT|PRIVATE_LAN_KICKED|NATIVE_CRC_MISMATCH_AFTER_RESUME'){throw "Slot $i did not resume from historical replay"}
+          $expectedResume=if($i){'LIVE_CLIENT_RESUME'}else{'LIVE_HOST_RESUME'}
+          if($l -notmatch "$expectedResume frame=$detected\b"){throw "Slot $i not released"}
+          if((Get-FileHash (Join-Path $run "slot$i\private-command-journal.bin")).Hash -ne $journalHash){throw "Slot $i historical journal differed"}
+          $trace=@(Get-Content (Join-Path $run "slot$i\checkpoint-frames.txt"))
+          if($trace.Count -ne $ref.Count){throw "Slot $i trace length differs"}
+          for($j=0;$j -lt $ref.Count;$j++){if($trace[$j] -ne $ref[$j]){throw "Slot $i diverged after rollback at $($detected+$j)"}}
+          $fault=Get-Content (Join-Path $run "slot$i\startup-trace.txt") -Raw
+          if(($i -lt $n/2) -ne ($fault -match "NATIVE_FAULT_INJECTED frame=$Frame\b")){throw "Unexpected tie fault participation slot $i"}
+        }
+        Write-Host "LIVE_HISTORICAL_ROLLBACK_PASS players=$n checkpoint=$CaptureFrame target=$detected matching_frames=$($ref.Count) journal_sha256=$journalHash"
+        continue
+      }
+      if($LiveRollback -and $HistoryBadSlot -ge 0){
+        foreach($l in $logs){if($l -match 'PRIVATE_LAN_ROLLBACK_BEGIN|PRIVATE_LAN_ROLLBACK_LOCAL_READY|PRIVATE_LAN_ROLLBACK_ALL_READY'){throw 'Unanimous history was not enforced'}}
+        Write-Host "HISTORY_DISAGREEMENT_NO_ROLLBACK slot=$HistoryBadSlot"
       }
       if($TieFault){
         if($ExerciseTieDialog -and !$dialogClicked){throw 'Actual tie dialog was not exercised'}

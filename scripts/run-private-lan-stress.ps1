@@ -23,6 +23,12 @@ foreach($n in 3..8){
 foreach($n in 4,6,8){
   Add-Case "tie-guest-$n" 'quick' $multi @{Players=$n;LateToken=$true;TieFault=$true;TieAuthority=[int]($n/2);FollowFrames=300;TimeoutSeconds=480}
 }
+foreach($n in 4,6,8){
+  Add-Case "rollback-tie-$n" 'quick' $multi @{Players=$n;LateToken=$true;Seed=12345;CaptureFrame=120;Frame=240;Journal=$true;LiveRollback=$true;TieFault=$true;FollowFrames=300;TimeoutSeconds=480}
+}
+Add-Case 'rollback-history-disagreement-4' 'quick' $multi @{Players=4;LateToken=$true;Seed=12345;CaptureFrame=120;Frame=240;Journal=$true;LiveRollback=$true;TieFault=$true;HistoryBadSlot=2;TieAuthority=2;FollowFrames=300;TimeoutSeconds=480}
+Add-Case 'rollback-graphical-4' 'quick' $multi @{Players=4;LateToken=$true;Graphical=$true;Seed=12345;CaptureFrame=120;Frame=240;Journal=$true;LiveRollback=$true;TieFault=$true;FollowFrames=300;TimeoutSeconds=480}
+Add-Case 'rollback-active-4' 'active' $multi @{Players=4;AIPlayers=4;LateToken=$true;Seed=12345;CaptureFrame=300;Frame=900;Journal=$true;LiveRollback=$true;TieFault=$true;FollowFrames=300;TimeoutSeconds=480}
 Add-Case 'tie-host-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;TieAuthority=0;FollowFrames=300}
 Add-Case 'tie-abort-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;FollowFrames=300}
 Add-Case 'tie-gui-4' 'quick' $multi @{Players=4;LateToken=$true;TieFault=$true;TieAuthority=2;Graphical=$true;ExerciseTieDialog=$true;FollowFrames=300;TimeoutSeconds=360}

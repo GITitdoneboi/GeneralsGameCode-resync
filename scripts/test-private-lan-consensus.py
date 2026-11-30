@@ -18,15 +18,25 @@ validation=source[start:end]
 start=source.index("static bool privateResolveDecisionAuthority(")
 end=source.index("static bool privateCheckRoster(",start)
 validation+=source[start:end]
+start=source.index("static constexpr int PRIVATE_HISTORY_WORDS=")
+end=source.index("static UnsignedInt privateCheckpointMetadata",start)
+validation+=source[start:end]
+start=source.index("static UnsignedInt *privateHistoryRow(")
+end=source.index("static bool privateHistoryDigest(",start)
+validation+=source[start:end]
+start=source.index("static bool privateValidateHistory(")
+end=source.index("static bool privateReplayLiveCheckpoint(",start)
+validation+=source[start:end]
 program=r"""
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 using UnsignedInt=std::uint32_t;
-static constexpr int MAX_SLOTS=8,RECOVERY_MAGIC=42,RECOVERY_PROTOCOL=5;
-enum PrivateRecoveryChoice { PRIVATE_RETRY, PRIVATE_KICK, PRIVATE_ABORT };
+static constexpr int MAX_SLOTS=8,RECOVERY_MAGIC=42,RECOVERY_PROTOCOL=6;
+enum PrivateRecoveryChoice { PRIVATE_RETRY, PRIVATE_KICK, PRIVATE_ABORT, PRIVATE_ROLLBACK };
 struct PrivateLanRecoveryConfig {
-    int humanCount=0,coordinatorSlot=0;
+    int humanCount=0,coordinatorSlot=0,localSlot=0;
     UnsignedInt peerIPs[8]={};
 };
 static UnsignedInt privateRosterMask(const PrivateLanRecoveryConfig &cfg){
@@ -72,6 +82,12 @@ int main()
             if(!privateValidateDecision(cfg,81,abortChoice)||!privateResolveDecisionAuthority(table,aborted,abortChoice))return 2;
             abortChoice[7]=slots[0];if(privateValidateDecision(cfg,81,abortChoice))return 3;
             decisionCases+=2;
+            UnsignedInt rollbackChoice[8]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,81,PRIVATE_ROLLBACK,MAX_SLOTS,roster,roster,MAX_SLOTS};
+            auto rolled=actual;
+            bool canRollback=privateValidateDecision(cfg,81,rollbackChoice)&&privateResolveDecisionAuthority(table,rolled,rollbackChoice);
+            if(canRollback!=(n>=3 && expected<0))return 7;
+            rollbackChoice[7]=slots[0];if(privateValidateDecision(cfg,81,rollbackChoice))return 8;
+            decisionCases+=2;
             for(int donor=-1;donor<=8;++donor){
                 int index=-1,groupCount=0;
                 for(int i=0;i<n;++i)if(slots[i]==donor){index=i;break;}
@@ -102,6 +118,42 @@ int main()
             ++cases;
         }
     }
+    unsigned historyCases=0;
+    for(unsigned mask=1;mask<256;++mask){
+        PrivateLanRecoveryConfig cfg;
+        cfg.localSlot=-1;
+        int last=-1;
+        for(int i=0;i<8;++i)if(mask&(1u<<i)){
+            if(cfg.localSlot<0)cfg.localSlot=i;
+            cfg.peerIPs[i]=i+1;++cfg.humanCount;last=i;
+        }
+        if(cfg.humanCount<2)continue;
+        UnsignedInt history[PRIVATE_HISTORY_TABLE_WORDS]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,200,mask};
+        UnsignedInt row[PRIVATE_HISTORY_WORDS]={100,123,456,7,mask,1,2,3,4,5,6,7,8};
+        for(int i=0;i<8;++i)if(mask&(1u<<i))memcpy(privateHistoryRow(history,i),row,sizeof(row));
+        if(!privateHistoryUnanimous(history) || !privateValidateHistory(cfg,200,history,row))return 9;
+        ++historyCases;
+        for(int k=0;k<PRIVATE_HISTORY_WORDS;++k){
+            auto victim=privateHistoryRow(history,last);
+            victim[k]^=1;
+            if(privateHistoryUnanimous(history))return 10;
+            victim[k]^=1;
+            ++historyCases;
+        }
+        memset(privateHistoryRow(history,last),0,sizeof(row));
+        if(privateHistoryUnanimous(history)||!privateValidateHistory(cfg,200,history,row))return 11;
+        ++historyCases;
+        memcpy(privateHistoryRow(history,last),row,sizeof(row));
+        privateHistoryRow(history,last)[0]=200;
+        if(privateValidateHistory(cfg,200,history,row))return 12;
+        ++historyCases;
+        memcpy(privateHistoryRow(history,last),row,sizeof(row));
+        auto local=privateHistoryRow(history,cfg.localSlot);
+        local[5]^=1;
+        if(privateValidateHistory(cfg,200,history,row))return 13;
+        ++historyCases;
+    }
+    std::printf("PRIVATE_HISTORY_VALIDATION_PASS cases=%u\n",historyCases);
     std::printf("MAJORITY_SELECTION_EXHAUSTIVE_PASS cases=%u\n",cases);
     std::printf("MANUAL_AUTHORITY_EXHAUSTIVE_PASS groups=%u decisions=%u\n",manualCases,decisionCases);
     return 0;

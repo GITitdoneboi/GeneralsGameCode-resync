@@ -27,6 +27,7 @@
 // Author: Michael S. Booth, April 2001
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+extern bool privateFinalizeLiveCommandJournal(UnsignedInt target);
 
 #include "Common/ActionManager.h"
 #include "Common/AudioAffect.h"
@@ -1054,7 +1055,7 @@ static bool privateRecoveryPumpWait=false;
 static int privateLastKickedSlot=-1;
 static UnsignedInt privateLastKickFrame=0;
 const UnsignedInt RECOVERY_MAGIC = 0x5253594e; // RSYN
-const UnsignedInt RECOVERY_PROTOCOL = 5;
+const UnsignedInt RECOVERY_PROTOCOL = 6;
 const UnsignedInt RECOVERY_LIMIT = 64u * 1024u * 1024u;
 struct ResyncSocket
 {
@@ -1269,9 +1270,14 @@ static bool resyncConnect(ResyncSocket &peer, bool host, unsigned short port,
         while (GetTickCount() - start < (config ? 15000u : 60000u));
         if (peer.value == INVALID_SOCKET) return false;
     }
-    DWORD timeout = 15000;
-    return !setsockopt(peer.value, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout)) &&
-           !setsockopt(peer.value, SOL_SOCKET, SO_SNDTIMEO, (const char*)&timeout, sizeof(timeout));
+    // Clients may wait while the coordinator authenticates up to seven peers
+    // sequentially. Keep sends bounded and disable Nagle for small signed records.
+    DWORD timeout = config ? 60000 : 15000;
+    DWORD sendTimeout=15000;
+    BOOL noDelay=TRUE;
+    return (!config || !setsockopt(peer.value,IPPROTO_TCP,TCP_NODELAY,(const char*)&noDelay,sizeof(noDelay))) &&
+           !setsockopt(peer.value, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout)) &&
+           !setsockopt(peer.value, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sendTimeout, sizeof(sendTimeout));
 }
 
 // Authentication and the host choice retain their short separate timeouts.
@@ -1365,7 +1371,7 @@ static bool transferPrivateDiagnostic(SOCKET sock,ResyncAuth &auth,std::string &
     return true;
 }
 
-enum PrivateRecoveryChoice : UnsignedInt { PRIVATE_RETRY=0, PRIVATE_KICK=1, PRIVATE_ABORT=2 };
+enum PrivateRecoveryChoice : UnsignedInt { PRIVATE_RETRY=0, PRIVATE_KICK=1, PRIVATE_ABORT=2, PRIVATE_ROLLBACK=3 };
 static UnsignedInt privateRosterMask(const PrivateLanRecoveryConfig &cfg)
 {
     UnsignedInt mask=0;
@@ -1488,11 +1494,102 @@ static bool privateWriteReceivedSnapshot(const std::vector<unsigned char> &data,
     return fclose(file)==0 && ok;
 }
 
+// Regression-only eligibility: no automatic historical rollback is enabled
+// in an ordinary game yet. Each authenticated row binds the checkpoint and
+// exact executed journal to the current roster and detector boundary.
+static constexpr int PRIVATE_HISTORY_WORDS=13;
+static constexpr int PRIVATE_HISTORY_TABLE_WORDS=4+MAX_SLOTS*PRIVATE_HISTORY_WORDS;
+static UnsignedInt privateCheckpointMetadata[5]={};
+static UnsignedInt *privateHistoryRow(UnsignedInt *table,int slot){return table+4+slot*PRIVATE_HISTORY_WORDS;}
+static const UnsignedInt *privateHistoryRow(const UnsignedInt *table,int slot){return table+4+slot*PRIVATE_HISTORY_WORDS;}
+static bool privateHistoryNonzero(const UnsignedInt *row,int count)
+{
+    for(int i=0;i<count;++i)if(row[i])return true;
+    return false;
+}
+static bool privateHistoryDigest(const AsciiString &path,UnsignedInt *result)
+{
+    FILE *file=fopen(path.str(),"rb");
+    if(!file)return false;
+    if(fseek(file,0,SEEK_END)){fclose(file);return false;}
+    const long length=ftell(file);
+    if(length<16 || length>4194320 || fseek(file,0,SEEK_SET)){fclose(file);return false;}
+    std::vector<unsigned char> data((size_t)length);
+    bool ok=fread(data.data(),1,data.size(),file)==data.size();
+    fclose(file);
+    BCRYPT_ALG_HANDLE alg=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;
+    DWORD lengthObject=0,returned=0;
+    if(ok)ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)==0;
+    if(ok)ok=BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,(PUCHAR)&lengthObject,sizeof(lengthObject),&returned,0)==0 && lengthObject && lengthObject<65536;
+    std::vector<unsigned char> object(ok?lengthObject:0);
+    if(ok)ok=BCryptCreateHash(alg,&hash,object.data(),lengthObject,nullptr,0,0)==0;
+    if(ok)ok=BCryptHashData(hash,data.data(),(ULONG)data.size(),0)==0 &&
+             BCryptFinishHash(hash,(PUCHAR)result,32,0)==0;
+    if(hash)BCryptDestroyHash(hash);
+    if(alg)BCryptCloseAlgorithmProvider(alg,0);
+    return ok;
+}
+static bool privateHistoryRecordWire(SOCKET sock,ResyncAuth &auth,UnsignedInt *record,bool send)
+{
+    return resyncWords(sock,record,PRIVATE_HISTORY_WORDS,send) &&
+           auth.tag(sock,12,record,PRIVATE_HISTORY_WORDS,nullptr,0,send);
+}
+static bool privateHistoryTableWire(SOCKET sock,ResyncAuth &auth,UnsignedInt *table,bool send)
+{
+    return resyncWords(sock,table,PRIVATE_HISTORY_TABLE_WORDS,send) &&
+           auth.tag(sock,13,table,PRIVATE_HISTORY_TABLE_WORDS,nullptr,0,send);
+}
+static void privateLocalHistory(const PrivateLanRecoveryConfig &cfg,UnsignedInt target,UnsignedInt *row)
+{
+    memset(row,0,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt));
+    const UnsignedInt roster=privateRosterMask(cfg);
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0) ||
+       !privateCheckpointMetadata[0] || privateCheckpointMetadata[0]>=target ||
+       target-privateCheckpointMetadata[0]>10000 || privateCheckpointMetadata[4]!=roster ||
+       !privateFinalizeLiveCommandJournal(target))return;
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-command-journal.bin");
+    if(!privateHistoryDigest(path,row+5)){memset(row,0,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt));return;}
+    memcpy(row,privateCheckpointMetadata,sizeof(privateCheckpointMetadata));
+    // Regression-only disagreement injection checks that an ineligible
+    // history falls back BEFORE a destructive restore, not after it.
+    char fault[16]={};
+    GetEnvironmentVariableA("GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT",fault,sizeof(fault));
+    if(*fault && atoi(fault)==cfg.localSlot)row[5]^=1;
+}
+static bool privateValidateHistory(const PrivateLanRecoveryConfig &cfg,UnsignedInt target,const UnsignedInt *table,const UnsignedInt *local)
+{
+    const UnsignedInt roster=privateRosterMask(cfg);
+    if(table[0]!=RECOVERY_MAGIC || table[1]!=RECOVERY_PROTOCOL || table[2]!=target || table[3]!=roster ||
+       memcmp(privateHistoryRow(table,cfg.localSlot),local,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt)))return false;
+    for(int n=0;n<MAX_SLOTS;++n){
+        const UnsignedInt *row=privateHistoryRow(table,n);
+        if(!privateHistoryNonzero(row,PRIVATE_HISTORY_WORDS))continue;
+        if(!(roster&(1u<<n)) || !row[0] || row[0]>=target || target-row[0]>10000 ||
+           !row[3] || row[4]!=roster || !privateHistoryNonzero(row+5,8))return false;
+    }
+    return true;
+}
+static bool privateHistoryUnanimous(const UnsignedInt *table)
+{
+    const UnsignedInt *reference=nullptr;
+    for(int n=0;n<MAX_SLOTS;++n)if(table[3]&(1u<<n)){
+        const auto *row=privateHistoryRow(table,n);
+        if(!row[0])return false;
+        if(!reference)reference=row;
+        else if(memcmp(reference,row,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt)))return false;
+    }
+    return reference!=nullptr;
+}
+static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,const UnsignedInt *row,UnsignedInt *result);
 static bool privateValidateDecision(const PrivateLanRecoveryConfig &cfg,UnsignedInt frame,const UnsignedInt *choice)
 {
     const UnsignedInt roster=privateRosterMask(cfg);
     if(choice[0]!=RECOVERY_MAGIC || choice[1]!=RECOVERY_PROTOCOL || choice[2]!=frame ||
-       choice[3]>PRIVATE_ABORT || choice[5]!=roster)return false;
+       choice[3]>PRIVATE_ROLLBACK || choice[5]!=roster)return false;
+    if(choice[3]==PRIVATE_ROLLBACK){
+        return cfg.humanCount>=3 && choice[4]==MAX_SLOTS && choice[6]==roster && choice[7]==MAX_SLOTS;
+    }
     if(choice[3]==PRIVATE_ABORT){
         if(choice[7]!=MAX_SLOTS)return false;
     }else if(choice[7]>=MAX_SLOTS || !(roster&(1u<<choice[7])) || choice[7]==choice[4])return false;
@@ -1508,6 +1605,7 @@ static bool privateDecisionWire(SOCKET sock,ResyncAuth &auth,UnsignedInt *choice
 static bool privateResolveDecisionAuthority(const UnsignedInt *table,PrivateAuthority &authority,const UnsignedInt *choice)
 {
     if(choice[3]==PRIVATE_ABORT)return true;
+    if(choice[3]==PRIVATE_ROLLBACK)return authority.donor<0;
     if(authority.donor<0){
         if(choice[3]!=PRIVATE_RETRY)return false;
         authority=privateManualAuthority(table,(int)choice[7]);
@@ -1665,7 +1763,9 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
             if(n!=cfg.localSlot && cfg.peerIPs[n] && cfg.peerIPs[n]==ntohl(from.sin_addr.s_addr)) {slot=n; break;}
         if(slot<0 || slot==cfg.localSlot || peers[slot].value!=INVALID_SOCKET) continue;
         DWORD timeout=15000;
-        if(setsockopt(incoming.value,SOL_SOCKET,SO_RCVTIMEO,(char*)&timeout,sizeof(timeout)) ||
+        BOOL noDelay=TRUE;
+        if(setsockopt(incoming.value,IPPROTO_TCP,TCP_NODELAY,(const char*)&noDelay,sizeof(noDelay)) ||
+           setsockopt(incoming.value,SOL_SOCKET,SO_RCVTIMEO,(char*)&timeout,sizeof(timeout)) ||
            setsockopt(incoming.value,SOL_SOCKET,SO_SNDTIMEO,(char*)&timeout,sizeof(timeout))) return false;
         peers[slot].value=incoming.value; incoming.value=INVALID_SOCKET;
         ++accepted;
@@ -1679,6 +1779,8 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     UnsignedInt table[PRIVATE_VOTE_WORDS]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,roster};
     UnsignedInt *hostVote=privateVote(table,cfg.localSlot);
     hostVote[0]=crc;hostVote[1]=rng;hostVote[2]=(UnsignedInt)TheGameLogic->getObjectIDCounter();
+    UnsignedInt history[PRIVATE_HISTORY_TABLE_WORDS]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,roster};
+    privateLocalHistory(cfg,frame,privateHistoryRow(history,cfg.localSlot));
     std::string diagnostic;
     for(int n=0;n<MAX_SLOTS;++n)
     {
@@ -1689,13 +1791,15 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
            !auth[n].tag(peers[n].value,1,request,8,nullptr,0,false) ||
            request[0]!=RECOVERY_MAGIC || request[1]!=RECOVERY_PROTOCOL || request[2]!=frame) return false;
         fprintf(log,"LIVE_MISMATCH_CONFIRMED slot=%d peer_crc=%08X peer_rng=%08X\n",n,request[5],request[6]); fflush(log);
-        if(!transferStateDiagnostic(peers[n].value,auth[n],states[n],false))return false;
+        if(!transferStateDiagnostic(peers[n].value,auth[n],states[n],false) ||
+           !privateHistoryRecordWire(peers[n].value,auth[n],privateHistoryRow(history,n),false))return false;
         UnsignedInt *vote=privateVote(table,n);
         vote[0]=request[5];vote[1]=request[6];vote[2]=request[7];
 
     }
     fprintf(log,"PRIVATE_LAN_ALL_AUTHENTICATED peers=%d\n",accepted); fflush(log);
-    if(!privateValidateVotes(cfg,frame,table,crc,rng,hostVote[2]))return false;
+    if(!privateValidateVotes(cfg,frame,table,crc,rng,hostVote[2]) ||
+       !privateValidateHistory(cfg,frame,history,privateHistoryRow(history,cfg.localSlot)))return false;
     PrivateAuthority authority=privateSelectAuthority(table,cfg.humanCount);
     privateLogAuthority(log,authority,cfg.humanCount);
     const int soleOutlier=authority.outlier;
@@ -1724,18 +1828,24 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
                       cfg.peerIPs[soleOutlier]==privatePreviousOutlierIP && roster==privatePreviousRoster;
     if(repeat)diagnostic+=soleOutlier==cfg.localSlot?"Repeated host outlier. Choose retry or end.\n":"Repeated sole outlier. Coordinator will choose remove, retry or end.\n";
     else if(rapid)diagnostic+="Rapid repeated mismatch without a confirmed recurring sole outlier. Ending match safely.\n";
+    const bool manual=authority.donor<0;
+    const bool rollback=manual && !rapid && privateHistoryUnanimous(history);
+    if(rollback)diagnostic="No strict majority. All peers agree on a historical checkpoint and command history; attempting rollback.\n";
+    else if(manual && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0))diagnostic+="Historical checkpoint unavailable or not unanimous; manual selection remains available.\n";
     showPrivateDiagnostic(log,diagnostic);
     for(int n=0;n<MAX_SLOTS;++n)
-        if(peers[n].value!=INVALID_SOCKET && (!privateVoteWire(peers[n].value,auth[n],table,true) || !transferPrivateDiagnostic(peers[n].value,auth[n],diagnostic,true)))return false;
+        if(peers[n].value!=INVALID_SOCKET && (!privateVoteWire(peers[n].value,auth[n],table,true) ||
+           !privateHistoryTableWire(peers[n].value,auth[n],history,true) || !transferPrivateDiagnostic(peers[n].value,auth[n],diagnostic,true))){
+            fprintf(log,"PRIVATE_LAN_CONSENSUS_SEND_FAILED slot=%d wsa=%d\n",n,WSAGetLastError());fflush(log);return false;
+        }
 
-    const bool manual=authority.donor<0;
     int donor=authority.donor;
-    if(manual && !rapid)donor=privateChooseTieAuthority(table);
-    const PrivateRecoveryChoice action=donor<0?PRIVATE_ABORT:(repeat?privateHostChoice(soleOutlier,cfg.localSlot):(rapid?PRIVATE_ABORT:PRIVATE_RETRY));
+    if(manual && !rapid && !rollback)donor=privateChooseTieAuthority(table);
+    const PrivateRecoveryChoice action=rollback?PRIVATE_ROLLBACK:donor<0?PRIVATE_ABORT:(repeat?privateHostChoice(soleOutlier,cfg.localSlot):(rapid?PRIVATE_ABORT:PRIVATE_RETRY));
     const int kicked=action==PRIVATE_KICK?soleOutlier:-1;
     UnsignedInt choice[8]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,action,
                           kicked>0?(UnsignedInt)kicked:MAX_SLOTS,roster,kicked>0?roster&~(1u<<kicked):roster,
-                          action==PRIVATE_ABORT?MAX_SLOTS:(UnsignedInt)donor};
+                          (action==PRIVATE_ABORT || action==PRIVATE_ROLLBACK)?MAX_SLOTS:(UnsignedInt)donor};
     if(!privateValidateDecision(cfg,frame,choice) || !privateResolveDecisionAuthority(table,authority,choice))return false;
     fprintf(log,"PRIVATE_LAN_DECISION action=%u target=%d old_mask=%02X new_mask=%02X frame=%u\n",action,kicked,choice[5],choice[6],frame);fflush(log);
     for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET)
@@ -1747,6 +1857,22 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET)
         if(!privateDecisionWire(peers[n].value,auth[n],choice,9,true))return false;
     if(action==PRIVATE_ABORT)return false;
+    if(action==PRIVATE_ROLLBACK){
+        for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET && !privateSetRestoreTimeout(peers[n].value))return false;
+        UnsignedInt result[7]={};
+        if(!rollback || !privateReplayLiveCheckpoint(log,cfg,frame,privateHistoryRow(history,cfg.localSlot),result))return false;
+        for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET){
+            UnsignedInt ack[7]={};
+            if(!resyncWords(peers[n].value,ack,7,false) || !auth[n].tag(peers[n].value,14,ack,7,nullptr,0,false) ||
+               memcmp(ack,result,sizeof(result)))return false;
+        }
+        fprintf(log,"PRIVATE_LAN_ROLLBACK_ALL_READY peers=%d frame=%u crc=%08X rng=%08X counter=%u\n",accepted,frame,result[3],result[4],result[5]);fflush(log);
+        for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET)
+            if(!resyncWords(peers[n].value,result,7,true)||!auth[n].tag(peers[n].value,15,result,7,nullptr,0,true))return false;
+        privatePreviousOutlier=-1;privatePreviousOutlierIP=0;privatePreviousRoster=roster;
+        fprintf(log,"LIVE_HOST_RESUME frame=%u crc=%08X rng=%08X\n",frame,result[3],result[4]);fflush(log);
+        return true;
+    }
     if(manual)privateLogManualAuthority(log,authority,cfg.humanCount);
     if(kicked>0){peers[kicked].close();--accepted;}
     for(int n=0;n<MAX_SLOTS;++n)
@@ -1961,8 +2087,14 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     UnsignedInt selectedCRC=0,selectedRNG=0,selectedCounter=0;
     if(privateMode){
         PrivateStateDiagnostic state;state.collect();
-        if(!transferStateDiagnostic(peer.value,auth,state,true))return false;
-        if(!privateVoteWire(peer.value,auth,table,false) || !privateValidateVotes(cfg,frame,table,badCRC,badRNG,localCounter))return false;
+        UnsignedInt localHistory[PRIVATE_HISTORY_WORDS]={},history[PRIVATE_HISTORY_TABLE_WORDS]={};
+        privateLocalHistory(cfg,frame,localHistory);
+        if(!transferStateDiagnostic(peer.value,auth,state,true) ||
+           !privateHistoryRecordWire(peer.value,auth,localHistory,true))return false;
+        if(!privateVoteWire(peer.value,auth,table,false) || !privateValidateVotes(cfg,frame,table,badCRC,badRNG,localCounter) ||
+           !privateHistoryTableWire(peer.value,auth,history,false) || !privateValidateHistory(cfg,frame,history,localHistory)){
+            fprintf(log,"PRIVATE_LAN_CONSENSUS_RECEIVE_FAILED wsa=%d\n",WSAGetLastError());fflush(log);return false;
+        }
         authority=privateSelectAuthority(table,cfg.humanCount);
         privateLogAuthority(log,authority,cfg.humanCount);
         const bool manual=authority.donor<0;
@@ -1975,7 +2107,8 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         if(setsockopt(peer.value,SOL_SOCKET,SO_RCVTIMEO,(const char*)&wait,sizeof(wait)))return false;
         UnsignedInt choice[8]={};
         if(!privateDecisionWire(peer.value,auth,choice,7,false) || !privateValidateDecision(cfg,frame,choice) ||
-            !privateResolveDecisionAuthority(table,authority,choice))return false;
+            !privateResolveDecisionAuthority(table,authority,choice) ||
+            (choice[3]==PRIVATE_ROLLBACK && !privateHistoryUnanimous(history)))return false;
         wait=15000;
         if(setsockopt(peer.value,SOL_SOCKET,SO_RCVTIMEO,(const char*)&wait,sizeof(wait)))return false;
         if(!privateDecisionWire(peer.value,auth,choice,8,true))return false;
@@ -1983,6 +2116,15 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         if(!privateDecisionWire(peer.value,auth,commit,9,false) || memcmp(commit,choice,sizeof(commit)))return false;
         survivorMask=choice[6];
         if(choice[3]==PRIVATE_ABORT)return false;
+        if(choice[3]==PRIVATE_ROLLBACK){
+            UnsignedInt result[7]={},released[7]={};
+            if(!privateSetRestoreTimeout(peer.value) || !privateReplayLiveCheckpoint(log,cfg,frame,localHistory,result) ||
+               !resyncWords(peer.value,result,7,true) || !auth.tag(peer.value,14,result,7,nullptr,0,true) ||
+               !resyncWords(peer.value,released,7,false) || !auth.tag(peer.value,15,released,7,nullptr,0,false) ||
+               memcmp(result,released,sizeof(result)))return false;
+            fprintf(log,"LIVE_CLIENT_RESUME frame=%u crc=%08X rng=%08X\n",frame,result[3],result[4]);fflush(log);
+            return true;
+        }
         if(manual)privateLogManualAuthority(log,authority,cfg.humanCount);
         const UnsignedInt *selected=privateVote(table,authority.donor);
         selectedCRC=selected[0];selectedRNG=selected[1];selectedCounter=selected[2];
@@ -2444,6 +2586,12 @@ static void privateCheckpointCaptureProbe()
             pass=privateCreateSnapshot(log,"resync-periodic.sav",frame,crc,rng,counter,path,data,header);
         }catch(...){pass=false;}
     }
+    if(pass && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)){
+        UnsignedInt roster=0;
+        for(int i=0;i<MAX_SLOTS;++i)if(TheNetwork->isPlayerConnected(i))roster|=1u<<i;
+        const UnsignedInt metadata[5]={frame,crc,rng,counter,roster};
+        memcpy(privateCheckpointMetadata,metadata,sizeof(metadata));
+    }
     fprintf(log,"CHECKPOINT_CAPTURE_%s frame=%u crc=%08X rng=%08X counter=%u elapsed_ms=%lu\n",
         pass?"PASS":"FAILED",frame,crc,rng,counter,(unsigned long)(GetTickCount()-start));
     fclose(log);
@@ -2562,6 +2710,104 @@ static bool privateReplayAppendFrame(FILE *journal,UnsignedInt frame,UnsignedInt
     }
     return pos==words.size();
 }
+// The regression-only live fixture preserves the transport and original
+// pending local messages. It never propagates any message generated by replay.
+namespace {
+static bool privateReplayLiveCheckpoint(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,const UnsignedInt *row,UnsignedInt *result)
+{
+    if(!row[0] || row[0]>=target || target-row[0]>10000 || row[4]!=privateRosterMask(cfg) ||
+       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0))return false;
+    AsciiString journalPath=TheGlobalData->getPath_UserData();journalPath.concat("private-command-journal.bin");
+    UnsignedInt digest[8]={};
+    if(!privateHistoryDigest(journalPath,digest) || memcmp(digest,row+5,sizeof(digest)))return false;
+    FILE *journal=fopen(journalPath.str(),"rb");
+    UnsignedInt head[4]={};
+    bool ok=journal && fread(head,sizeof(UnsignedInt),4,journal)==4 &&
+        head[0]==0x4a524e31 && head[1]==1 && head[2]==row[0] && head[3]==target;
+    if(!ok){if(journal)fclose(journal);return false;}
+    NetworkInterface *originalNetwork=TheNetwork;
+    MessageStream *originalStream=TheMessageStream;
+    const auto originalSlot=TheNetwork->getLocalPlayerID();
+    const int originalPlayer=ThePlayerList->getLocalPlayer()->getPlayerIndex();
+    const DWORD began=GetTickCount();
+    fprintf(log,"PRIVATE_LAN_ROLLBACK_BEGIN checkpoint=%u target=%u roster=%02X\n",row[0],target,row[4]);fflush(log);
+    // Detach unprocessed local events, keeping ordinary player input intact.
+    // Old CRCs are deliberately discarded; they describe the divergent world.
+    std::vector<GameMessage*> pending;
+    while(auto *msg=originalStream->getFirstMessage()){
+        originalStream->removeMessage(msg);msg->friend_setNext(nullptr);msg->friend_setPrev(nullptr);
+        if(msg->getType()==GameMessage::MSG_LOGIC_CRC || msg->getType()==GameMessage::MSG_LOGIC_CRC_PLAYBACK)deleteInstance(msg);
+        else pending.push_back(msg);
+    }
+    UnsignedInt words=0,commands=0,frames=0;
+    {
+        struct ReplayScope { ReplayScope(){privateHistoricalReplay=true;} ~ReplayScope(){privateHistoricalReplay=false;} } replayScope;
+        try{
+            AsciiString name("resync-periodic.sav");
+            AsciiString path=TheGameState->getSaveGamePathForRead(name);
+            AvailableGameInfo info;info.filename=path;info.next=nullptr;info.prev=nullptr;
+            TheGameState->getSaveGameInfoFromFile(path,&info.saveGameInfo);
+            SaveCode loaded;
+            {
+                struct LoadScope {
+                    LoadScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1");SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
+                    ~LoadScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
+                } loadScope;
+                loaded=TheGameState->loadGame(info);
+            }
+            ok=loaded==SC_OK && TheNetwork==originalNetwork && TheMessageStream==originalStream &&
+               TheNetwork->getLocalPlayerID()==originalSlot &&
+               ThePlayerList->getLocalPlayer()->getPlayerIndex()==originalPlayer;
+            if(ok){
+                auto state=privateHistoricalState();
+                ok=state.frame==row[0] && state.crc==row[1] && state.rng==row[2] && state.counter==row[3];
+            }
+            if(!ok)fprintf(log,"PRIVATE_LAN_ROLLBACK_LOAD_FAILED code=%d\n",(int)loaded);
+            for(UnsignedInt f=row[0];ok && f<target;++f){
+                if(TheNetwork!=originalNetwork || TheMessageStream!=originalStream || TheGameLogic->getFrame()!=f ||
+                   !privateReplayAppendFrame(journal,f,words,commands)){ok=false;break;}
+                TheGameLogic->preUpdate();
+                TheFramePacer->setTimeFrozen(TheGameEngine->isTimeFrozen());
+                TheFramePacer->setGameHalted(TheGameEngine->isGameHalted());
+                TheGameLogic->UPDATE();
+                if(!TheFramePacer->isTimeFrozen())TheGameClient->step();
+                ok=TheGameLogic->getFrame()==f+1;
+                if(ok)++frames;
+                // Prevent large replay-generated client queues. No message is sent.
+                if(TheMessageStream==originalStream)while(auto *msg=originalStream->getFirstMessage()){
+                    originalStream->removeMessage(msg);msg->friend_setNext(nullptr);msg->friend_setPrev(nullptr);deleteInstance(msg);
+                }
+            }
+            ok=ok && fgetc(journal)==EOF && feof(journal) && TheNetwork==originalNetwork &&
+               TheMessageStream==originalStream && TheNetwork->getLocalPlayerID()==originalSlot &&
+               ThePlayerList->getLocalPlayer()->getPlayerIndex()==originalPlayer &&
+               frames==target-row[0] && privateCheckRoster(row[4]);
+        }catch(...){ok=false;fprintf(log,"PRIVATE_LAN_ROLLBACK_EXCEPTION\n");}
+    }
+    if(fclose(journal)!=0)ok=false;
+    if(TheMessageStream==originalStream){
+        while(auto *msg=originalStream->getFirstMessage()){
+            originalStream->removeMessage(msg);msg->friend_setNext(nullptr);msg->friend_setPrev(nullptr);deleteInstance(msg);
+        }
+        for(auto *msg:pending){
+            if(ok)static_cast<GameMessageList*>(originalStream)->appendMessage(msg);
+            else deleteInstance(msg);
+        }
+    }else for(auto *msg:pending)deleteInstance(msg);
+    if(!ok){
+        fprintf(log,"PRIVATE_LAN_ROLLBACK_LOCAL_FAILED frames=%u commands=%u\n",frames,commands);fflush(log);return false;
+    }
+    auto state=privateHistoricalState();
+    const UnsignedInt values[7]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,target,state.crc,state.rng,state.counter,row[4]};
+    memcpy(result,values,sizeof(values));
+    fprintf(log,"PRIVATE_LAN_ROLLBACK_LOCAL_READY checkpoint=%u target=%u frames=%u commands=%u crc=%08X rng=%08X counter=%u elapsed_ms=%lu\n",
+            row[0],target,frames,commands,state.crc,state.rng,state.counter,(unsigned long)(GetTickCount()-began));fflush(log);
+    return true;
+}
+
+} // anonymous recovery namespace
+
 static bool privateHistoricalReplayProbe()
 {
     static const bool enabled=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REPLAY_PROBE",nullptr,0)!=0 &&

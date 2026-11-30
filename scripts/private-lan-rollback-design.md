@@ -60,3 +60,26 @@ The headless ReplayProbe fixture records CRC/RNG/next-object-ID at every outside
     & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 3 -LateToken -Seed 12345 -CaptureFrame 300 -Frame 900 -Journal -ReplayProbe -TimeoutSeconds 480
 
 Next: authenticated historical-state eligibility and online replay result agreement at a native mismatch. No claim of restored lockstep continuity until after the all-peer barrier and post-resume frames are tested.
+
+## Experimental live rollback (protocol 6; regression-only)
+
+The native mismatch detector freezes the real match at T. Each peer finalizes its ordered journal for [C,T), then supplies an authenticated record of checkpoint C, outside-update CRC, RNG, object ID, roster and SHA-256 of the journal. The coordinator distributes the entire authenticated table; each peer verifies its own entry and the roster. A strict majority still takes the normal snapshot route. A tie with unanimous history can choose action 3 (replay); a tie with missing or conflicting history uses the existing manual choice/abort route. A rapid repeat still fails closed. The two-player lobby-host fallback remains unchanged.
+
+On committed replay, each peer loads its own C snapshot, preserves the original network and local player identity, executes only the recorded frames without resending executed messages, and discards obsolete CRCs and replay-generated messages. The coordinator compares the signed target frame/CRC/RNG/object-ID/roster tuples and sends a signed release only after every participant is ready. A destructive replay failure aborts rather than attempting a second unverified restore. Agreement is not proof that a checkpoint or command is bug-free.
+
+Initial protocol-6 headless tests:
+- 4 clients, 2-2 split, C=120/T=315: 195 replayed frames; all peers continued another 301 identical frames.
+- 4 clients + 4 brutal AI, C=300/T=906: 606 replayed frames with actual selection/movement commands; 301 identical resumed frames.
+- 6 clients, 3-3 split, C=120/T=308: 188 replayed frames; 301 identical resumed frames.
+- An altered journal hash from slot 2 prevents historical rollback and allows manual donor slot 2, with 301 identical resumed frames.
+- Ordinary 2-player fallback, 3-player majority (original host outlier), and ordinary manual 4-player tie all pass.
+- The first 8-client split failed before a replay decision; the coordinator authenticated the peers but a participant timed out waiting for the collective table. The next build enables TCP_NODELAY for private recovery sockets and provides a bounded 60-second client receive wait during the sequential consensus stage (15-second host receive and send timeout preserved). The actual restore timeout remains separate.
+- The timing-adjusted build (SHA256 7A4EFE53478AE2E4A222091CFF9CEEF3C789708FA39EA6E43B0DE39DAD4E68A0) passed a full 8-client 4-4 split, C=120/T=317: 197 replayed frames, 2 real commands, all 7 remote ready acknowledgements, no donor snapshot and no kick, 31.766 seconds end-to-end, 301 matching post-resume frames. Journal SHA256 629E5D2095E28DDD387D2A74EC06C430CE6E046F6F2DE9E77FC51D8F4EB4C828.
+
+Reproduction (requires experimental build, staged runtime and game data):
+
+    & scripts/run-private-lan-stress.ps1 -Case rollback-tie-4,rollback-tie-6,rollback-tie-8,rollback-history-disagreement-4,rollback-active-4,rollback-graphical-4
+    & scripts/compare-multi-lan-resync.ps1 -Players 8 -LateToken -Seed 12345 -CaptureFrame 120 -Frame 240 -Journal -LiveRollback -TieFault -FollowFrames 300 -TimeoutSeconds 480
+
+This is still test-gated. In a normal private LAN game action 3 cannot be selected because no regression checkpoint/journal is advertised. Do not release or recommend this binary as an automatic production rollback product. Next: session-scoped bounded checkpoint rotation (preserve the older eligible checkpoint until newer one is unanimously attested), journal lifetime/error handling that does not terminate an otherwise healthy match, UI feedback, repeated recovery and late-game tests, and independent networked PCs.
+- The timing-adjusted binary also passed four actual graphical clients, C=120/T=309, 189 replayed frames and 301 matching post-resume frames. The previous graphical attempt failed in the handshake before replay (while an isolated build was compiling). The successful retest ran without a concurrent build; this is not a multi-machine test or a manual UI review.

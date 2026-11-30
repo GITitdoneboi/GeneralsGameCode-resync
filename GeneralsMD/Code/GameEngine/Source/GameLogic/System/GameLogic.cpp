@@ -2655,14 +2655,35 @@ static bool privateJournalArguments(std::vector<UnsignedInt> &out,const GameMess
     }
     return true;
 }
+struct PrivateJournalCapture {
+    bool finished=false,dynamic=false;
+    FILE *file=nullptr;
+    UnsignedInt start=0,end=0,next=0,total=0,commands=0;
+};
+static PrivateJournalCapture privateJournal;
+// Test-only live rollback freezes the history at the actual detector boundary,
+// not at the earlier deliberately injected fault frame.
+bool privateFinalizeLiveCommandJournal(UnsignedInt target)
+{
+    auto &j=privateJournal;
+    if(!j.dynamic || j.finished || !j.file || j.next!=target || target<=j.start || target-j.start>10000)return false;
+    bool ok=fseek(j.file,3*sizeof(UnsignedInt),SEEK_SET)==0 &&
+            fwrite(&target,sizeof(target),1,j.file)==1;
+    if(fclose(j.file)!=0)ok=false;
+    j.file=nullptr;j.finished=true;j.end=target;
+    fprintf(stderr,"PRIVATE_JOURNAL_%s first=%u through=%u frames=%u commands=%u words=%u\n",
+            ok?"PASS":"FAILED",j.start,target-1,target-j.start,j.commands,j.total);
+    return ok;
+}
 static void privateCaptureCommandJournal(CommandList *list)
 {
     static const bool enabled=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_JOURNAL",nullptr,0)!=0
         && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
     if(!enabled)return;
-    static bool finished=false;
-    static FILE *file=nullptr;
-    static UnsignedInt start=0,end=0,next=0,total=0,commands=0;
+    auto &j=privateJournal;
+    bool &finished=j.finished;
+    FILE *&file=j.file;
+    UnsignedInt &start=j.start,&end=j.end,&next=j.next,&total=j.total,&commands=j.commands;
     if(finished)return;
     if(!TheNetwork || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame())return;
     const UnsignedInt frame=TheGameLogic->getFrame();
@@ -2671,6 +2692,8 @@ static void privateCaptureCommandJournal(CommandList *list)
         GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME",capture,sizeof(capture));
         GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME",fault,sizeof(fault));
         start=(UnsignedInt)strtoul(capture,nullptr,10);end=(UnsignedInt)strtoul(fault,nullptr,10);next=start;
+        j.dynamic=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)!=0;
+        if(j.dynamic)end=start+10000;
         if(start<20 || end<=start || end-start>10000){finished=true;TheGameEngine->setQuitting(TRUE);return;}
     }
     if(frame<start)return;
@@ -2678,7 +2701,7 @@ static void privateCaptureCommandJournal(CommandList *list)
     if(ok && !file){
         AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-command-journal.bin");
         file=fopen(path.str(),"wb");
-        const UnsignedInt header[4]={0x4a524e31,1,start,end};
+        const UnsignedInt header[4]={0x4a524e31,1,start,j.dynamic?0:end};
         ok=file && fwrite(header,sizeof(UnsignedInt),4,file)==4;
     }
     std::vector<UnsignedInt> words;
@@ -2699,6 +2722,7 @@ static void privateCaptureCommandJournal(CommandList *list)
         else{total+=3+(UnsignedInt)words.size();commands+=count;++next;}
     }
     if(!ok || next==end){
+        if(j.dynamic)ok=false; // live candidates exceeding the bounded history are ineligible
         if(file && fclose(file)!=0)ok=false;
         file=nullptr;finished=true;
         fprintf(stderr,"PRIVATE_JOURNAL_%s first=%u through=%u frames=%u commands=%u words=%u\n",
