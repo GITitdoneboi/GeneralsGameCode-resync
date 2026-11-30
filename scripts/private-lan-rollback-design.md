@@ -142,3 +142,15 @@ count differs from the serialized count. The existing ID high-water check
 remains intact. The source-extracted eight-condition guard test passed.
 Full engine frozen-save CRC/RNG verification and fresh live regressions are
 queued; do not mark the deep recovery defect resolved until these succeed.
+
+### Frozen late-game snapshot restoration verified (2026-11-30)
+
+Built isolated executable SHA-256 DEB58D75BD404F552C3B90D71C197D64EB701EC179D8DFA2DFB41BE32A1164A8.
+All three independent clients restored the exact original failing checkpoint
+(frame 27041, snapshot SHA-256 A00CF3202163AC5DD9BC847235A79A5AEA1BF10A4AA019075107FC3197B68CE3).
+Every client reported saved_count=794 actual_count=794, saved next ID 14552
+and in-use next ID 14552, original CRC C6E08272 and RNG ACEBBC9B.
+Run: build/multi-resync-tests/20261130-132631-3-868f935a.
+This verifies exact snapshot restoration, not a full late-game live resume.
+Fresh live regression and a rerun of the exact original 27000-frame
+3-human/5-brutal-AI majority scenario (follow 1800 frames) are queued.
