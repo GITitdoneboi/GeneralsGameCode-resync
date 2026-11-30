@@ -98,3 +98,15 @@ The corresponding modified source is in source.zip; dependencies and build
 configuration are identified by the source repository's build scripts.
 Source: https://github.com/GITitdoneboi/GeneralsGameCode-resync/tree/experimental/auto-lan-session-key
 See LICENSE.md.
+
+Optional mismatch reporting
+--------------------------
+Close the game and open Submit Mismatch Report in PrivateLANRecovery.
+Choose an incident and review the filtered checksums. Export ZIP creates a
+local archive only. Full-state export requires explicit consent and includes
+the original save, recent commands and raw logs, which may contain private
+gameplay/player information. The private submission page opens GitHub in
+your browser; an account with access to the private repository is needed.
+Review the ZIP, attach it to the issue and submit manually. No data is sent
+by the utility and no GitHub credentials are bundled. Correlation hints
+are best-effort fingerprints, not globally unique match IDs.

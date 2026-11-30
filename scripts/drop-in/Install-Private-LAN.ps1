@@ -21,7 +21,7 @@ if(!(Test-Path -LiteralPath (Join-Path $GameDirectory 'INIZH.big') -PathType Lea
 if(Get-Process 'generalszh-private-lan' -ErrorAction SilentlyContinue){throw 'Close the experimental game before installing/updating.'}
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 $sdkFree=($manifest.requiresLegacySdk -is [bool] -and $manifest.requiresLegacySdk -eq $false)
-$files=@('generalszh-private-lan.exe','README.txt','LICENSE.md')
+$files=@('generalszh-private-lan.exe','README.txt','LICENSE.md','Report-Mismatch.ps1')
 if(!$sdkFree){$files+=@('libwinpthread-1.dll','LICENSE-winpthreads.txt')}
 foreach($file in $files){
     $expected=$manifest.files.PSObject.Properties[$file].Value
@@ -92,6 +92,12 @@ try {
     $shortcut.Arguments = '-win -nologo -noshellmap'
     $shortcut.Description = 'Play experimental private LAN recovery'
     $shortcut.Save()
+    $reportShortcut=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $stage 'Submit Mismatch Report.lnk'))
+    $reportShortcut.TargetPath=Join-Path $PSHOME 'powershell.exe'
+    $reportShortcut.Arguments='-NoProfile -STA -ExecutionPolicy Bypass -File "'+(Join-Path $dest 'Report-Mismatch.ps1')+'"'
+    $reportShortcut.WorkingDirectory=$dest
+    $reportShortcut.Description='Preview and export a post-match mismatch report'
+    $reportShortcut.Save()
     if(Test-Path -LiteralPath $dest){
         $backup=$dest+'.backup-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
         Move-Item -LiteralPath $dest -Destination $backup
