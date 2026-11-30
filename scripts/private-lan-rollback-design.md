@@ -115,3 +115,52 @@ The actual decoder was compiled with trapped game-command side effects: 190 unit
 
     python scripts/test-private-lan-journal-preflight.py
     & scripts/run-private-lan-stress.ps1 -Case rollback-corrupt-journal-4,rollback-both-invalid-manual-4
+
+### Root cause of the frozen frame-27041 restore failure
+
+Offline script scripts/audit-private-checkpoint-roster.py verified snapshot SHA-256
+A00CF3202163AC5DD9BC847235A79A5AEA1BF10A4AA019075107FC3197B68CE3:
+GameLogic v12, frame 27041, 143 template entries, exactly 794 unique object IDs
+(1..14551, no IDs >= saved next ID 14552). All names/IDs match the donor's
+authoritative pre-recovery dump.
+
+Quiet restore audit, binary SHA-256 A38204C66EC8A03B2C81ED45C2A7E6022473917167F1149FB20D2F91A672A82F,
+logs build/multi-resync-tests/20261130-132027-3-dc26372c, reproduced all
+six unexpected object creations independently on the three peers. Five
+SupW_AmericaTankAvenger objects and one Lazr_AmericaTankAvenger invoke
+OverlordContain::onObjectCreated -> createPayload() while reconstructing the
+world. Each creates AmericaTankAvengerLaserTurret before saved state is applied.
+The saved roster already contains the real payloads. The resulting 800 objects
+include the six new IDs 14992, 15034, 15076, 15106, 15138, 15184. This accounts
+for the exact saved=14552 in_use_next=15185 rejection.
+
+Correction: suppress OverlordContain payload creation only during an actual
+private snapshot load; ordinary creation and historical replay must still
+create payloads. TransportContain/OpenContain xfer the existing payload flag
+and containment IDs. Also reject a version-12 restore when the actual object
+count differs from the serialized count. The existing ID high-water check
+remains intact. The source-extracted eight-condition guard test passed.
+Full engine frozen-save CRC/RNG verification and fresh live regressions are
+queued; do not mark the deep recovery defect resolved until these succeed.
+
+### Frozen late-game snapshot restoration verified (2026-11-30)
+
+Built isolated executable SHA-256 DEB58D75BD404F552C3B90D71C197D64EB701EC179D8DFA2DFB41BE32A1164A8.
+All three independent clients restored the exact original failing checkpoint
+(frame 27041, snapshot SHA-256 A00CF3202163AC5DD9BC847235A79A5AEA1BF10A4AA019075107FC3197B68CE3).
+Every client reported saved_count=794 actual_count=794, saved next ID 14552
+and in-use next ID 14552, original CRC C6E08272 and RNG ACEBBC9B.
+Run: build/multi-resync-tests/20261130-132631-3-868f935a.
+This verifies exact snapshot restoration, not a full late-game live resume.
+Fresh live regression and a rerun of the exact original 27000-frame
+3-human/5-brutal-AI majority scenario (follow 1800 frames) are queued.
+
+### Post-Avenger-fix live regressions
+
+All 3/3 isolated live regressions passed with exact binary
+DEB58D75BD404F552C3B90D71C197D64EB701EC179D8DFA2DFB41BE32A1164A8:
+four-player and eight-player older checkpoint fallback and normal three-player
+majority recovery. All verified 301 matching frames. Offline roster auditor
+unit matrix also passed 20/20 cases (including bad IDs, template IDs, object
+block lengths, versions, frame, and authoritative dump comparisons).
+Full marathon rerun started 13:29:40 local time (build/avenger-fix-v8-marathon-matrix.log).

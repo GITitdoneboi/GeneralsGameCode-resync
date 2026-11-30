@@ -35,6 +35,7 @@
 // USER INCLUDES //////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/Player.h"
+#include "Common/GameState.h"
 #include "Common/Xfer.h"
 #include "Common/ThingTemplate.h"
 #include "Common/ThingFactory.h"
@@ -106,6 +107,15 @@ OverlordContain::~OverlordContain()
 
 void OverlordContain::onObjectCreated()
 {
+  // Recovery snapshots include portable payload objects (e.g. the Avenger's
+  // laser turret) as independent serialized objects. TransportContain and
+  // OpenContain restore the payload-created flag and saved containment IDs.
+  // Generating a fresh payload here creates an unsaved duplicate with a new ID.
+  // Restrict this to actual private snapshot loads: ordinary creation and
+  // historical command replay must still create legitimate new payloads.
+  if (TheGameState && TheGameState->isInLoadGame() &&
+      GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0))
+    return;
   OverlordContain::createPayload();
 }
 
