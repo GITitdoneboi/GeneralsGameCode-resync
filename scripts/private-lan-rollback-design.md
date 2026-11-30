@@ -115,3 +115,29 @@ The actual decoder was compiled with trapped game-command side effects: 190 unit
 
     python scripts/test-private-lan-journal-preflight.py
     & scripts/run-private-lan-stress.ps1 -Case rollback-corrupt-journal-4,rollback-both-invalid-manual-4
+
+### Protocol 7 integrity matrix (2026-11-30)
+
+Verified executable SHA-256 1BBECED545E704CB1513A52B4C55E5F24AF4D4E4F45C83DB64511D3202B170A8.
+All 9/9 isolated live cases passed (build/integrity-v5-matrix.log):
+
+* corrupted newest snapshot -> older frame 120, 301 matching resumed frames;
+* corrupted newest journal -> older frame 120, 301 matching resumed frames;
+* both histories unusable -> explicit manual authority slot 2, 301 matching frames;
+* real 300/1800 schedule, 4 humans + 4 brutal AI -> checkpoint 2100,
+  target 2210, 301 matching frames, verified journal SHA-256
+  E7AAC1267A2A95F2BF9FBBBAAC4847D6EE1F77C053DFE30C0770377097579450;
+* graphical four-peer older fallback and eight-peer older fallback -> 301
+  matching frames each;
+* remove guest slot 2 or coordinator slot 0 while rollback is in progress:
+  remaining processes do not pass the release barrier or continue corrupted play;
+* fixed checkpoint rollback regression -> checkpoint 120, target 309,
+  301 matching frames, independently verified command journal.
+
+These are same-machine independent-client tests, not cross-machine validation.
+A late-game majority restoration failure at frame 27041 (3 humans + 5 AI)
+remains a blocker: RECOVERY_OBJECT_ID_INVALID saved=14552 in_use_next=15185.
+The frozen authoritative save is preserved for a load-only audit on
+experimental/deep-id-restoration; a real lobby integration test is on
+experimental/gui-live-recovery. Neither has completed validation yet.
+Do not promote this binary to a new release solely on the 9/9 matrix.
