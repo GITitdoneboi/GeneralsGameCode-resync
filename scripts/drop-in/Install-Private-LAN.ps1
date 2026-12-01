@@ -4,6 +4,8 @@ param(
     [ValidateSet('Default','600')][string]$CameraHeight,
     [string]$SdkArchive,[switch]$DownloadSdk,
     [switch]$NoDesktopShortcut,[string]$DesktopShortcutDirectory,
+    [ValidateSet('None','Widescreen')][string]$VisualAddons='Widescreen',
+    [string]$WidescreenArchive,
     [switch]$ElevationChild
 )
 $ErrorActionPreference='Stop'
@@ -15,6 +17,7 @@ function Matches-Hash([string]$File,[string]$Hash){
 }
 . (Join-Path $PSScriptRoot 'Find-ZeroHour.ps1')
 . (Join-Path $PSScriptRoot 'Set-CameraHeight.ps1')
+. (Join-Path $PSScriptRoot 'Set-VisualAddons.ps1')
 $interactive = !$GameDirectory
 function Browse-ZeroHourDirectory {
     Add-Type -AssemblyName System.Windows.Forms
@@ -67,6 +70,16 @@ if($CameraHeight -eq '600'){
     Write-Host 'Camera choice: set GameData.ini MaxCameraHeight to 600.0 (backup existing file).'
 }else{Write-Host 'Camera choice: leave the existing INI unchanged.'}
 if(Get-Process 'generalszh-private-lan' -ErrorAction SilentlyContinue){throw 'Close the experimental game before installing/updating.'}
+if(!$WidescreenArchive -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ZeroHourWidescreen.zip'))){$WidescreenArchive=Join-Path $PSScriptRoot 'ZeroHourWidescreen.zip'}
+if($VisualAddons -eq 'Widescreen'){
+    if(!$WidescreenArchive -and $interactive -and !(Test-Path (Join-Path "$env:USERPROFILE\Downloads" 'ZeroHourWidescreen.zip'))){
+        Write-Host "Download ZeroHourWidescreen.zip from $script:WideUrl (the original ModDB page). Save it in Downloads."
+        Start-Process $script:WideUrl
+        $null=Read-Host 'Press Enter after the download finishes'
+    }
+    $WidescreenArchive=Resolve-VisualZip $WidescreenArchive 'ZeroHourWidescreen.zip' $script:WideHash $script:WideUrl $false
+}
+if($VisualAddons -eq 'Widescreen'){Write-Host 'Widescreen changes UI layouts; use matching widescreen selection on all re-sync peers. Camera height remains separate.'}
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 $sdkFree=($manifest.requiresLegacySdk -is [bool] -and $manifest.requiresLegacySdk -eq $false)
 $files=@('generalszh-private-lan.exe','README.txt','LICENSE.md')
@@ -79,6 +92,39 @@ $dest=Join-Path $GameDirectory 'PrivateLANRecovery'
 $stage=Join-Path $GameDirectory ('.PrivateLANRecovery.install-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 $backup=$null
 $shortcutName='Play Zero Hour - Private LAN.lnk'
+function Set-WindowedScrollOptions {
+    # Only the invoking user writes their own options, never the elevated child.
+    if($ElevationChild){return}
+    $folder=Join-Path $env:LOCALAPPDATA 'ZeroHourPrivateLAN\UserData'
+    New-Item -ItemType Directory -Force -Path $folder|Out-Null
+    $path=Join-Path $folder 'Options.ini'
+    $encoding=[Text.Encoding]::GetEncoding(28591)
+    $exists=Test-Path -LiteralPath $path -PathType Leaf
+    $original=''
+    if($exists){$original=$encoding.GetString([IO.File]::ReadAllBytes($path))}
+    $new=$original
+    $newline=[Environment]::NewLine
+    if($original.Contains([string][char]10) -and !$original.Contains([string][char]13)){$newline=[string][char]10}
+    foreach($key in 'ScreenEdgeScrollEnabledInWindowedApp','CursorCaptureEnabledInWindowedGame'){
+        $pattern='(?im)^[ \t]*'+[regex]::Escape($key)+'[ \t]*=[^\r\n]*'
+        if([regex]::IsMatch($new,$pattern)){$new=[regex]::Replace($new,$pattern,"$key = yes")}
+        else{
+            if($new.Length -gt 0 -and !$new.EndsWith([string][char]10)){$new+=$newline}
+            $new+="$key = yes"+$newline
+        }
+    }
+    # Default new widescreen profiles only; never override a chosen resolution.
+    if($VisualAddons -eq 'Widescreen' -and $new -notmatch '(?im)^[ \t]*Resolution[ \t]*='){
+        if($new.Length -gt 0 -and !$new.EndsWith([string][char]10)){$new+=$newline}
+        $new+='Resolution = 1920 1080'+$newline
+    }
+    if($new -ne $original){
+        $tag=[guid]::NewGuid().ToString('N').Substring(0,8)
+        if($exists){Copy-Item -LiteralPath $path -Destination ($path+'.before-window-scroll-'+$tag+'.bak')}
+        [IO.File]::WriteAllBytes($path,$encoding.GetBytes($new))
+    }
+    Write-Host "Windowed edge scrolling and game cursor capture enabled: $path"
+}
 function Add-DesktopShortcut {
     if($NoDesktopShortcut){return}
     if(!$DesktopShortcutDirectory){
@@ -122,13 +168,15 @@ if($needsElevation){
     # The elevated child installs only; the original user creates their desktop shortcut.
     $argsList=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$PSCommandPath+'"'),
         '-GameDirectory',('"'+$GameDirectory.TrimEnd('\')+'"'),'-CameraHeight',$CameraHeight,
-        '-NoDesktopShortcut','-ElevationChild')
+        '-NoDesktopShortcut','-ElevationChild','-VisualAddons',$VisualAddons)
+    if($WidescreenArchive){$argsList+=@('-WidescreenArchive',('"'+$WidescreenArchive+'"'))}
     if($SdkArchive){$argsList+=@('-SdkArchive',('"'+(Resolve-Path -LiteralPath $SdkArchive).ProviderPath+'"'))}
     if($DownloadSdk){$argsList+='-DownloadSdk'}
     $child=Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argsList -Wait -PassThru
     if($child.ExitCode -ne 0 -or !(Matches-Hash (Join-Path $dest 'generalszh-private-lan.exe') $manifest.files.'generalszh-private-lan.exe')){
         throw 'Elevated installation did not complete.'
     }
+    Set-WindowedScrollOptions
     Add-DesktopShortcut
     Write-Host 'Private LAN recovery patch installed. Original game executable and BIG archives were not modified.'
     return
@@ -147,7 +195,7 @@ try {
     if(!$sdkFree){
     $dx=Join-Path $stage 'd3dx8d.dll'
     # The headless test guard and all unknown DLLs are rejected by exact SHA-256.
-    $existing=@((Join-Path $dest 'd3dx8d.dll'),(Join-Path $GameDirectory 'd3dx8d.dll'))|Where-Object {Matches-Hash $_ $dllSHA}|Select-Object -First 1
+    $existing=@((Join-Path $PSScriptRoot 'd3dx8d.dll'),(Join-Path $dest 'd3dx8d.dll'),(Join-Path $GameDirectory 'd3dx8d.dll'))|Where-Object {Matches-Hash $_ $dllSHA}|Select-Object -First 1
     if($existing){Copy-Item -LiteralPath $existing -Destination $dx}
     else {
         $cache=Join-Path $env:LOCALAPPDATA 'ZeroHourPrivateLAN\SDK'
@@ -196,10 +244,17 @@ try {
     }else{
         Write-Host 'SDK-free Microsoft build: no legacy graphics DLL or SDK download needed.'
     }
+    # The engine recursively auto-loads *.big; use an explicitly mounted archive
+    # with a different extension to avoid affecting retail and backup installs.
+    $visualPack=Join-Path $stage 'OptionalVisuals.pack'
+    if($VisualAddons -eq 'Widescreen'){
+        New-PrivateVisualPack $visualPack $WidescreenArchive
+    }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $stage 'Play Zero Hour - Private LAN.lnk'))
     $shortcut.TargetPath = Join-Path $dest 'generalszh-private-lan.exe'
     $shortcut.WorkingDirectory = $GameDirectory
-    $shortcut.Arguments = '-win -nologo -noshellmap -useCwd'
+    $shortcut.Arguments = '-win -nologo -useCwd'
+    if(Test-Path -LiteralPath $visualPack){$shortcut.Arguments+=' -mod "'+(Join-Path $dest 'OptionalVisuals.pack')+'"'}
 
     $shortcut.Description = 'Play experimental private LAN recovery'
     $shortcut.Save()
@@ -212,7 +267,19 @@ try {
         if($backup -and !(Test-Path -LiteralPath $dest)){Move-Item -LiteralPath $backup -Destination $dest}
         throw
     }
+    # Preserve old visual packs but prevent recursive BIG discovery.
+    Get-ChildItem -LiteralPath $GameDirectory -Directory -Filter 'PrivateLANRecovery.backup-*' |
+        Where-Object { !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+        ForEach-Object {
+            $legacy=Join-Path $_.FullName 'OptionalVisuals.big'
+            if(Test-Path -LiteralPath $legacy -PathType Leaf){
+                $disabled=$legacy+'.disabled-'+[guid]::NewGuid().ToString('N').Substring(0,8)
+                Move-Item -LiteralPath $legacy -Destination $disabled
+                Write-Host "Disabled legacy visual archive: $disabled"
+            }
+        }
     if($CameraHeight -eq '600'){Set-ZeroHourCamera600 $GameDirectory $dest}
+    Set-WindowedScrollOptions
     Add-DesktopShortcut
     Write-Host 'Private LAN recovery patch installed. Original game executable and BIG archives were not modified.'
     Write-Host "Open: $(Join-Path $dest 'Play Zero Hour - Private LAN.lnk')"

@@ -1,10 +1,12 @@
 set(ZLIB_DIR ${CMAKE_CURRENT_BINARY_DIR}/_deps/zlib-1.1.4-src/ZLib)
 
+if(NOT EXISTS "${ZLIB_DIR}/adler32.c")
 FetchContent_Populate(zlib DOWNLOAD_EXTRACT_TIMESTAMP
     GIT_REPOSITORY https://github.com/TheSuperHackers/zlib-1.1.4
     GIT_TAG        ac753eee3990a2f592bd4807ff0b30ff572c2104
     SOURCE_DIR     ${ZLIB_DIR}
 )
+endif()
 
 add_library(libzlib STATIC)
 

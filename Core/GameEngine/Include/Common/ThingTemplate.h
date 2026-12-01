@@ -525,6 +525,7 @@ public:
   //-------------------------------------------------------------------------------------------------
   NameKeyType getMaxSimultaneousLinkKey() const { return m_maxSimultaneousLinkKey; }
   UnsignedInt getMaxSimultaneousOfType() const;
+  Bool isBlockedBySuperweaponRestriction() const;
 
 	void validate();
 

@@ -2656,8 +2656,9 @@ static bool privateJournalArguments(std::vector<UnsignedInt> &out,const GameMess
     return true;
 }
 struct PrivateJournalCapture {
-    bool finished=false,dynamic=false;
+    bool finished=false,dynamic=false,memoryOnly=false;
     FILE *file=nullptr;
+    std::vector<UnsignedInt> buffer;
     UnsignedInt start=0,end=0,next=0,total=0,commands=0;
 };
 static PrivateJournalCapture privateJournal;
@@ -2680,11 +2681,13 @@ bool privateStartPeriodicJournal(int slot,UnsignedInt frame)
     if(slot<0 || slot>=2 || !frame || frame>0xffffffffu-10000)return false;
     auto &j=privatePeriodicJournals[slot];
     privateCloseJournal(j);
-    AsciiString path=TheGlobalData->getPath_UserData();path.concat(privatePeriodicJournalName(slot));
-    j.file=fopen(path.str(),"wb");
-    const UnsignedInt header[4]={0x4a524e31,1,frame,0};
-    if(!j.file || fwrite(header,sizeof(UnsignedInt),4,j.file)!=4){privateCloseJournal(j);return false;}
-    j.dynamic=true;j.start=j.next=frame;j.end=frame+10000;
+    // Bound the same on-disk journal format in memory during ordinary play.
+    // It is written and verified only if recovery requests this candidate.
+    try {
+        const UnsignedInt header[4]={0x4a524e31,1,frame,0};
+        j.buffer.reserve(32768);j.buffer.assign(header,header+4);
+    }catch(...){privateCloseJournal(j);return false;}
+    j.dynamic=true;j.memoryOnly=true;j.start=j.next=frame;j.end=frame+10000;
     return true;
 }
 static bool privateFinalizeJournal(PrivateJournalCapture &j,UnsignedInt target)
@@ -2701,7 +2704,21 @@ static bool privateFinalizeJournal(PrivateJournalCapture &j,UnsignedInt target)
 bool privateFinalizeLiveCommandJournal(UnsignedInt target){return privateFinalizeJournal(privateJournal,target);}
 bool privateFinalizePeriodicJournal(int slot,UnsignedInt target)
 {
-    return slot>=0 && slot<2 && privateFinalizeJournal(privatePeriodicJournals[slot],target);
+    if(slot<0 || slot>=2)return false;
+    auto &j=privatePeriodicJournals[slot];
+    if(!j.memoryOnly)return privateFinalizeJournal(j,target);
+    if(!j.dynamic || j.finished || j.buffer.size()<4 || j.next!=target || target<=j.start ||
+       target-j.start>10000 || j.buffer.size()!=4+j.total)return false;
+    j.buffer[3]=target;
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat(privatePeriodicJournalName(slot));
+    FILE *file=fopen(path.str(),"wb");
+    bool ok=file && fwrite(j.buffer.data(),sizeof(UnsignedInt),j.buffer.size(),file)==j.buffer.size();
+    if(file && fclose(file)!=0)ok=false;
+    if(!ok)DeleteFileA(path.str());
+    j.finished=true;j.end=target;
+    fprintf(stderr,"PRIVATE_JOURNAL_%s first=%u through=%u frames=%u commands=%u words=%u\n",
+            ok?"PASS":"FAILED",j.start,target-1,target-j.start,j.commands,j.total);
+    return ok;
 }
 static void privateCaptureJournalFrame(PrivateJournalCapture &j,CommandList *list,UnsignedInt frame,const char *name,bool regression)
 {
@@ -2711,7 +2728,7 @@ static void privateCaptureJournalFrame(PrivateJournalCapture &j,CommandList *lis
     UnsignedInt &start=j.start,&end=j.end,&next=j.next,&total=j.total,&commands=j.commands;
     if(frame<start)return;
     bool ok=frame==next && frame<end;
-    if(ok && !file){
+    if(ok && !file && !j.memoryOnly){
         AsciiString path=TheGlobalData->getPath_UserData();path.concat(name);
         file=fopen(path.str(),"wb");
         const UnsignedInt header[4]={0x4a524e31,1,start,j.dynamic?0:end};
@@ -2730,9 +2747,14 @@ static void privateCaptureJournalFrame(PrivateJournalCapture &j,CommandList *lis
     if(ok){
         const UnsignedInt header[3]={frame,count,(UnsignedInt)words.size()};
         if(total+3+words.size()>1048576)ok=false;
-        else if(fwrite(header,sizeof(UnsignedInt),3,file)!=3 ||
+        else if(j.memoryOnly){
+            try {
+                j.buffer.insert(j.buffer.end(),header,header+3);
+                j.buffer.insert(j.buffer.end(),words.begin(),words.end());
+            }catch(...){ok=false;}
+        }else if(fwrite(header,sizeof(UnsignedInt),3,file)!=3 ||
                 (!words.empty() && fwrite(words.data(),sizeof(UnsignedInt),words.size(),file)!=words.size()))ok=false;
-        else{total+=3+(UnsignedInt)words.size();commands+=count;++next;}
+        if(ok){total+=3+(UnsignedInt)words.size();commands+=count;++next;}
     }
     if(!ok || next==end){
         if(j.dynamic)ok=false; // live candidates exceeding the bounded history are ineligible

@@ -128,6 +128,9 @@ static GameWindow *checkboxLimitSuperweapons = nullptr;
 static GameWindow *comboBoxStartingCash = nullptr;
 static GameWindow *windowMap = nullptr;
 static GameWindow *checkboxResync = nullptr;
+static GameWindow *superweaponDropdown = nullptr;
+static NameKeyType superweaponDropdownID = NAMEKEY_INVALID;
+static bool updatingSuperweaponDropdown = false;
 static NameKeyType checkboxResyncID = NAMEKEY_INVALID;
 static bool resyncEnabled=false;
 static bool updatingResyncCheckbox=false;
@@ -204,6 +207,74 @@ static void createResyncControls()
     }
     updateResyncControls();
 }
+// Create the dropdown at the old checkbox position, after re-sync layout is computed.
+// Borrow the existing cash combo's visual data, not its owned child pointers.
+static void copySuperweaponComboVisuals(GameWindow *dst, GameWindow *src)
+{
+    if (!dst || !src) return;
+    WinInstanceData *out=dst->winGetInstanceData(), *in=src->winGetInstanceData();
+    for (Int i=0;i<MAX_DRAW_DATA;++i)
+    {
+        out->m_enabledDrawData[i]=in->m_enabledDrawData[i];
+        out->m_disabledDrawData[i]=in->m_disabledDrawData[i];
+        out->m_hiliteDrawData[i]=in->m_hiliteDrawData[i];
+    }
+    dst->winSetFont(src->winGetFont());
+    dst->winSetEnabledTextColors(src->winGetEnabledTextColor(),src->winGetEnabledTextBorderColor());
+    dst->winSetDisabledTextColors(src->winGetDisabledTextColor(),src->winGetDisabledTextBorderColor());
+    dst->winSetHiliteTextColors(src->winGetHiliteTextColor(),src->winGetHiliteTextBorderColor());
+}
+
+static void createSuperweaponDropdown()
+{
+    if (!checkboxLimitSuperweapons || !comboBoxStartingCash) return;
+    superweaponDropdownID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:SuperweaponDropdown");
+    superweaponDropdown=TheWindowManager->winGetWindowFromId(parentLanGameOptions,superweaponDropdownID);
+    if (!superweaponDropdown)
+    {
+        Int x,y,w,h;
+        checkboxLimitSuperweapons->winGetPosition(&x,&y);
+        checkboxLimitSuperweapons->winGetSize(&w,&h);
+        WinInstanceData inst;
+        inst.m_style=GWS_COMBO_BOX;
+        inst.m_font=comboBoxStartingCash->winGetFont();
+        ComboBoxData data={};
+        data.maxChars=32;
+        data.maxDisplay=3;
+        data.entryData=NEW EntryData;
+        memset(data.entryData,0,sizeof(EntryData));
+        data.entryData->maxTextLen=data.maxChars;
+        data.listboxData=NEW ListboxData;
+        memset(data.listboxData,0,sizeof(ListboxData));
+        data.listboxData->listLength=10;
+        data.listboxData->forceSelect=TRUE;
+        data.listboxData->columns=1;
+        superweaponDropdown=TheWindowManager->gogoGadgetComboBox(
+            checkboxLimitSuperweapons->winGetParent(),
+            WIN_STATUS_ENABLED|WIN_STATUS_ACTIVE|(comboBoxStartingCash->winGetStatus()&WIN_STATUS_IMAGE),
+            x,y,w,h,&inst,&data,inst.m_font,FALSE);
+        if (!superweaponDropdown)
+        {
+            delete data.entryData;
+            delete data.listboxData;
+            return;
+        }
+        superweaponDropdown->winSetWindowId(superweaponDropdownID);
+        superweaponDropdown->winSetOwner(parentLanGameOptions);
+        copySuperweaponComboVisuals(superweaponDropdown,comboBoxStartingCash);
+        copySuperweaponComboVisuals(GadgetComboBoxGetDropDownButton(superweaponDropdown),GadgetComboBoxGetDropDownButton(comboBoxStartingCash));
+        copySuperweaponComboVisuals(GadgetComboBoxGetEditBox(superweaponDropdown),GadgetComboBoxGetEditBox(comboBoxStartingCash));
+        copySuperweaponComboVisuals(GadgetComboBoxGetListBox(superweaponDropdown),GadgetComboBoxGetListBox(comboBoxStartingCash));
+        GadgetComboBoxSetFont(superweaponDropdown,comboBoxStartingCash->winGetFont());
+        GadgetComboBoxAddEntry(superweaponDropdown,UnicodeString(L"SW: None"),white);
+        GadgetComboBoxAddEntry(superweaponDropdown,UnicodeString(L"SW: One"),white);
+        GadgetComboBoxAddEntry(superweaponDropdown,UnicodeString(L"SW: Unrestricted"),white);
+        superweaponDropdown->winSetTooltip(UnicodeString(L"Superweapon limit per player. None disables construction, One permits one, Unrestricted imposes no limit."));
+    }
+    checkboxLimitSuperweapons->winHide(TRUE);
+    superweaponDropdown->winEnable(TheLAN->AmIHost());
+}
+
 static void toggleResyncControls()
 {
     if(!checkboxResync||!TheLAN||updatingResyncCheckbox)return;
@@ -232,6 +303,17 @@ bool exercisePrivateLanLobbyControls()
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) ||
        !checkboxResync || !checkboxLimitSuperweapons || !TheLAN || !TheLAN->AmIHost() || resyncEnabled)return false;
     if(checkboxResync->winGetFont()!=checkboxLimitSuperweapons->winGetFont())return false;
+    if(!superweaponDropdown || GadgetComboBoxGetLength(superweaponDropdown)!=3 ||
+       !checkboxLimitSuperweapons->winIsHidden())return false;
+    LANGameInfo *game=TheLAN->GetMyGame();
+    if(!game)return false;
+    const UnsignedShort original=game->getSuperweaponRestriction();
+    const UnsignedShort limits[]={SUPERWEAPON_RESTRICTION_NONE,1,0};
+    for(Int i=0;i<3;++i){
+        GadgetComboBoxSetSelectedPos(superweaponDropdown,i);
+        if(game->getSuperweaponRestriction()!=limits[i])return false;
+    }
+    GadgetComboBoxSetSelectedPos(superweaponDropdown,original==SUPERWEAPON_RESTRICTION_NONE ? 0 : original==1 ? 1 : 2);
     for(int i=0;i<3;++i){
         GadgetCheckBoxToggle(checkboxResync);
         if(resyncEnabled!=(i!=1)||GadgetCheckBoxIsChecked(checkboxResync)!=resyncEnabled||!commitResyncControls()||
@@ -912,6 +994,7 @@ void InitLanGameGadgets()
 void DeinitLanGameGadgets()
 {
     checkboxResync=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;
+    superweaponDropdown=nullptr;updatingSuperweaponDropdown=false;
 	parentLanGameOptions = nullptr;
 	buttonChat = nullptr;
 	buttonSelectMap = nullptr;
@@ -961,6 +1044,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	EnableSlotListUpdates(FALSE);
 	InitLanGameGadgets();
     createResyncControls();
+    createSuperweaponDropdown();
 	EnableSlotListUpdates(TRUE);
 	Int start = 0;
 
@@ -981,7 +1065,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		slot->setNATBehavior(FirewallHelperClass::FIREWALL_TYPE_SIMPLE);
 		game->setMap( pref.getPreferredMap() );
     game->setStartingCash( pref.getStartingCash() );
-    game->setSuperweaponRestriction( pref.getSuperweaponRestricted() ? 1 : 0 );
+    game->setSuperweaponRestriction( pref.getSuperweaponLimit() );
 		AsciiString lowerMap = pref.getPreferredMap();
 		lowerMap.toLower();
 		std::map<AsciiString, MapMetaData>::iterator it = TheMapCache->find(lowerMap);
@@ -1080,7 +1164,19 @@ void updateGameOptions()
 			LanPositionStartSpots();
 		GadgetStaticTextSetText(textEntryMapDisplay, mapDisplayName);
 
-    GadgetCheckBoxSetChecked( checkboxLimitSuperweapons, theGame->getSuperweaponRestriction() != 0 );
+    if (superweaponDropdown)
+    {
+      updatingSuperweaponDropdown=true;
+      UnsignedShort restriction=theGame->getSuperweaponRestriction();
+      const Int desired=restriction==SUPERWEAPON_RESTRICTION_NONE ? 0 : restriction==1 ? 1 : 2;
+      Int current=-1;
+      GadgetComboBoxGetSelectedPos(superweaponDropdown,&current);
+      if (current!=desired)
+        GadgetComboBoxSetSelectedPos(superweaponDropdown,desired);
+      updatingSuperweaponDropdown=false;
+    }
+    else
+      GadgetCheckBoxSetChecked( checkboxLimitSuperweapons, theGame->getSuperweaponRestriction() != 0 );
 		Int itemCount = GadgetComboBoxGetLength(comboBoxStartingCash);
     Int index = 0;
     for ( ; index < itemCount; index++ )
@@ -1274,7 +1370,26 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				Int controlID = control->winGetWindowId();
 				LANGameInfo *myGame = TheLAN->GetMyGame();
 
-        if ( controlID == comboBoxStartingCashID )
+        if (controlID == superweaponDropdownID && superweaponDropdown)
+        {
+          if (!updatingSuperweaponDropdown && !s_isIniting && myGame && myGame->amIHost())
+          {
+            Int choice=-1;
+            GadgetComboBoxGetSelectedPos(superweaponDropdown,&choice);
+            if (choice>=0 && choice<=2)
+            {
+              UnsignedShort limit=choice==0 ? SUPERWEAPON_RESTRICTION_NONE : choice==1 ? 1 : 0;
+              if (myGame->getSuperweaponRestriction()!=limit)
+              {
+                myGame->setSuperweaponRestriction(limit);
+                myGame->resetAccepted();
+                TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+                lanUpdateSlotList();
+              }
+            }
+          }
+        }
+        else if ( controlID == comboBoxStartingCashID )
         {
           handleStartingCashSelection();
         }

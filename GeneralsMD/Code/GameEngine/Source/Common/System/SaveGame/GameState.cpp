@@ -594,6 +594,79 @@ AsciiString GameState::findNextSaveFilename( UnicodeString desc )
 /** Save the current state of the engine in a save file
 	* NOTE: filename is a *filename only* */
 // ------------------------------------------------------------------------------------------------
+// Only private periodic saves use this bounded memory serializer.
+ // All calls traverse game objects on the game thread; bytes can subsequently
+ // be written by a worker. Match XferSave's on-disk encoding, including offsets.
+namespace {
+class PrivateMemoryXferSave final : public XferSave {
+public:
+    PrivateMemoryXferSave(std::vector<unsigned char> &out, size_t limit)
+        : bytes(out), maxSize(limit) {}
+    void open(AsciiString identifier) override {
+        Xfer::open(identifier); bytes.clear(); position=0; blocks.clear();
+    }
+    void close() override {
+        if(!blocks.empty())throw XFER_BEGIN_END_MISMATCH;
+        m_identifier.clear();
+    }
+    Int beginBlock() override {
+        blocks.push_back(position);
+        XferBlockSize zero=0;
+        xferImplementation(&zero,sizeof(zero));
+        return XFER_OK;
+    }
+    void endBlock() override {
+        if(blocks.empty())throw XFER_BEGIN_END_MISMATCH;
+        const size_t start=blocks.back();blocks.pop_back();
+        if(start+sizeof(XferBlockSize)>position || start+sizeof(XferBlockSize)>bytes.size())
+            throw XFER_WRITE_ERROR;
+        const XferBlockSize size=static_cast<XferBlockSize>(position-start-sizeof(XferBlockSize));
+        memcpy(bytes.data()+start,&size,sizeof(size));
+    }
+    void skip(Int count) override {
+        if(count<0){
+            const size_t back=static_cast<size_t>(-static_cast<long long>(count));
+            if(back>position)throw XFER_SKIP_ERROR;
+            position-=back;
+        }else{
+            if(static_cast<size_t>(count)>maxSize-position)throw XFER_SKIP_ERROR;
+            position+=static_cast<size_t>(count);
+        }
+    }
+protected:
+    void xferImplementation(void *data, Int count) override {
+        if(count<=0 || static_cast<size_t>(count)>maxSize-position)throw XFER_WRITE_ERROR;
+        const size_t end=position+static_cast<size_t>(count);
+        if(end>bytes.size())bytes.resize(end);
+        memcpy(bytes.data()+position,data,static_cast<size_t>(count));
+        position=end;
+    }
+private:
+    std::vector<unsigned char> &bytes;
+    const size_t maxSize;
+    size_t position=0;
+    std::vector<size_t> blocks;
+};
+}
+bool GameState::capturePrivateCheckpoint(const AsciiString &filename, std::vector<unsigned char> &bytes, size_t limit)
+{
+    if(filename.isEmpty() || !limit)return false;
+    // Same metadata and serialization path as saveGame(SAVE_FILE_TYPE_NORMAL).
+    m_gameInfo.description=UnicodeString(L"Live peer checkpoint");
+    SaveGameInfo *info=getSaveGameInfo();
+    info->saveFileType=SAVE_FILE_TYPE_NORMAL;
+    info->missionMapName.clear();
+    try {
+        PrivateMemoryXferSave xfer(bytes,limit);
+        xfer.open(getFilePathInSaveDirectory(filename));
+        xferSaveData(&xfer,SNAPSHOT_SAVELOAD);
+        xfer.close();
+        return !bytes.empty() && bytes.size()<=limit;
+    } catch(...) {
+        bytes.clear();return false;
+    }
+}
+
 SaveResult GameState::saveGame( AsciiString filename, UnicodeString desc,
 													SaveFileType saveType, SnapshotType which )
 {

@@ -1520,6 +1520,88 @@ static constexpr int PRIVATE_HISTORY_WORDS=PRIVATE_HISTORY_ENTRY_WORDS*PRIVATE_H
 static constexpr int PRIVATE_HISTORY_TABLE_WORDS=4+MAX_SLOTS*PRIVATE_HISTORY_WORDS;
 static UnsignedInt privateCheckpointMetadata[PRIVATE_HISTORY_SLOTS][5]={};
 static UnsignedInt privateCheckpointIntegrity[PRIVATE_HISTORY_SLOTS][8]={};
+// Worker accesses only immutable serialized bytes, ordinary Win32 handles and
+// CNG. No AsciiString, game allocator, game objects, or simulation calls.
+struct PrivatePendingCheckpoint {
+    HANDLE thread=nullptr;
+    ~PrivatePendingCheckpoint(){if(thread){WaitForSingleObject(thread,INFINITE);CloseHandle(thread);}}
+    std::vector<unsigned char> bytes;
+    std::string path,logPath,tempPath;
+    UnsignedInt metadata[5]={},digest[8]={};
+    DWORD started=0,captureMs=0,workerMs=0;
+    bool success=false,corrupt=false;
+};
+static PrivatePendingCheckpoint privatePending[PRIVATE_HISTORY_SLOTS];
+static DWORD WINAPI privateCheckpointWorker(LPVOID arg)
+{
+    auto &job=*static_cast<PrivatePendingCheckpoint*>(arg);
+    const DWORD start=GetTickCount();
+    BCRYPT_ALG_HANDLE alg=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;
+    DWORD objectSize=0,returned=0;
+    bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)==0;
+    if(ok)ok=BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,(PUCHAR)&objectSize,sizeof(objectSize),&returned,0)==0 &&
+             objectSize && objectSize<65536;
+    PUCHAR object=ok?static_cast<PUCHAR>(HeapAlloc(GetProcessHeap(),0,objectSize)):nullptr;
+    if(ok)ok=object && BCryptCreateHash(alg,&hash,object,objectSize,nullptr,0,0)==0;
+    if(ok)ok=BCryptHashData(hash,const_cast<PUCHAR>(job.bytes.data()),static_cast<ULONG>(job.bytes.size()),0)==0 &&
+             BCryptFinishHash(hash,(PUCHAR)job.digest,32,0)==0;
+    if(hash)BCryptDestroyHash(hash);
+    if(object)HeapFree(GetProcessHeap(),0,object);
+    if(alg)BCryptCloseAlgorithmProvider(alg,0);
+    HANDLE file=INVALID_HANDLE_VALUE;
+    if(ok){
+        file=CreateFileA(job.tempPath.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        ok=file!=INVALID_HANDLE_VALUE;
+    }
+    if(ok){
+        DWORD written=0;
+        ok=WriteFile(file,job.bytes.data(),static_cast<DWORD>(job.bytes.size()),&written,nullptr) &&
+           written==job.bytes.size();
+        if(ok)ok=FlushFileBuffers(file)!=0;
+    }
+    if(file!=INVALID_HANDLE_VALUE && !CloseHandle(file))ok=false;
+    if(ok)ok=MoveFileExA(job.tempPath.c_str(),job.path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(!ok)DeleteFileA(job.tempPath.c_str());
+    job.workerMs=GetTickCount()-start;job.success=ok;
+    return 0;
+}
+// Publish only complete, verified snapshots; a pending slot is never offered
+// during consensus. A recovery may wait (already paused), normal play never does.
+static void privateFinishCheckpoint(int index,bool wait,bool publish)
+{
+    auto &job=privatePending[index];
+    if(!job.thread)return;
+    if(WaitForSingleObject(job.thread,wait?INFINITE:0)!=WAIT_OBJECT_0)return;
+    CloseHandle(job.thread);job.thread=nullptr;
+    bool ok=job.success && publish;
+    if(ok){
+        memcpy(privateCheckpointMetadata[index],job.metadata,sizeof(job.metadata));
+        memcpy(privateCheckpointIntegrity[index],job.digest,sizeof(job.digest));
+        if(job.corrupt){
+            FILE *bad=fopen(job.path.c_str(),"r+b");bool altered=false;
+            if(bad && fseek(bad,16,SEEK_SET)==0){
+                int byte=fgetc(bad);altered=byte!=EOF && fseek(bad,16,SEEK_SET)==0 && fputc(byte^1,bad)!=EOF;
+            }
+            if(bad && fclose(bad)!=0)altered=false;
+            if(FILE *log=fopen(job.logPath.c_str(),"a")){
+                fprintf(log,"PERIODIC_CHECKPOINT_TEST_CORRUPTED slot=%d frame=%u ok=%d\n",index,job.metadata[0],(int)altered);
+                fclose(log);
+            }
+            if(!altered)TheGameEngine->setQuitting(TRUE);
+        }
+    }else if(publish)privateDiscardPeriodicJournal(index);
+    if(publish){
+        if(FILE *log=fopen(job.logPath.c_str(),"a")){
+            fprintf(log,"PERIODIC_CHECKPOINT_%s slot=%d frame=%u crc=%08X rng=%08X counter=%u roster=%02X elapsed_ms=%lu worker_ms=%lu end_to_end_ms=%lu\n",
+                ok?"PASS":"FAILED",index,job.metadata[0],job.metadata[1],job.metadata[2],job.metadata[3],job.metadata[4],
+                (unsigned long)job.captureMs,(unsigned long)job.workerMs,(unsigned long)(GetTickCount()-job.started));
+            fclose(log);
+        }
+    }
+    // All allocation and destruction of the buffer occurs on the game thread.
+    job=PrivatePendingCheckpoint();
+}
+
 static NetworkInterface *privatePeriodicNetwork=nullptr;
 static UnsignedInt privatePeriodicFrame=0,privatePeriodicRoster=0;
 static bool privatePeriodicEnabled()
@@ -1539,7 +1621,7 @@ static const char *privateHistoryJournalName(int slot)
 }
 static void privateResetPeriodicHistory()
 {
-    for(int i=0;i<PRIVATE_HISTORY_SLOTS;++i)privateDiscardPeriodicJournal(i);
+    for(int i=0;i<PRIVATE_HISTORY_SLOTS;++i){privateFinishCheckpoint(i,true,false);privateDiscardPeriodicJournal(i);}
     memset(privateCheckpointMetadata,0,sizeof(privateCheckpointMetadata));
     memset(privateCheckpointIntegrity,0,sizeof(privateCheckpointIntegrity));
     privatePeriodicNetwork=nullptr;privatePeriodicFrame=privatePeriodicRoster=0;
@@ -1604,6 +1686,7 @@ static bool privateHistoryTableWire(SOCKET sock,ResyncAuth &auth,UnsignedInt *ta
 static bool privateValidateJournalFile(const AsciiString &path,UnsignedInt first,UnsignedInt target);
 static void privateLocalHistory(FILE *log,const PrivateLanRecoveryConfig &cfg,UnsignedInt target,UnsignedInt *row)
 {
+    for(int i=0;i<PRIVATE_HISTORY_SLOTS;++i)privateFinishCheckpoint(i,true,true);
     memset(row,0,PRIVATE_HISTORY_WORDS*sizeof(UnsignedInt));
     const UnsignedInt roster=privateRosterMask(cfg);
     const bool periodic=privatePeriodicEnabled();
@@ -2861,6 +2944,7 @@ static void privatePeriodicCheckpoint()
     if(privatePeriodicNetwork!=TheNetwork || privatePeriodicRoster!=roster || frame<privatePeriodicFrame){
         privateResetPeriodicHistory();privatePeriodicNetwork=TheNetwork;privatePeriodicRoster=roster;
     }
+    for(int i=0;i<PRIVATE_HISTORY_SLOTS;++i)privateFinishCheckpoint(i,false,true);
     if(frame==privatePeriodicFrame)return;
     privatePeriodicFrame=frame;
     if(GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr,0))return;
@@ -2873,6 +2957,7 @@ static void privatePeriodicCheckpoint()
     const UnsignedInt first=accelerated?120:300,interval=accelerated?120:1800;
     if(frame<first || (frame-first)%interval)return;
     const int index=((frame-first)/interval)%PRIVATE_HISTORY_SLOTS;
+    if(privatePending[index].thread)return; // bounded: never queue a second job for this slot
     memset(privateCheckpointMetadata[index],0,sizeof(privateCheckpointMetadata[index]));
     memset(privateCheckpointIntegrity[index],0,sizeof(privateCheckpointIntegrity[index]));
     privateDiscardPeriodicJournal(index);
@@ -2883,40 +2968,43 @@ static void privatePeriodicCheckpoint()
     const UnsignedInt crc=TheGameLogic->getCRC(CRC_RECALC),rng=GetGameLogicRandomSeedCRC();
     const UnsignedInt counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
     bool pass=false;
+    auto &job=privatePending[index];
     try{
         struct CaptureScope {
             CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
             ~CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
         } scope;
         CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
-        AsciiString path;std::vector<unsigned char> data;UnsignedInt header[7]={};
-        pass=privateCreateSnapshot(log,privateHistorySaveName(index),frame,crc,rng,counter,path,data,header);
-        if(pass)pass=privateHistoryDigest(path,privateCheckpointIntegrity[index],RECOVERY_LIMIT);
+        AsciiString name(privateHistorySaveName(index));
+        pass=TheGameState->capturePrivateCheckpoint(name,job.bytes,RECOVERY_LIMIT);
+        const UnsignedInt savedCRC=TheGameLogic->getCRC(CRC_RECALC),savedRNG=GetGameLogicRandomSeedCRC();
+        fprintf(log,"PRIVATE_LAN_SAVE_RESULT code=%d frame=%u crc=%08X rng=%08X\n",
+                pass?0:1,TheGameLogic->getFrame(),savedCRC,savedRNG);
+        pass=pass && TheGameLogic->getFrame()==frame && savedCRC==crc && savedRNG==rng &&
+            (UnsignedInt)TheGameLogic->getObjectIDCounter()==counter;
         if(pass)pass=privateStartPeriodicJournal(index,frame);
-    }catch(...){pass=false;}
-    if(pass){
-        const UnsignedInt metadata[5]={frame,crc,rng,counter,roster};
-        memcpy(privateCheckpointMetadata[index],metadata,sizeof(metadata));
-        // Fixture-only: deliberately corrupt this client's newly saved local
-        // candidate after recording its fingerprint. Healthy peers remain intact.
-        char corrupt[16]={};
-        if(accelerated && frame==240 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT",corrupt,sizeof(corrupt)) &&
-           atoi(corrupt)==cfg.localSlot){
-            AsciiString name(privateHistorySaveName(index));
-            AsciiString path=TheGameState->getSaveGamePathForRead(name);
-            FILE *bad=fopen(path.str(),"r+b");bool altered=false;
-            if(bad && fseek(bad,16,SEEK_SET)==0){
-                int byte=fgetc(bad);
-                altered=byte!=EOF && fseek(bad,16,SEEK_SET)==0 && fputc(byte^1,bad)!=EOF;
-            }
-            if(bad && fclose(bad)!=0)altered=false;
-            fprintf(log,"PERIODIC_CHECKPOINT_TEST_CORRUPTED slot=%d frame=%u ok=%d\n",index,frame,altered?1:0);
-            if(!altered)TheGameEngine->setQuitting(TRUE);
+        if(pass){
+            job.path=TheGameState->getFilePathInSaveDirectory(name).str();
+            job.tempPath=job.path+".pending";
+            job.logPath=logPath.str();
+            const UnsignedInt metadata[5]={frame,crc,rng,counter,roster};
+            memcpy(job.metadata,metadata,sizeof(metadata));
+            job.started=start;job.captureMs=GetTickCount()-start;
+            char corrupt[16]={};
+            job.corrupt=accelerated && frame==240 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT",corrupt,sizeof(corrupt)) &&
+                atoi(corrupt)==cfg.localSlot;
+            job.thread=CreateThread(nullptr,0,privateCheckpointWorker,&job,0,nullptr);
+            pass=job.thread!=nullptr;
         }
-    }else privateDiscardPeriodicJournal(index);
-    fprintf(log,"PERIODIC_CHECKPOINT_%s slot=%d frame=%u crc=%08X rng=%08X counter=%u roster=%02X elapsed_ms=%lu\n",
-            pass?"PASS":"FAILED",index,frame,crc,rng,counter,roster,(unsigned long)(GetTickCount()-start));
+    }catch(...){pass=false;}
+    if(!pass){
+        privateDiscardPeriodicJournal(index);
+        job=PrivatePendingCheckpoint();
+        fprintf(log,"PERIODIC_CHECKPOINT_FAILED slot=%d frame=%u crc=%08X rng=%08X counter=%u roster=%02X elapsed_ms=%lu\n",
+                index,frame,crc,rng,counter,roster,(unsigned long)(GetTickCount()-start));
+    }
     fclose(log);
+
 }
 
 // Regression-only milestone for historical recovery. Capture an outside-update

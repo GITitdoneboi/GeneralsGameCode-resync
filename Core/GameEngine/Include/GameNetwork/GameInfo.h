@@ -54,6 +54,8 @@ enum
   * GameSlot class - maintains information about the contents of a
 	* game slot.  This persists throughout the game.
 	*/
+constexpr UnsignedShort SUPERWEAPON_RESTRICTION_NONE = 0xffff;
+
 class GameSlot
 {
 public:
