@@ -44,8 +44,10 @@ If the same non-host player is the sole outlier on two consecutive authenticated
 recovery checks (3 or more humans), the current coordinator sees a confirmation:
   Kick player = remove the displayed player and resume, Retry re-sync = retry, End match = stop.
 The removed player exits, and remaining players restore the agreeing majority
-state and continue with the smaller roster. A rapid repeat without a clear recurring
-outlier ends the match safely. All peers must reach the recovery handshake.
+state and continue with the smaller roster. With two humans, a rapid repeat instead
+prompts Retry re-sync (host fallback) or End match; Kick player is disabled.
+With three or more humans, a rapid repeat without a clear recurring outlier ends
+the match safely. All peers must reach the recovery handshake.
 If the recovery fails, stop the test and share
 the logs. To play without injected faults, simply do not press F8.
 Recovery is OFF on a fresh launch; verify all players opt in before each match.

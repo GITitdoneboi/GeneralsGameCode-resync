@@ -1769,9 +1769,13 @@ static PrivateRecoveryChoice privateHostChoice(int slot,int coordinatorSlot,cons
     if(TheGlobalData->m_headless)return PRIVATE_ABORT;
     const bool canKick=slot>0 && slot!=coordinatorSlot;
     UnicodeString message;
-    UnicodeString name=TheNetwork->getPlayerName(slot);
-    message.format(L"%ls (slot %d) has diverged in two consecutive re-sync checks. All other players agree. %ls Please respond within 90 seconds.",
-        name.str(),slot+1,canKick?L"":L"The coordinator cannot be kicked. ");
+    if(slot<0){
+        message.format(L"A rapid repeated mismatch occurred in a two-player match. Retry uses the coordinator's state. No player can be identified as the outlier or kicked. Please respond within 90 seconds.");
+    }else{
+        UnicodeString name=TheNetwork->getPlayerName(slot);
+        message.format(L"%ls (slot %d) has diverged in two consecutive re-sync checks. All other players agree. %ls Please respond within 90 seconds.",
+            name.str(),slot+1,canKick?L"":L"The coordinator cannot be kicked. ");
+    }
     std::wstring details;
     for(char c:diagnostic){if(c=='\n')details+=L'\r';details+=(wchar_t)(unsigned char)c;}
     alignas(DWORD) unsigned char bytes[sizeof(DLGTEMPLATE)+3*sizeof(WORD)]={};
@@ -1975,7 +1979,9 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
                      frame-privateLastSuccessfulRecovery<300;
     const bool repeat=cfg.humanCount>=3 && soleOutlier>=0 && outliers==1 && soleOutlier==privatePreviousOutlier &&
                       cfg.peerIPs[soleOutlier]==privatePreviousOutlierIP && roster==privatePreviousRoster;
+    const bool rapidTwoPlayer=rapid && cfg.humanCount==2 && authority.twoPlayerFallback;
     if(repeat)diagnostic+=soleOutlier==cfg.localSlot?"Repeated host outlier. Choose retry or end.\n":"Repeated sole outlier. Coordinator will choose kick, retry or end.\n";
+    else if(rapidTwoPlayer)diagnostic+="Rapid repeated two-player mismatch. Coordinator may retry using the host fallback or end the match. Kick unavailable.\n";
     else if(rapid)diagnostic+="Rapid repeated mismatch without a confirmed recurring sole outlier. Ending match safely.\n";
     const bool manual=authority.donor<0;
     const int historyIndex=privateHistorySelection(history);
@@ -1998,7 +2004,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
 
     int donor=authority.donor;
     if(manual && !rapid && !rollback)donor=privateChooseTieAuthority(table);
-    const PrivateRecoveryChoice action=rollback?PRIVATE_ROLLBACK:donor<0?PRIVATE_ABORT:(repeat?privateHostChoice(soleOutlier,cfg.localSlot,diagnostic):(rapid?PRIVATE_ABORT:PRIVATE_RETRY));
+    const PrivateRecoveryChoice action=rollback?PRIVATE_ROLLBACK:donor<0?PRIVATE_ABORT:((repeat||rapidTwoPlayer)?privateHostChoice(repeat?soleOutlier:-1,cfg.localSlot,diagnostic):(rapid?PRIVATE_ABORT:PRIVATE_RETRY));
     const int kicked=action==PRIVATE_KICK?soleOutlier:-1;
     UnsignedInt choice[8]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,action,
                           kicked>0?(UnsignedInt)kicked:MAX_SLOTS,roster,kicked>0?roster&~(1u<<kicked):roster,

@@ -77,6 +77,7 @@ public static class RecoveryDialogTest {
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
 }
@@ -206,7 +207,7 @@ try{
     $faultSlot=if($HostFault -or $TieFault){0}elseif($RepeatSlot){$RepeatSlot}else{$n-1}
     $env:GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT=if($HostFault -or $TieFault){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_FAULT_MASK=if($TieFault){[string]((1 -shl ([int]($n/2)))-1)}else{$null}
-    if($RepeatDecision -and ($n -lt 3 -or $faultSlot -ge $n)){throw 'Repeat removal requires at least 3 players and a valid non-host slot.'}
+    if($RepeatDecision -and ($faultSlot -ge $n -or ($RepeatDecision -eq 'kick' -and $n -lt 3))){throw 'Repeated mismatch requires a valid fault slot; kick requires at least 3 players.'}
     $env:GENERALS_RESYNC_TEST_FAULT_SLOT="$faultSlot"
     $env:GENERALS_RESYNC_TEST_REPEAT=if($RepeatDecision){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_KICK_DECISION=if($RepeatDecision -and !$ExerciseHostDialog){$RepeatDecision}else{$null}
@@ -260,7 +261,12 @@ try{
             if($owner -eq $procs[0].Id){
               $id=if($RepeatDecision -eq 'kick'){6}elseif($RepeatDecision -eq 'retry'){7}else{2}
               $button=[RecoveryDialogTest]::GetDlgItem($dialog,$id)
-              if($button -eq [IntPtr]::Zero){throw 'Expected host confirmation button not found'}
+              if($button -eq [IntPtr]::Zero -or ![RecoveryDialogTest]::IsWindowEnabled($button)){throw 'Expected enabled host confirmation button not found'}
+              if($n -eq 2){
+                $kick=[RecoveryDialogTest]::GetDlgItem($dialog,6)
+                if($kick -eq [IntPtr]::Zero -or [RecoveryDialogTest]::IsWindowEnabled($kick)){throw 'Kick must be disabled in two-player repeated mismatch dialog'}
+                Write-Host 'TWO_PLAYER_KICK_DISABLED'
+              }
               if(![RecoveryDialogTest]::PostMessage($dialog,0x111,[IntPtr]::new($id),$button)){throw 'Dialog button command failed'}
               $dialogClicked=$true;Write-Host "HOST_CONFIRMATION_DIALOG_CLICKED action=$RepeatDecision"
             }
