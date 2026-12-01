@@ -38,11 +38,11 @@ inbound TCP 38088 on the trusted private network only. Do not port-forward it.
 During a private test, press F8 on ONE non-coordinator player to deliberately
 inject an RNG mismatch. A mismatch triggers recovery automatically
 when all players have opted in. Expect a short pause and recovery notification,
-then "Multiplayer mismatch recovered. Match resumed." Continue playing and check
-private-recovery.txt on every PC, including the reported divergent state category.
+then "Re-sync successful. Match resumed." Continue playing and check
+private-resync-*.txt on every PC, including the reported divergent state category.
 If the same non-host player is the sole outlier on two consecutive authenticated
 recovery checks (3 or more humans), the current coordinator sees a confirmation:
-  YES = remove that player and resume, NO = retry, CANCEL = end the match.
+  Kick player = remove the displayed player and resume, Retry re-sync = retry, End match = stop.
 The removed player exits, and remaining players restore the agreeing majority
 state and continue with the smaller roster. A rapid repeat without a clear recurring
 outlier ends the match safely. All peers must reach the recovery handshake.

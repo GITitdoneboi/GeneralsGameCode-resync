@@ -134,6 +134,8 @@ static bool updatingResyncCheckbox=false;
 extern bool privateLanLobbyBegin();
 extern bool privateLanLobbyOptedIn();
 extern bool privateLanLobbySetOptIn(bool enabled);
+extern bool privateLanLobbyCanAccept();
+extern bool privateLanLobbyHostRequiresOptIn();
 extern bool applyPrivateLanSessionCode(const char *code);
 extern void privateLanLobbyCompatibilityReset();
 
@@ -195,7 +197,7 @@ static void createResyncControls()
             checkboxResync->winSetOwner(parentLanGameOptions);
             checkboxResync->winSetFont(checkboxLimitSuperweapons->winGetFont());
             GadgetCheckBoxSetText(checkboxResync,UnicodeString(L"Re-sync on mismatch"));
-            checkboxResync->winSetTooltip(UnicodeString(L"Trusted matches only. Everyone must tick before Accept. Session key is automatic. F8 tests recovery."));
+            checkboxResync->winSetTooltip(UnicodeString(L"Trusted matches only. Everyone must tick before Accept. Session key is automatic. F8 tests re-sync."));
         }
         else if(controlParent==rowParent)
             checkboxLimitSuperweapons->winSetPosition(limitX,limitY);
@@ -205,18 +207,24 @@ static void createResyncControls()
 static void toggleResyncControls()
 {
     if(!checkboxResync||!TheLAN||updatingResyncCheckbox)return;
+    const bool before=privateLanLobbyOptedIn();
     const bool enabled=GadgetCheckBoxIsChecked(checkboxResync)!=FALSE;
     if(!privateLanLobbySetOptIn(enabled)){
         if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0) &&
            !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0))
-            MessageBoxOk(UnicodeString(L"Match recovery"),
-                UnicodeString(L"Enable recovery before Accept. After Accept, leave and rejoin to change your choice. All players need a valid IPv4 endpoint and must opt in."),nullptr);
+            MessageBoxOk(UnicodeString(L"Match re-sync"),
+                UnicodeString(L"Enable re-sync before Accept. After Accept, leave and rejoin to change your choice. All players need a valid IPv4 endpoint and must opt in."),nullptr);
     }
     updateResyncControls();
+    if(TheLAN->AmIHost() && before!=privateLanLobbyOptedIn() && TheLAN->GetMyGame()){
+        TheLAN->GetMyGame()->resetAccepted();
+        TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+    }
+    lanUpdateSlotList();
 }
 static bool commitResyncControls()
 {
-    return !resyncEnabled || privateLanLobbyOptedIn();
+    return (!resyncEnabled || privateLanLobbyOptedIn()) && privateLanLobbyCanAccept();
 }
 
 bool exercisePrivateLanLobbyControls()
@@ -775,6 +783,7 @@ void lanUpdateSlotList()
 		comboBoxPlayerTemplate, comboBoxTeam, buttonAccept, buttonStart, buttonMapStartPosition);
 
 	updateMapStartSpots(TheLAN->GetMyGame(), buttonMapStartPosition);
+    if(buttonStart && !privateLanLobbyCanAccept())buttonStart->winEnable(FALSE);
 }
 
 //-------------------------------------------------------------------------------------------------

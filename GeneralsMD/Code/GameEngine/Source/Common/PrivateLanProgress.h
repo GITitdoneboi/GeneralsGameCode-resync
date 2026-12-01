@@ -31,7 +31,7 @@ class PrivateRecoveryProgress {
         const int w = r.right;
         rect(dc,0,0,w,r.bottom,RGB(26,32,39));
         rect(dc,0,0,w,4,RGB(72,155,220));
-        text(dc,title,22,18,L"Recovering multiplayer match",RGB(235,241,245));
+        text(dc,title,22,18,L"Re-syncing multiplayer match",RGB(235,241,245));
         text(dc,body,22,54,historical?L"Agreed historical checkpoint found":L"Private LAN - game simulation paused",RGB(161,182,200));
         const wchar_t *caption = L"Preserving original state";
         switch(stage) {
@@ -43,7 +43,7 @@ class PrivateRecoveryProgress {
         case RecoveryStage::Restore: caption=historical?L"Restoring agreed checkpoint":L"Restoring game state"; break;
         case RecoveryStage::Replay: caption=L"Replaying simulation"; break;
         case RecoveryStage::Verify: caption=L"Final verification"; break;
-        case RecoveryStage::Complete: caption=L"Match recovered"; break;
+        case RecoveryStage::Complete: caption=L"Re-sync successful"; break;
         }
         text(dc,body,22,91,caption,RGB(125,207,143));
         wchar_t details[128] = {}, percent[24] = {};
@@ -109,7 +109,7 @@ public:
         detailFont=CreateFontW(-16,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         RECT r={}; if(!GetWindowRect(owner,&r)) return;
         const int w=610,h=306;
-        window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,cls,L"Recovering multiplayer match",
+        window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,cls,L"Re-syncing multiplayer match",
             WS_POPUP,r.left+(r.right-r.left-w)/2,r.top+(r.bottom-r.top-h)/2,w,h,owner,nullptr,module,this);
         if(window) { ShowWindow(window,SW_SHOWNOACTIVATE); UpdateWindow(window); }
     }

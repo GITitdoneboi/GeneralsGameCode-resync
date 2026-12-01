@@ -165,7 +165,7 @@ static CompatHost compatHost;
 static CompatGuest compatGuest;
 struct LobbySession {
     LANGameInfo *game=nullptr; UnicodeString name;
-    unsigned hostIP=0,localIP=0; bool enabled=false,preset=false,requested=false,acceptedIntent=false;
+    unsigned hostIP=0,localIP=0,hostRecoveryEpoch=0; bool enabled=false,preset=false,requested=false,acceptedIntent=false;
     char key[33]={}; unsigned char nonce[16]={},challenge[16]={}; DWORD lastRequest=0;
 };
 static LobbySession lobbySession;
@@ -349,12 +349,12 @@ template<class Send> static void compatTick(Send send) {
     if(compatHost.status!=1)return;
     if(GetTickCount()-compatHost.lastSend<200)return;
     compatHost.lastSend=GetTickCount();
-    if(!compatRosterValid()){compatHost.status=3;compatReport(UnicodeString(L"Compatibility check cancelled: lobby, map or recovery setting changed."));return;}
+    if(!compatRosterValid()){compatHost.status=3;compatReport(UnicodeString(L"Compatibility check cancelled: lobby, map or re-sync setting changed."));return;}
     bool pending=false,failed=false;
     for(int i=1;i<MAX_SLOTS;++i){
         auto &p=compatHost.peers[i];if(!p.ip)continue;
         if(p.status<2){
-            if(GetTickCount()-compatHost.started>(p.status==0?30000:90000)){p.status=4;compatSlotReport(i,"no verified response: enable recovery, check patch and connection");failed=true;continue;}
+            if(GetTickCount()-compatHost.started>(p.status==0?30000:90000)){p.status=4;compatSlotReport(i,"no verified response: enable re-sync, check patch and connection");failed=true;continue;}
             pending=true;CompatWire w={};memcpy(w.nonce,compatHost.nonce,16);
             if(p.status==0){
                 if(!lobbySession.preset){
@@ -378,6 +378,7 @@ template<class Send> static void compatTick(Send send) {
 }
 } // namespace
 
+static bool privateNewLobbyEpoch(unsigned &epoch);
 // Fresh menu: never carry a previous match's active key into a new lobby.
 bool privateLanLobbyBegin() {
     if(lobbyMatches())return lobbySession.enabled;
@@ -392,11 +393,57 @@ bool privateLanLobbyBegin() {
     lobbySession.game=game;lobbySession.name=game->getName();lobbySession.hostIP=game->getIP(0);
     lobbySession.localIP=TheLAN->GetLocalIP();
     if(testPreset){
+        if(TheLAN->AmIHost() && !privateNewLobbyEpoch(lobbySession.hostRecoveryEpoch))return false;
         lobbySession.enabled=lobbySession.preset=true;memcpy(lobbySession.key,preset,33);
     }
     return lobbySession.enabled;
 }
 bool privateLanLobbyOptedIn(){return lobbyMatches()&&lobbySession.enabled;}
+static constexpr unsigned PRIVATE_RECOVERY_CONSENT_MAGIC=0x52534341u;
+static bool privateNewLobbyEpoch(unsigned &epoch){
+    do {
+        if(BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(&epoch),sizeof(epoch),BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0)return false;
+    }while(!epoch);
+    return true;
+}
+bool privateLanLobbyHostRequiresOptIn(){
+    return lobbyMatches() && lobbySession.hostRecoveryEpoch!=0;
+}
+bool privateLanLobbyCanAccept(){
+    return !privateLanLobbyHostRequiresOptIn() || privateLanLobbyOptedIn() || TheLAN->AmIHost();
+}
+static void privateLanLobbyWriteRequirement(LANMessage &msg){
+    if(!TheLAN || !TheLAN->AmIHost())return;
+    msg.GameOptions.privateRecoveryMagic=PRIVATE_RECOVERY_CONSENT_MAGIC;
+    msg.GameOptions.privateRecoveryEpoch=privateLanLobbyOptedIn()?lobbySession.hostRecoveryEpoch:0;
+}
+static void privateLanLobbyReadRequirement(const LANMessage &msg,unsigned from){
+    if(!TheLAN || TheLAN->AmIHost() || !TheLAN->GetMyGame() ||
+       from!=TheLAN->GetMyGame()->getIP(0) || msg.GameOptions.privateRecoveryMagic!=PRIVATE_RECOVERY_CONSENT_MAGIC)return;
+    privateLanLobbyBegin();
+    if(!lobbyMatches())return;
+    const unsigned epoch=msg.GameOptions.privateRecoveryEpoch;
+    if(epoch==lobbySession.hostRecoveryEpoch)return;
+    lobbySession.hostRecoveryEpoch=epoch;
+    // Host reset acceptance when changing its requirement. A guest must be able
+    // to change consent and accept again, even if the prior click was in flight.
+    lobbySession.acceptedIntent=false;
+    compatGuest=CompatGuest();
+    if(epoch && !lobbySession.enabled)
+        compatReport(UnicodeString(L"Host requires re-sync. Tick Re-sync on mismatch before Accept."));
+}
+static void privateLanLobbyWriteAccept(LANMessage &msg){
+    if(privateLanLobbyOptedIn() && privateLanLobbyHostRequiresOptIn()){
+        msg.Accept.privateRecoveryMagic=PRIVATE_RECOVERY_CONSENT_MAGIC;
+        msg.Accept.privateRecoveryEpoch=lobbySession.hostRecoveryEpoch;
+    }
+}
+bool privateLanLobbyVerifyGuestAccept(const LANMessage &msg,unsigned from){
+    if(!TheLAN || !TheLAN->AmIHost() || !privateLanLobbyOptedIn() || from==TheLAN->GetLocalIP() || !msg.Accept.isAccepted)return true;
+    return privateLanLobbyHostRequiresOptIn() &&
+           msg.Accept.privateRecoveryMagic==PRIVATE_RECOVERY_CONSENT_MAGIC &&
+           msg.Accept.privateRecoveryEpoch==lobbySession.hostRecoveryEpoch;
+}
 bool privateLanLobbySetOptIn(bool enabled) {
     privateLanLobbyBegin();
     // Once a guest sends Accept, its recovery consent must stay stable until
@@ -404,6 +451,8 @@ bool privateLanLobbySetOptIn(bool enabled) {
     if(!lobbyMatches()||localGuestAccepted()||
        (!TheLAN->AmIHost()&&lobbySession.acceptedIntent))return false;
     if(enabled==lobbySession.enabled)return true;
+    unsigned newEpoch=0;
+    if(TheLAN->AmIHost() && enabled && !privateNewLobbyEpoch(newEpoch))return false;
     compatHost=CompatHost();compatGuest=CompatGuest();
     memset(lobbySession.key,0,33);memset(lobbySession.nonce,0,16);memset(lobbySession.challenge,0,16);
     lobbySession.acceptedIntent=false;
@@ -413,6 +462,7 @@ bool privateLanLobbySetOptIn(bool enabled) {
         if(!compatEndpoint(lobbySession.localIP)||!compatEndpoint(lobbySession.hostIP))return false;
         lobbySession.enabled=true;compatLog("AUTO_KEY_OPT_IN");
     }
+    if(TheLAN->AmIHost())lobbySession.hostRecoveryEpoch=newEpoch;
     return true;
 }
 
@@ -437,7 +487,7 @@ bool privateLanLobbyStartCheck() {
     if(!lobbySession.preset){
         memset(lobbySession.key,0,33);
         if(!generatePrivateLanSessionCode(lobbySession.key)){
-            compatReport(UnicodeString(L"Compatibility check failed: could not generate recovery key."));
+            compatReport(UnicodeString(L"Compatibility check failed: could not generate re-sync key."));
             return false;
         }
         compatLog("AUTO_KEY_GENERATED");
@@ -487,7 +537,7 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
        !compatVerify(w,token)||!applyPrivateLanSessionCode(token)){
         compatLog("AUTO_KEY_START_REJECTED");
         TheLAN->OnChat(UnicodeString(L"SYSTEM"),TheLAN->GetLocalIP(),
-            UnicodeString(L"Recovery start rejected: lobby verification or session key missing."),LANAPIInterface::LANCHAT_SYSTEM);
+            UnicodeString(L"Re-sync start rejected: lobby verification or session key missing."),LANAPIInterface::LANCHAT_SYSTEM);
         return false;
     }
     compatLog("AUTO_KEY_START_AUTHENTICATED");return true;

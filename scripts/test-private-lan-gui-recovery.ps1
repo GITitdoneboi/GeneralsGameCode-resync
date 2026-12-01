@@ -62,27 +62,21 @@ try{
  }
  if($OptOutSlot -ge 1){
   $t=[Diagnostics.Stopwatch]::StartNew()
-  while(!(Test-Path "$run\slot0\compat-lobby-result.txt")){
+  while(!(Test-Path "$run\slot0\compat-lobby-result.txt") -or !(Test-Path "$run\slot$OptOutSlot\gui-auto-key-accept-blocked.txt")){
    foreach($proc in $procs){if($proc.HasExited){throw 'Opt-out trial exited early'}}
-   if($t.Elapsed.TotalSeconds -gt 90){throw 'Opt-out preflight did not complete'}
+   for($i=0;$i -lt 4;$i++){if(Test-Path "$run\slot$i\gui-live-setup-error.txt"){throw (Get-Content "$run\slot$i\gui-live-setup-error.txt" -Raw)}}
+   if($t.Elapsed.TotalSeconds -gt 90){throw 'Opt-out Accept gate did not complete'}
    Start-Sleep -Milliseconds 500
   }
-  if((Get-Content "$run\slot0\compat-lobby-result.txt" -Raw).Trim() -ne 'COMPAT_BLOCKED'){throw 'Opt-out player was allowed into recovery match'}
-  $r=Get-Content "$run\slot0\private-compatibility.txt" -Raw
-  if($r -notmatch "Compat$OptOutSlot - no verified response: enable recovery"){throw 'Opt-out diagnostic missing'}
-  for($i=1;$i -lt 4;$i++){
-   if($i -ne $OptOutSlot){
-    if($r -notmatch "Compat$i - compatible"){throw "Other opted-in guest $i was not compatible"}
-    $g=Get-Content "$run\slot$i\private-compatibility.txt" -Raw
-    if($g -notmatch 'AUTO_KEY_ESTABLISHED'){throw "Other opted-in guest $i did not establish key"}
+  if((Get-Content "$run\slot0\compat-lobby-result.txt" -Raw).Trim() -ne 'ACCEPT_BLOCKED'){throw 'Opt-out player was allowed to accept'}
+  if((Get-Content "$run\slot$OptOutSlot\gui-auto-key-accept-blocked.txt" -Raw).Trim() -ne 'ACCEPT_DISABLED_AND_REJECTED'){throw 'Guest-side Accept gate failed'}
+  for($i=0;$i -lt 4;$i++){
+   if((Test-Path "$run\slot$i\private-compatibility.txt") -and ((Get-Content "$run\slot$i\private-compatibility.txt" -Raw) -match 'AUTO_KEY_GENERATED|AUTO_KEY_ESTABLISHED|AUTO_KEY_START_COMMITTED|AUTO_KEY_START_AUTHENTICATED')){throw 'Session key/preflight activated before all guests consented'}
+   if($i -gt 0 -and $i -ne $OptOutSlot){
+    if((Get-Content "$run\slot$i\gui-auto-key-consent-locked.txt" -Raw).Trim() -ne 'LOCKED_AFTER_ACCEPT'){throw "Guest $i consent was not locked after Accept"}
    }
   }
-  if($r -match 'AUTO_KEY_START_COMMITTED'){throw 'Key activated despite failed preflight'}
-  if((Test-Path "$run\slot$OptOutSlot\private-compatibility.txt") -and ((Get-Content "$run\slot$OptOutSlot\private-compatibility.txt" -Raw) -match 'AUTO_KEY_ESTABLISHED|AUTO_KEY_START_AUTHENTICATED')){throw 'Opted-out guest received key'}
-  for($i=1;$i -lt 4;$i++){
-   if((Get-Content "$run\slot$i\gui-auto-key-consent-locked.txt" -Raw).Trim() -ne 'LOCKED_AFTER_ACCEPT'){throw "Guest $i consent was not locked after Accept"}
-  }
-  Write-Host "GUI_AUTO_KEY_OPTOUT_PASS slot=$OptOutSlot"
+  Write-Host "GUI_AUTO_KEY_OPTOUT_ACCEPT_BLOCKED slot=$OptOutSlot"
   return
  }
  $t=[Diagnostics.Stopwatch]::StartNew()
@@ -115,7 +109,11 @@ try{
   }
   $p=Get-Content "$dir\private-periodic-checkpoint.txt" -Raw
   if($p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=0 frame=300 ' -or $p -notmatch 'PERIODIC_CHECKPOINT_PASS slot=1 frame=2100 '){throw "Slot $i did not use the production schedule"}
-  $r=Get-Content "$dir\private-recovery.txt" -Raw
+  $logs=@(Get-ChildItem -LiteralPath $dir -File -Filter 'private-resync-*.txt')
+  if($logs.Count -ne 1){throw "Expected one timestamped re-sync log for slot $i"}
+  if($logs[0].Name -notmatch '^private-resync-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{3}Z-frame\d+-slot\d+-pid\d+\.txt$'){throw "Invalid re-sync log name: $($logs[0].Name)"}
+  $r=Get-Content -LiteralPath $logs[0].FullName -Raw
+  if($r -notmatch 'RE_SYNC_STARTED_UTC=\d{4}-\d{2}-\d{2}T'){throw 'Missing UTC re-sync timestamp'}
   if($DonorSnapshot){
    if($r -notmatch 'PRIVATE_LAN_AUTHORITY donor=0 votes=3 total=4 outlier=1 ' -or $r -notmatch 'PRIVATE_LAN_RECOVERY_PASS' -or $r -notmatch 'LIVE_(?:HOST|CLIENT)_RESUME frame=(\d+) '){throw "Slot $i did not use authenticated majority-donor recovery"}
   }else{

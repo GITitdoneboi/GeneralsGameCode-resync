@@ -253,7 +253,7 @@ try{
           }
         }
         if($ExerciseHostDialog -and !$dialogClicked){
-          $dialog=[RecoveryDialogTest]::FindWindow('#32770','Private LAN: repeated mismatch')
+          $dialog=[RecoveryDialogTest]::FindWindow('#32770','Re-sync: repeated mismatch')
           if($dialog -ne [IntPtr]::Zero){
             [uint32]$owner=0
             [void][RecoveryDialogTest]::GetWindowThreadProcessId($dialog,[ref]$owner)
@@ -267,7 +267,7 @@ try{
           }
         }
         if($ExerciseTieDialog -and !$dialogClicked){
-          $dialog=[RecoveryDialogTest]::FindWindow('#32770','Private LAN: choose recovery state')
+          $dialog=[RecoveryDialogTest]::FindWindow('#32770','Re-sync: choose game state')
           if($dialog -ne [IntPtr]::Zero){
             [uint32]$owner=0
             [void][RecoveryDialogTest]::GetWindowThreadProcessId($dialog,[ref]$owner)

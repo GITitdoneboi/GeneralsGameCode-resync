@@ -414,6 +414,11 @@ void LANAPI::update()
                 break;
 #endif
 			case LANMessage::MSG_SET_ACCEPT:					// I'm cool with everything as is.
+#if RTS_ZEROHOUR && defined(_WIN32)
+                if(AmIHost() && privateLanLobbyOptedIn() &&
+                   (m_transport->m_inBuffer[i].length!=sizeof(LANMessage) ||
+                    !privateLanLobbyVerifyGuestAccept(*msg,senderIP)))break;
+#endif
 				handleSetAccept( msg, senderIP );
 				break;
 			case LANMessage::MSG_MAP_AVAILABILITY:		// Map status
@@ -433,6 +438,10 @@ void LANAPI::update()
 				break;
 			case LANMessage::MSG_GAME_OPTIONS:				// Here's some info about the game.
 				DEBUG_LOG(("LANAPI::update - got a MSG_GAME_OPTIONS from %d.%d.%d.%d", PRINTF_IP_AS_4_INTS(senderIP)));
+#if RTS_ZEROHOUR && defined(_WIN32)
+                if(m_transport->m_inBuffer[i].length==sizeof(LANMessage))
+                    privateLanLobbyReadRequirement(*msg,senderIP);
+#endif
 				handleGameOptions( msg, senderIP );
 				break;
 			case LANMessage::MSG_INACTIVE:		// someone is telling us that we're inactive.
@@ -755,13 +764,17 @@ void LANAPI::RequestAccept()
 		return;
 
 #if RTS_ZEROHOUR && defined(_WIN32)
+    if(!privateLanLobbyCanAccept())return;
     privateLanLobbyRecordAccept();
 #endif
-	LANMessage msg;
+	LANMessage msg={};
 	fillInLANMessage( &msg );
 	msg.messageType = LANMessage::MSG_SET_ACCEPT;
 	msg.Accept.isAccepted = true;
 	wcslcpy(msg.Accept.gameName, m_currentGame->getName().str(), ARRAY_SIZE(msg.Accept.gameName));
+#if RTS_ZEROHOUR && defined(_WIN32)
+    privateLanLobbyWriteAccept(msg);
+#endif
 	sendMessage(&msg);
 }
 
@@ -880,10 +893,13 @@ void LANAPI::RequestGameOptions( AsciiString gameOptions, Bool isPublic, Unsigne
 		return;
 	}
 
-	LANMessage msg;
+	LANMessage msg={};
 	fillInLANMessage( &msg );
 	msg.messageType = LANMessage::MSG_GAME_OPTIONS;
 	strlcpy(msg.GameOptions.options, gameOptions.str(), ARRAY_SIZE(msg.GameOptions.options));
+#if RTS_ZEROHOUR && defined(_WIN32)
+    privateLanLobbyWriteRequirement(msg);
+#endif
 	sendMessage(&msg, ip);
 
 	m_lastGameopt = gameOptions;

@@ -48,7 +48,7 @@ try {
     if($FaultFrame){$env:GENERALS_RESYNC_PRIVATE_FAULT_FRAME=[string]$FaultFrame}
     if($NewCode){Write-Host "Share this private session code with your friend: $SessionCode"}
     Write-Host "Experimental two-player LAN recovery enabled; TCP port $Port."
-    Write-Host "Recovery log: $(Join-Path $UserDataDirectory 'private-recovery.txt')"
+    Write-Host "Re-sync logs (UTC timestamps): $(Join-Path $UserDataDirectory 'private-resync-*.txt')"
     if($FaultFrame){Write-Warning "Deliberate client-side mismatch scheduled at simulation frame $FaultFrame."}
     $gameArgs=@('-useCwd')
     if(!$Fullscreen){$gameArgs+='-win'}

@@ -1325,12 +1325,28 @@ static bool transferStateDiagnostic(SOCKET sock,ResyncAuth &auth,PrivateStateDia
     if(!sending)for(size_t i=2;i<d.objects.size();i+=2)if(d.objects[i]<=d.objects[i-2])return false;
     return true;
 }
+static std::string privateDiagnosticPlayer(int slot)
+{
+    char prefix[32];snprintf(prefix,sizeof(prefix),"Slot %d",slot+1);
+    std::string label=prefix;
+    const UnicodeString name=TheNetwork->getPlayerName(slot);
+    if(name.isEmpty())return label;
+    label+=" [";
+    const wchar_t *p=name.str();
+    for(int i=0;p[i] && i<32;++i){
+        const unsigned c=(unsigned)p[i];
+        if(c>=32 && c<=126 && c!='\\' && c!=']')label+=(char)c;
+        else{char escaped[12];snprintf(escaped,sizeof(escaped),"\\u%04X",c);label+=escaped;}
+    }
+    label+="]";
+    return label;
+}
 static void appendStateDiagnostic(std::string &report,int slot,int referenceSlot,UnsignedInt hostCRC,UnsignedInt hostRNG,
                                   UnsignedInt peerCRC,UnsignedInt peerRNG,const PrivateStateDiagnostic &host,
                                   const PrivateStateDiagnostic &peer)
 {
     if(hostCRC==peerCRC && hostRNG==peerRNG)return;
-    char prefix[64];snprintf(prefix,sizeof(prefix),"Slot %d vs authority slot %d: ",slot+1,referenceSlot+1);
+    const std::string prefix=privateDiagnosticPlayer(slot)+" vs "+privateDiagnosticPlayer(referenceSlot)+": ";
     report+=prefix;
     bool any=false;
     auto add=[&](const char *name){if(any)report+=", ";report+=name;any=true;};
@@ -1705,7 +1721,42 @@ static bool privateCheckRoster(UnsignedInt expected)
     PrivateLanRecoveryConfig current;
     return privateLanConfig(current) && privateRosterMask(current)==expected;
 }
-static PrivateRecoveryChoice privateHostChoice(int slot,int coordinatorSlot)
+struct PrivateRepeatDialogData { const wchar_t *summary; const wchar_t *details; bool canKick; };
+static INT_PTR CALLBACK privateRepeatDialogProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if(msg==WM_INITDIALOG){
+        const auto *data=reinterpret_cast<const PrivateRepeatDialogData*>(lp);
+        SetWindowTextW(hwnd,L"Re-sync: repeated mismatch");
+        RECT r={};GetClientRect(hwnd,&r);
+        const int w=r.right,h=r.bottom;
+        const HFONT font=(HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        HWND heading=CreateWindowExW(0,L"STATIC",data->summary,
+            WS_CHILD|WS_VISIBLE|SS_LEFT,12,10,w-24,62,hwnd,nullptr,nullptr,nullptr);
+        HWND details=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",data->details,
+            WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY,
+            12,76,w-24,h-134,hwnd,nullptr,nullptr,nullptr);
+        HWND kick=CreateWindowExW(0,L"BUTTON",L"Kick player",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
+            12,h-40,110,28,hwnd,(HMENU)(INT_PTR)IDYES,nullptr,nullptr);
+        HWND retry=CreateWindowExW(0,L"BUTTON",L"Retry re-sync",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
+            w/2-60,h-40,120,28,hwnd,(HMENU)(INT_PTR)IDNO,nullptr,nullptr);
+        HWND end=CreateWindowExW(0,L"BUTTON",L"End match",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
+            w-122,h-40,110,28,hwnd,(HMENU)(INT_PTR)IDCANCEL,nullptr,nullptr);
+        if(!heading || !details || !kick || !retry || !end){EndDialog(hwnd,IDCANCEL);return TRUE;}
+        HWND controls[]={heading,details,kick,retry,end};
+        for(HWND control:controls)SendMessageW(control,WM_SETFONT,(WPARAM)font,TRUE);
+        EnableWindow(kick,data->canKick?TRUE:FALSE);
+        if(!SetTimer(hwnd,1,90000,nullptr)){EndDialog(hwnd,IDCANCEL);return TRUE;}
+        SetFocus(retry);return FALSE;
+    }
+    if(msg==WM_COMMAND){
+        const WORD control=LOWORD(wp);
+        if(control==IDYES && IsWindowEnabled(GetDlgItem(hwnd,IDYES))){EndDialog(hwnd,IDYES);return TRUE;}
+        if(control==IDNO || control==IDCANCEL){EndDialog(hwnd,control);return TRUE;}
+    }
+    if(msg==WM_CLOSE || msg==WM_TIMER){EndDialog(hwnd,IDCANCEL);return TRUE;}
+    return FALSE;
+}
+static PrivateRecoveryChoice privateHostChoice(int slot,int coordinatorSlot,const std::string &diagnostic)
 {
     // Test overrides require the existing explicit isolated regression mode.
     if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)){
@@ -1716,15 +1767,21 @@ static PrivateRecoveryChoice privateHostChoice(int slot,int coordinatorSlot)
         if(!strcmp(choice,"abort"))return PRIVATE_ABORT;
     }
     if(TheGlobalData->m_headless)return PRIVATE_ABORT;
-    if(slot==coordinatorSlot){
-        const int answer=MessageBoxW(ApplicationHWnd,L"The recovery coordinator is the repeated minority outlier. The other players agree. Retry majority recovery? Choosing No ends the match safely. Host removal requires coordinator migration.",L"Private LAN: host divergence",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2|MB_SETFOREGROUND|MB_TOPMOST);
-        return answer==IDYES?PRIVATE_RETRY:PRIVATE_ABORT;
-    }
+    const bool canKick=slot>0 && slot!=coordinatorSlot;
     UnicodeString message;
     UnicodeString name=TheNetwork->getPlayerName(slot);
-    message.format(L"%ls (slot %d) is the sole divergent player for two consecutive recovery checks. All other players agree with each other. This indicates divergence, not blame.\n\nYES: Remove this player and resume with the remaining players.\nNO: Retry recovery with everyone.\nCANCEL: End the match.\n\nPlease respond within two minutes.",name.str(),slot+1);
-    const int answer=MessageBoxW(ApplicationHWnd,message.str(),L"Private LAN: repeated mismatch",MB_YESNOCANCEL|MB_ICONWARNING|MB_DEFBUTTON2|MB_SETFOREGROUND|MB_TOPMOST);
-    return answer==IDYES?PRIVATE_KICK:answer==IDNO?PRIVATE_RETRY:PRIVATE_ABORT;
+    message.format(L"%ls (slot %d) has diverged in two consecutive re-sync checks. All other players agree. %ls Please respond within 90 seconds.",
+        name.str(),slot+1,canKick?L"":L"The coordinator cannot be kicked. ");
+    std::wstring details;
+    for(char c:diagnostic){if(c=='\n')details+=L'\r';details+=(wchar_t)(unsigned char)c;}
+    alignas(DWORD) unsigned char bytes[sizeof(DLGTEMPLATE)+3*sizeof(WORD)]={};
+    DLGTEMPLATE *dialog=reinterpret_cast<DLGTEMPLATE*>(bytes);
+    dialog->style=DS_MODALFRAME|DS_CENTER|WS_POPUP|WS_CAPTION|WS_SYSMENU;
+    dialog->dwExtendedStyle=WS_EX_TOPMOST;
+    dialog->cx=340;dialog->cy=220;
+    PrivateRepeatDialogData data={message.str(),details.c_str(),canKick};
+    const INT_PTR answer=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),dialog,ApplicationHWnd,privateRepeatDialogProc,(LPARAM)&data);
+    return answer==IDYES && canKick?PRIVATE_KICK:answer==IDNO?PRIVATE_RETRY:PRIVATE_ABORT;
 }
 
 // A tie does not establish which state is correct. Present each distinct
@@ -1734,7 +1791,7 @@ static INT_PTR CALLBACK privateTieDialogProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM
 {
     if(msg==WM_INITDIALOG){
         PrivateTieDialogData *data=reinterpret_cast<PrivateTieDialogData*>(lp);
-        SetWindowTextW(hwnd,L"Private LAN: choose recovery state");
+        SetWindowTextW(hwnd,L"Re-sync: choose game state");
         RECT r={};GetClientRect(hwnd,&r);
         const int width=r.right, height=r.bottom;
         const HFONT font=(HFONT)GetStockObject(DEFAULT_GUI_FONT);
@@ -1898,11 +1955,11 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     const int outliers=cfg.humanCount-authority.agreeing;
     if(authority.donor<0)diagnostic="No strict majority of players agrees. Coordinator may choose a state group or end safely. Correctness cannot be independently determined.\n";
     else{
-        char message[160];
+        char message[320];
         if(authority.twoPlayerFallback)
             snprintf(message,sizeof(message),"Two-player tie: using the lobby host fallback; correct state cannot be independently determined.\n");
         else
-            snprintf(message,sizeof(message),"Recovery authority: slot %d (%d of %d players agree).\n",authority.donor+1,authority.agreeing,cfg.humanCount);
+            snprintf(message,sizeof(message),"Re-sync authority: %s (%d of %d players agree).\n",privateDiagnosticPlayer(authority.donor).c_str(),authority.agreeing,cfg.humanCount);
         diagnostic=message;
         const UnsignedInt *reference=privateVote(table,authority.donor);
         for(int n=0;n<MAX_SLOTS;++n){
@@ -1910,7 +1967,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
             const UnsignedInt *vote=privateVote(table,n);
             appendStateDiagnostic(diagnostic,n,authority.donor,reference[0],reference[1],vote[0],vote[1],states[authority.donor],states[n]);
             if(reference[2]!=vote[2]){
-                char line[100];snprintf(line,sizeof(line),"Slot %d: different next object ID.\n",n+1);diagnostic+=line;
+                diagnostic+=privateDiagnosticPlayer(n)+": different next object ID.\n";
             }
         }
     }
@@ -1918,7 +1975,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
                      frame-privateLastSuccessfulRecovery<300;
     const bool repeat=cfg.humanCount>=3 && soleOutlier>=0 && outliers==1 && soleOutlier==privatePreviousOutlier &&
                       cfg.peerIPs[soleOutlier]==privatePreviousOutlierIP && roster==privatePreviousRoster;
-    if(repeat)diagnostic+=soleOutlier==cfg.localSlot?"Repeated host outlier. Choose retry or end.\n":"Repeated sole outlier. Coordinator will choose remove, retry or end.\n";
+    if(repeat)diagnostic+=soleOutlier==cfg.localSlot?"Repeated host outlier. Choose retry or end.\n":"Repeated sole outlier. Coordinator will choose kick, retry or end.\n";
     else if(rapid)diagnostic+="Rapid repeated mismatch without a confirmed recurring sole outlier. Ending match safely.\n";
     const bool manual=authority.donor<0;
     const int historyIndex=privateHistorySelection(history);
@@ -1941,7 +1998,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
 
     int donor=authority.donor;
     if(manual && !rapid && !rollback)donor=privateChooseTieAuthority(table);
-    const PrivateRecoveryChoice action=rollback?PRIVATE_ROLLBACK:donor<0?PRIVATE_ABORT:(repeat?privateHostChoice(soleOutlier,cfg.localSlot):(rapid?PRIVATE_ABORT:PRIVATE_RETRY));
+    const PrivateRecoveryChoice action=rollback?PRIVATE_ROLLBACK:donor<0?PRIVATE_ABORT:(repeat?privateHostChoice(soleOutlier,cfg.localSlot,diagnostic):(rapid?PRIVATE_ABORT:PRIVATE_RETRY));
     const int kicked=action==PRIVATE_KICK?soleOutlier:-1;
     UnsignedInt choice[8]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,action,
                           kicked>0?(UnsignedInt)kicked:MAX_SLOTS,roster,kicked>0?roster&~(1u<<kicked):roster,
@@ -2516,7 +2573,7 @@ bool queuePrivateLanFault()
        !privateLanConfig(cfg)) return false;
     if(cfg.host && cfg.humanCount<3)
     {
-        if(TheInGameUI) TheInGameUI->message(UnicodeString(L"Recovery test F8: use the other player in a two-player match."));
+        if(TheInGameUI) TheInGameUI->message(UnicodeString(L"Re-sync test F8: use the other player in a two-player match."));
         return true;
     }
     privateFaultQueued=true;
@@ -2586,7 +2643,7 @@ static void runPrivateLanFaultProbe()
     char line[160];
     snprintf(line,sizeof(line),"NATIVE_FAULT_INJECTED frame=%u before=%08X after=%08X source=F8",TheGameLogic->getFrame(),prior,TheGameLogic->getCRC(CRC_RECALC));
     if(regression || privateGuiLiveTrial()) checkpointTrace(line);
-    if(TheInGameUI) TheInGameUI->message(UnicodeString(L"Experimental recovery test fault injected."));
+    if(TheInGameUI) TheInGameUI->message(UnicodeString(L"Experimental re-sync test mismatch injected."));
 }
 
 
@@ -2642,7 +2699,7 @@ static void privateArchiveMismatch(FILE *log,const std::string &dir,const Privat
     SaveGameInfo original=*TheGameState->getSaveGameInfo();
     bool saved=false;
     try{
-        const SaveResult result=TheGameState->saveGame(AsciiString(name.c_str()),UnicodeString(L"Pre-recovery mismatch state"),SAVE_FILE_TYPE_NORMAL);
+        const SaveResult result=TheGameState->saveGame(AsciiString(name.c_str()),UnicodeString(L"Pre-re-sync mismatch state"),SAVE_FILE_TYPE_NORMAL);
         saved=result.saveCode==SC_OK;
     }catch(...){}
     *TheGameState->getSaveGameInfo()=original;
@@ -2656,12 +2713,12 @@ static void privateArchiveMismatch(FILE *log,const std::string &dir,const Privat
     }else{DeleteFileA(temp.str());fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=snapshot-write\n");}
     fflush(log);
 }
-static void privateFinishIncidentArchive(const std::string &dir,const char *logPath,long offset)
+static void privateFinishIncidentArchive(const std::string &dir,const char *logPath,long offset,const char *logName)
 {
     if(dir.empty() || offset<0)return;
     FILE *src=fopen(logPath,"rb");if(!src)return;
     if(fseek(src,offset,SEEK_SET)){fclose(src);return;}
-    FILE *dst=fopen((dir+"\\recovery.txt").c_str(),"wb");
+    FILE *dst=fopen((dir+"\\"+logName).c_str(),"wb");
     if(dst){
         unsigned char bytes[4096];size_t n=0,total=0;
         while(total<1024*1024 && (n=fread(bytes,1,sizeof(bytes),src))!=0){
@@ -2687,8 +2744,14 @@ static void runPrivateLanRecovery()
     }
     AsciiString logPath=TheGlobalData->getPath_UserData();
     const bool regression=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0;
-    logPath.concat(regression?"checkpoint-result.txt":"private-recovery.txt");
-    FILE *log=fopen(logPath.str(),"ab");
+    SYSTEMTIME utc={};GetSystemTime(&utc);
+    char logName[160]={};
+    snprintf(logName,sizeof(logName),"private-resync-%04u-%02u-%02u_%02u-%02u-%02u-%03uZ-frame%u-slot%d-pid%lu.txt",
+        (unsigned)utc.wYear,(unsigned)utc.wMonth,(unsigned)utc.wDay,(unsigned)utc.wHour,(unsigned)utc.wMinute,
+        (unsigned)utc.wSecond,(unsigned)utc.wMilliseconds,TheGameLogic->getFrame(),cfg.localSlot+1,(unsigned long)GetCurrentProcessId());
+    logPath.concat(regression?"checkpoint-result.txt":logName);
+    FILE *log=fopen(logPath.str(),regression?"ab":"wb");
+    const bool logOpened=log!=nullptr;
     std::string incidentDir;
     long incidentOffset=-1;
     if(log && fseek(log,0,SEEK_END)==0)incidentOffset=ftell(log);
@@ -2704,12 +2767,15 @@ static void runPrivateLanRecovery()
     {
         const UnsignedInt frame=TheGameLogic->getFrame();
         if(regression) fprintf(log,"NATIVE_CRC_MISMATCH_DETECTED frame=%u\nbefore frame=%u crc=%08X rng=%08X\n",frame,frame,checkpointCRC("before-recovery"),GetGameLogicRandomSeedCRC());
+        fprintf(log,"RE_SYNC_STARTED_UTC=%04u-%02u-%02uT%02u:%02u:%02u.%03uZ\n",
+            (unsigned)utc.wYear,(unsigned)utc.wMonth,(unsigned)utc.wDay,(unsigned)utc.wHour,(unsigned)utc.wMinute,
+            (unsigned)utc.wSecond,(unsigned)utc.wMilliseconds);
         fprintf(log,"PRIVATE_LAN_CRC_MISMATCH frame=%u role=%s\n",frame,cfg.host?"host":"client"); fflush(log);
         writePrivateCRCTrace(log);
         const DWORD recoveryStarted=GetTickCount();
         if(!TheGlobalData->m_headless && TheInGameUI)
         {
-            TheInGameUI->message(UnicodeString(L"Multiplayer mismatch detected. Resynchronising - please wait..."));
+            TheInGameUI->message(UnicodeString(L"Multiplayer mismatch detected. Re-syncing - please wait..."));
             if(TheDisplay) TheDisplay->draw();
         }
         try
@@ -2736,7 +2802,7 @@ static void runPrivateLanRecovery()
         fprintf(log,"%s\n",privateKickLocal?"PRIVATE_LAN_REMOVED_BY_HOST":pass?"PRIVATE_LAN_RECOVERY_PASS":"PRIVATE_LAN_RECOVERY_FAILED");
         if(regression) fprintf(log,"%s\n",pass?"LIVE_RECOVERY_PASS":"LIVE_RECOVERY_FAILED");
         fclose(log);
-        try{privateFinishIncidentArchive(incidentDir,logPath.str(),incidentOffset);}catch(...){}
+        try{privateFinishIncidentArchive(incidentDir,logPath.str(),incidentOffset,logName);}catch(...){}
         privateResetRecentCommands();
     }
     if(pass)recoveryProgress(RecoveryStage::Complete);
@@ -2755,16 +2821,19 @@ static void runPrivateLanRecovery()
         privateTestRecoveryPassed=pass;
         if(!pass && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REPEAT",nullptr,0))TheGameEngine->setQuitting(TRUE);
         if(pass && !TheGlobalData->m_headless && TheInGameUI)
-            TheInGameUI->message(UnicodeString(L"Multiplayer mismatch recovered. Match resumed."));
+            TheInGameUI->message(UnicodeString(L"Re-sync successful. Match resumed."));
         return;
     }
     if(pass)
-        TheInGameUI->message(UnicodeString(L"Multiplayer mismatch recovered. Match resumed."));
+        TheInGameUI->message(UnicodeString(L"Re-sync successful. Match resumed."));
     else
     {
         // A failed restore may have partially changed client state. Do not resume.
         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED","1");
-        MessageBoxA(nullptr,"Private LAN recovery failed. See private-recovery.txt in your Zero Hour user-data folder. The game will close to avoid continuing corrupted state.","Zero Hour - private recovery",MB_OK|MB_ICONERROR);
+        std::string prompt="Re-sync failed. The match will close to avoid continuing with inconsistent game state.";
+        if(logOpened)prompt+=std::string("\n\nRe-sync log: ")+logName+"\nIn your Zero Hour user-data folder.";
+        else prompt+="\n\nThe re-sync log could not be created.";
+        MessageBoxA(nullptr,prompt.c_str(),"Zero Hour - Re-sync failed",MB_OK|MB_ICONERROR);
         TheGameEngine->setQuitting(TRUE);
     }
 }
@@ -3660,6 +3729,30 @@ static void runPrivateLanGuiSmoke()
     else if(compatTest && stage==4 && TheLAN && TheLAN->GetMyGame()){
         auto game=TheLAN->GetMyGame();
         if(testSlot!=0){
+            char optOutText[16]={};
+            const bool autoKey=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0)!=0;
+            const bool optOut=autoKey && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT",optOutText,sizeof(optOutText)) && atoi(optOutText)==testSlot;
+            extern bool privateLanLobbyHostRequiresOptIn();
+            if(autoKey && !privateLanLobbyHostRequiresOptIn())return; // Wait for the host's advertised recovery requirement.
+            if(optOut && guiPlay && options && !TheWindowManager->isHidden(options)){
+                const int local=game->getLocalSlotNum();
+                if(local<0 || game->getMap().isEmpty())return;
+                GameWindow *button=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:ButtonStart"));
+                if(!button)return;
+                if((button->winGetStatus()&WIN_STATUS_ENABLED) || game->getSlot(local)->isAccepted()){
+                    testWrite("gui-live-setup-error.txt","OPTOUT_ACCEPT_NOT_DISABLED");stage=7;return;
+                }
+                // Exercise all local entry points, including a direct system selection.
+                TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
+                TheLAN->RequestAccept();
+                extern bool privateLanLobbyOptedIn();
+                extern bool privateLanLobbySetOptIn(bool);
+                if(!privateLanLobbySetOptIn(true) || !privateLanLobbySetOptIn(false) || privateLanLobbyOptedIn()){
+                    testWrite("gui-live-setup-error.txt","OPTOUT_ACCEPT_LOCKED_CONSENT");stage=7;return;
+                }
+                testWrite("gui-auto-key-accept-blocked.txt","ACCEPT_DISABLED_AND_REJECTED");
+                stage=6;return;
+            }
             if(!game->getMap().isEmpty()){
                 if(!guiPlay)TheLAN->RequestAccept();
                 else if(options && !TheWindowManager->isHidden(options)){
@@ -3690,6 +3783,15 @@ static void runPrivateLanGuiSmoke()
                 ++humans;if(n==0 || game->getSlot(n)->isAccepted())++ready;
                 if(game->getSlot(n)->hasMap())++mapped;
             }
+            char optOutText[16]={};
+            const int optOut=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT",optOutText,sizeof(optOutText))?atoi(optOutText):-1;
+            static DWORD blockedSince=0;
+            if(guiPlay && optOut>0 && optOut<MAX_SLOTS && humans==testCount && ready==testCount-1 && !game->getSlot(optOut)->isAccepted()){
+                if(!blockedSince)blockedSince=GetTickCount();
+                if(GetTickCount()-blockedSince>=5000){
+                    testWrite("compat-lobby-result.txt","ACCEPT_BLOCKED");stage=6;return;
+                }
+            }else blockedSince=0;
             if(humans==testCount && ready==testCount){
                 if(guiPlay && mapped!=testCount){testWrite("gui-live-map-ready.txt","WAITING_FOR_MAPS");return;}
                 if(guiPlay)testWrite("gui-live-map-ready.txt","ALL_MAPS_AVAILABLE");
