@@ -35,6 +35,8 @@ static void drawFramerateBar();
 
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 #include <numeric>
+#include "WW3D2/gfx_vulkan.h"
+#include "Common/OptionPreferences.h"
 #include <stdlib.h>
 #include <windows.h>
 #include <io.h>
@@ -818,6 +820,37 @@ void W3DDisplay::init()
 		if (TheGlobalData->m_incrementalAGPBuf)
 		{
 			SortingRendererClass::SetMinVertexBufferSize(1);
+		}
+		{
+			// graphics settings of the native Vulkan renderer (Options.ini), applied before the renderer starts
+			OptionPreferences prefs;
+			auto flag = [&](const char* key, bool def) { auto it = prefs.find(key); return it == prefs.end() ? def : stricmp(it->second.str(), "no") != 0; };
+			auto number = [&](const char* key, float def) { auto it = prefs.find(key); return it == prefs.end() ? def : (float)atof(it->second.str()); };
+			VkGfx_Settings gs;
+			{ auto it = prefs.find("GraphicsMode"); gs.classic = it != prefs.end() && stricmp(it->second.str(), "classic") == 0; }
+			gs.postProcessing = flag("PostProcessing", true);
+			gs.bloom = flag("Bloom", true);
+			gs.ambientOcclusion = flag("AmbientOcclusion", true);
+			gs.fxaa = flag("AntiAliasingFXAA", true);
+			gs.softShadows = flag("SoftShadows", true);
+			gs.sunAzimuth = number("SunAzimuth", -1.0f);
+			gs.sunElevation = number("SunElevation", -1.0f);
+			gs.clouds = flag("Clouds", false);
+			gs.cloudShadows = flag("CloudShadows", true);
+			gs.cloudBase = number("CloudBase", gs.cloudBase);
+			gs.cloudThickness = number("CloudThickness", gs.cloudThickness);
+			gs.cloudCoverage = number("CloudCoverage", gs.cloudCoverage);
+			gs.cloudDensity = number("CloudDensity", gs.cloudDensity);
+			gs.cloudSpeed = number("CloudSpeed", gs.cloudSpeed);
+			gs.cloudShadowStrength = number("CloudShadowStrength", gs.cloudShadowStrength);
+			gs.dynamicLights = flag("DynamicLights", true);
+			{ auto it = prefs.find("ShadowQuality"); if (it != prefs.end()) gs.shadowQuality = stricmp(it->second.str(), "low") == 0 ? 0 : (stricmp(it->second.str(), "medium") == 0 ? 1 : 2); }
+			{ auto it = prefs.find("AmbientOcclusionQuality"); if (it != prefs.end()) gs.aoHalfResolution = stricmp(it->second.str(), "full") != 0; }
+			gs.dynamicLightStrength = number("DynamicLightStrength", gs.dynamicLightStrength);
+			gs.anisotropy = (int)number("AnisotropicFiltering", (float)gs.anisotropy);
+			gs.pixelLighting = flag("PixelLighting", true);
+			gs.specularStrength = number("SpecularStrength", gs.specularStrength);
+			VkGfx_Configure(gs);
 		}
 		if (WW3D::Init( ApplicationHWnd ) != WW3D_ERROR_OK)
 			throw ERROR_INVALID_D3D;	//failed to initialize.  User probably doesn't have DX 8.1
@@ -1818,7 +1851,7 @@ void W3DDisplay::update()
 	WW3D::Sync(TheGameLogic->hasUpdated());
 
 	// update all views of the world - recomputes data which will affect drawing
-	if (DX8Wrapper::_Get_D3D_Device8() && (DX8Wrapper::_Get_D3D_Device8()->TestCooperativeLevel()) == D3D_OK)
+	if (DX8Wrapper::_Get_D3D_Device8() && (DX8Wrapper::Raw_Test_Cooperative_Level()) == D3D_OK)
 	{
 		// Checking if we have the device before updating views because the heightmap crashes otherwise while
 		// trying to refresh the visible terrain geometry.
@@ -1839,6 +1872,34 @@ void W3DDisplay::step()
 /** Draw the entire W3D Display */
 //=============================================================================
 //DECLARE_PERF_TIMER(W3DDisplay_draw)
+// Timed screenshots for comparing renderers: GENERALS_SHOTS="2,4,6" (seconds of game time, 30 logic frames each), GENERALS_SHOTDIR, GENERALS_SHOTTAG
+static Bool timedScreenshotDue( char *path, size_t size )
+{
+	static std::vector<UnsignedInt> frames;
+	static size_t next = 0;
+	static Bool parsed = FALSE;
+	if (!parsed)
+	{
+		parsed = TRUE;
+		if (const char *e = getenv( "GENERALS_SHOTS" ))
+		{
+			for (const char *p = e; *p; )
+			{
+				frames.push_back( (UnsignedInt)(atof( p ) * 30.0 + 0.5) );
+				const char *c = strchr( p, ',' );
+				if (!c) break;
+				p = c + 1;
+			}
+		}
+	}
+	if (next >= frames.size() || !TheGameLogic || TheGameLogic->getFrame() < frames[next])
+		return FALSE;
+	const char *dir = getenv( "GENERALS_SHOTDIR" ), *tag = getenv( "GENERALS_SHOTTAG" );
+	snprintf( path, size, "%s/%s_%04u.bmp", dir ? dir : ".", tag ? tag : "shot", (unsigned)frames[next] );
+	++next;
+	return TRUE;
+}
+
 void W3DDisplay::draw()
 {
 	//USE_PERF_TIMER(W3DDisplay_draw)
@@ -1975,7 +2036,7 @@ AGAIN:
 
 	do {
 
-		if (DX8Wrapper::_Get_D3D_Device8() && (DX8Wrapper::_Get_D3D_Device8()->TestCooperativeLevel()) == D3D_OK)
+		if (DX8Wrapper::_Get_D3D_Device8() && (DX8Wrapper::Raw_Test_Cooperative_Level()) == D3D_OK)
 		{
 			// TheSuperHackers @info The views are updated in W3DDisplay::update, except in the repeated passes
 			// of this loop, which keep moving the camera while the time is frozen for a camera movement.
@@ -1984,7 +2045,7 @@ AGAIN:
 
 			TheParticleSystemManager->DRAW();
 
-			if (TheWaterRenderObj && TheGlobalData->m_waterType == 2)
+			if (TheWaterRenderObj && (TheGlobalData->m_waterType == 2 || TheWaterRenderObj->wantsMirrorUpdate()))
 				TheWaterRenderObj->updateRenderTargetTextures(primaryW3DView->get3DCamera());	//do a render into each texture
 
 			//Can't render into textures while rendering to screen so these textures need to be updated
@@ -2026,17 +2087,38 @@ AGAIN:
 				if (numRenderTargetPolygons || numRenderTargetVertices)
 					Debug_Statistics::Record_DX8_Polys_And_Vertices(numRenderTargetPolygons,numRenderTargetVertices,ShaderClass::_PresetOpaqueShader);
 
-				// draw all views of the world
+				if (TheGameLogic)
+					VkGfx_SetGameTime( (Real)TheGameLogic->getFrame() / 30.0f );
+				char shotPath[MAX_PATH];
+				const Bool takeShot = timedScreenshotDue( shotPath, sizeof(shotPath) );
+				if (takeShot && VkGfx_NativeActive())
+					VkGfx_RequestScreenshot( shotPath );
+
+				// draw all views of the world (post processed by the native Vulkan backend, if it is in use)
+				{
+					const Coord3D &sunLight = TheGlobalData->m_terrainLightPos[0];
+					{
+						const GlobalData::TerrainLighting &light = TheGlobalData->m_terrainObjectsLighting[TheGlobalData->m_timeOfDay][0];
+						const float ambient[3] = { light.ambient.red, light.ambient.green, light.ambient.blue };
+						const float diffuse[3] = { light.diffuse.red, light.diffuse.green, light.diffuse.blue };
+						VkGfx_SetSceneLighting(ambient, diffuse);
+					}
+					VkGfx_BeginScene3D(-sunLight.x, -sunLight.y, -sunLight.z);
+				}
 				drawViews();
+				VkGfx_EndScene3D();
 
-				// draw the user interface
-				TheInGameUI->DRAW();
+				// draw the user interface (not on timed screenshot frames: they show the bare 3D scene)
+				if (!takeShot || getenv( "GENERALS_SHOTUI" ))		// GENERALS_SHOTUI keeps the interface in the screenshots
+				{
+					TheInGameUI->DRAW();
 
-				TheGameClient->DRAW();
+					TheGameClient->DRAW();
 
-				// draw the mouse
-				if( TheMouse )
-					TheMouse->DRAW();
+					// draw the mouse
+					if( TheMouse )
+						TheMouse->DRAW();
+				}
 
 				if ( m_videoStream && m_videoBuffer )
 				{
@@ -2081,6 +2163,9 @@ AGAIN:
 					// draw the current debug display
 					drawCurrentDebugDisplay();
 				}
+
+				if (takeShot && !VkGfx_NativeActive())
+					takeScreenShot( SCREENSHOT_PNG, 100 );		// classic renderer: the game's own screenshot (user data folder, Screenshots)
 
 #if defined(RTS_DEBUG)
 				if (TheGlobalData->m_benchmarkTimer > 0)
