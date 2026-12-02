@@ -166,6 +166,7 @@ public:
 
 	virtual Int getAverageFPS() override { return m_conMgr->getAverageFPS(); }
 	virtual Int getSlotAverageFPS(Int slot) override;
+    virtual Real getSlotAverageLatency(Int slot) override;
 
 	virtual void attachTransport(Transport *transport) override;
 	virtual void initTransport() override;
@@ -1089,6 +1090,11 @@ Int Network::getNumPlayers()
 		return m_conMgr->getNumPlayers();
 	}
 	return -1;
+}
+
+Real Network::getSlotAverageLatency(Int slot)
+{
+    return m_conMgr ? m_conMgr->getSlotAverageLatency(slot) : -1.0f;
 }
 
 Int Network::getSlotAverageFPS(Int slot) {

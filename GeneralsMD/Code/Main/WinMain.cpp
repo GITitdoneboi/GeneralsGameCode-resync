@@ -512,6 +512,17 @@ LRESULT CALLBACK WndProc( HWND hWnd, UINT message,
 
 				switch( key )
 				{
+                    case VK_F9:
+                    case VK_F10:
+                    {
+                        if (!(lParam & (1L << 30)) && (GetKeyState(VK_CONTROL) & 0x8000) &&
+                            (GetKeyState(VK_SHIFT) & 0x8000))
+                        {
+                            if (key == VK_F9) { extern bool queuePrivateLanDiagnostics(); queuePrivateLanDiagnostics(); }
+                            else { extern bool queuePrivateLanCheckpointExport(); queuePrivateLanCheckpointExport(); }
+                        }
+                        break;
+                    }
                     case VK_F8:
                     {
                         extern bool queuePrivateLanFault();

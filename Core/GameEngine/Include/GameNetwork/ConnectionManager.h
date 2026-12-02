@@ -141,6 +141,7 @@ public:
 
 	Int getAverageFPS();
 	Int getSlotAverageFPS(Int slot);
+    Real getSlotAverageLatency(Int slot);
 
 #if defined(RTS_DEBUG)
 	void debugPrintConnectionCommands();

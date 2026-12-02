@@ -211,3 +211,17 @@ not publish a test package unless the relevant cases have succeeded.
 ## Packaging
 
 Commit source and build the tested GNU Windows executable, then run scripts/package-private-lan.ps1. It creates a ZIP with executable, redistributable winpthreads library and license, source.zip, checksums and installer. No original game assets or Microsoft SDK DLLs are distributed. The installer uses a separately obtained, exact-hash- and Authenticode-verified Microsoft SDK archive without executing the archive or installing DirectX system-wide. Optional legacy batch launchers remain for developer regression testing.
+
+## Private LAN diagnostics and checkpoint export (experimental fork)
+
+These features are enabled for opted-in private LAN matches only. They do not change gameplay rules, simulation frame ordering, or the CRC compatibility checks.
+
+- **Ctrl+Shift+F9:** display a current local network/performance summary. Each participant writes a timestamped private-network-diagnostics text file in its Zero Hour user-data directory, sampling approximately every five seconds. Simulation FPS is measured from elapsed time and frame advancement; draw FPS counts completed WW3D render cycles rather than physical monitor presents. Frame-ack latency is a smoothed engine round-trip measurement, not a raw ping; its history is initially seeded and can become stale during a stall. The normal packet router has other players' reported legacy FPS/latency estimates; other peers show unavailable remote metrics. A connected slot means membership, not proof that packets are arriving. Negative values are unavailable. Traffic rates are measurements, not packet-loss estimates. A stopped simulation alone does not identify fault or blame.
+- **Ctrl+Shift+F10:** the current re-sync coordinator can export a timestamped local peer checkpoint to the Save directory. Serialization occurs at a frame boundary and must leave frame, CRC, RNG and object counter unchanged. The disk/hash worker publishes the snapshot and a sidecar .sav.txt with SHA-256, byte count, frame and roster mask. This is marked LOCAL_PEER_CHECKPOINT_ONLY; it is not a resumable multiplayer save for a new lobby. Do not open it with the ordinary single-player load menu.
+- Temporary interruption grace: private opted-in LAN timeout is at least 120 seconds (retail configuration remains unchanged). The normal disconnect vote remains available; a previously removed or restarted player cannot rejoin through this feature. It does not implement a new IP/session authentication handshake.
+
+Regression fixture (use an isolated runtime and the candidate executable):
+
+    .\scripts\compare-multi-lan-resync.ps1 -Players 3 -Frame 480 -FollowFrames 300 -LateToken -Graphical -DiagnosticsExportFrame 90 -ReconnectStallSeconds 70 -TimeoutSeconds 220 -BinaryOverride <candidate> -RuntimeOverride <isolated-runtime> -NoLegacyDependencies
+
+The fixture suspends only its own last test peer for seventy seconds, resumes it in a finally block, then requires a later controlled mismatch to recover with identical follow-up CRC traces. The export test checks that only the coordinator produced a checkpoint and verifies its sidecar byte count and SHA-256. This is a synthetic test, not evidence that all real networking failures or late-game mismatches are solved.

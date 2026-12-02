@@ -197,19 +197,32 @@ Int DisconnectManager::getPingsReceived()
 }
 
 
+static time_t effectivePlayerTimeout()
+{
+    const time_t configured=TheGlobalData->m_networkPlayerTimeoutTime;
+#if defined(_WIN32)
+    // The private preflight installs this token only for an opted-in session.
+    // Do not alter retail multiplayer behavior or mutate GlobalData.
+    if(TheGameLogic && TheGameLogic->getGameMode()==GAME_LAN &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr,0)==33 &&
+        configured<120000)return 120000;
+#endif
+    return configured;
+}
+
 void DisconnectManager::updateDisconnectStatus(ConnectionManager *conMgr) {
 	for (Int i = 0; i < MAX_SLOTS; ++i) {
 		if (conMgr->isPlayerConnected(i)) {
 			Int slot = translatedSlotPosition(i, conMgr->getLocalPlayerID());
 			if (slot != -1) {
 				time_t curTime = timeGetTime();
-				time_t newTime = TheGlobalData->m_networkPlayerTimeoutTime - (curTime - m_playerTimeouts[slot]);
+				time_t newTime = effectivePlayerTimeout() - (curTime - m_playerTimeouts[slot]);
 
 // if someone is more than 2/3 timed out, lets get our frame numbers sync'd up.  Also if someone is voted out
 // lets do the same thing.
 
 				if (m_haveNotifiedOtherPlayersOfCurrentFrame == FALSE) {
-					if ((newTime < TheGlobalData->m_networkPlayerTimeoutTime / 3) || (isPlayerVotedOut(slot, conMgr) == TRUE)) {
+					if ((newTime < effectivePlayerTimeout() / 3) || (isPlayerVotedOut(slot, conMgr) == TRUE)) {
 						TheNetwork->notifyOthersOfCurrentFrame();
 						m_haveNotifiedOtherPlayersOfCurrentFrame = TRUE;
 					}
@@ -251,7 +264,7 @@ void DisconnectManager::updateDisconnectStatus(ConnectionManager *conMgr) {
 void DisconnectManager::updateWaitForPacketRouter(ConnectionManager *conMgr) {
 /*
 	time_t curTime = timeGetTime();
-	time_t newTime = TheGlobalData->m_networkPlayerTimeoutTime - (curTime - m_packetRouterTimeout);
+	time_t newTime = effectivePlayerTimeout() - (curTime - m_packetRouterTimeout);
 	if (newTime < 0) {
 		newTime = 0;
 
@@ -712,7 +725,7 @@ Bool DisconnectManager::hasPlayerTimedOut(Int slot) {
 		return FALSE;
 	}
 
-	time_t newTime = TheGlobalData->m_networkPlayerTimeoutTime - (timeGetTime() - m_playerTimeouts[slot]);
+	time_t newTime = effectivePlayerTimeout() - (timeGetTime() - m_playerTimeouts[slot]);
 	if (newTime <= 0) {
 		return TRUE;
 	}

@@ -100,6 +100,8 @@ public:
 
 	virtual Int getAverageFPS() = 0;
 	virtual Int getSlotAverageFPS(Int slot) = 0;
+    // Smoothed frame-ack round trip, seconds; negative means unavailable.
+    virtual Real getSlotAverageLatency(Int slot) = 0;
 
 	virtual void attachTransport(Transport *transport) = 0;
 	virtual void initTransport() = 0;

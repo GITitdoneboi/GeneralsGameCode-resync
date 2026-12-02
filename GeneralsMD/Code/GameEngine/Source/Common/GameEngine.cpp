@@ -2788,6 +2788,189 @@ bool queuePrivateLanFault()
     return true;
 }
 
+static bool privateDiagnosticsRequested=false;
+static bool privateCheckpointExportRequested=false;
+
+static bool privateDiagnosticsMatch()
+{
+    return TheNetwork && TheGameLogic && TheGlobalData &&
+        TheGameLogic->isInGame() && !TheGameLogic->isInShellGame() &&
+        !TheGameLogic->isInReplayGame() && TheGameLogic->getGameMode()==GAME_LAN &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",nullptr,0)==33;
+}
+
+bool queuePrivateLanDiagnostics()
+{
+    if(!privateDiagnosticsMatch())return false;
+    privateDiagnosticsRequested=true;
+    return true;
+}
+bool queuePrivateLanCheckpointExport()
+{
+    if(!privateDiagnosticsMatch())return false;
+    privateCheckpointExportRequested=true;
+    return true;
+}
+
+static std::string privateTimestampedName(const char *prefix,UnsignedInt frame,const char *extension)
+{
+    SYSTEMTIME time;GetLocalTime(&time);
+    char name[160];
+    snprintf(name,sizeof(name),"%s-%04u%02u%02u-%02u%02u%02u-%03u-p%lu-f%u%s",
+        prefix,time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,time.wMilliseconds,
+        (unsigned long)GetCurrentProcessId(),frame,extension);
+    return name;
+}
+
+extern UnsignedInt getW3DDrawCountForDiagnostics();
+static void privateLanDiagnostics()
+{
+    static NetworkInterface *network=nullptr;
+    static DWORD lastSample=0;
+    static UnsignedInt lastFrame=0,lastDrawCount=0;
+    static std::string path;
+    if(!privateDiagnosticsMatch()){
+        network=nullptr;path.clear();privateDiagnosticsRequested=false;privateCheckpointExportRequested=false;return;
+    }
+    const DWORD now=GetTickCount();
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(network!=TheNetwork || path.empty()){
+        network=TheNetwork;lastSample=now;lastFrame=frame;lastDrawCount=getW3DDrawCountForDiagnostics();
+        path=std::string(TheGlobalData->getPath_UserData().str())+
+            privateTimestampedName("private-network-diagnostics",frame,".txt");
+        if(FILE *out=fopen(path.c_str(),"a")){
+            fprintf(out,"Private LAN diagnostics: frame-ack round trip is a smoothed engine measurement, not ICMP ping. Initial latency history is seeded. Draw FPS counts completed WW3D render cycles, not monitor presents. Slot FPS estimates are legacy adaptive network metrics. Negative metrics are unavailable. Slot numbers are zero based.\n");
+            fclose(out);
+        }
+    }
+    const DWORD elapsed=now-lastSample;
+    const bool requested=privateDiagnosticsRequested;
+    if(!requested && elapsed<5000)return;
+    privateDiagnosticsRequested=false;
+    const double simRate=(elapsed && frame>=lastFrame)?1000.0*(frame-lastFrame)/elapsed:-1.0;
+    const UnsignedInt drawCount=getW3DDrawCountForDiagnostics();
+    const double renderFps=elapsed && !TheGlobalData->m_headless && drawCount>=lastDrawCount?1000.0*(drawCount-lastDrawCount)/elapsed:-1.0;
+    const Int local=TheNetwork->getLocalPlayerID();
+    const double ackMs=1000.0*TheNetwork->getSlotAverageLatency(local);
+    const double inB=TheNetwork->getIncomingBytesPerSecond(),outB=TheNetwork->getOutgoingBytesPerSecond();
+    const double inP=TheNetwork->getIncomingPacketsPerSecond(),outP=TheNetwork->getOutgoingPacketsPerSecond();
+    const double unknownP=TheNetwork->getUnknownPacketsPerSecond();
+    SYSTEMTIME time;GetLocalTime(&time);
+    if(FILE *out=fopen(path.c_str(),"a")){
+        fprintf(out,"%04u-%02u-%02u %02u:%02u:%02u frame=%u sample_ms=%lu sim_fps=%.2f target_fps=%u draw_fps=%.2f router=%d local=%d ack_ms=%.1f rx_Bps=%.1f tx_Bps=%.1f rx_pps=%.1f tx_pps=%.1f unknown_pps=%.1f mismatch=%d",
+            time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,frame,
+            (unsigned long)elapsed,simRate,TheNetwork->getFrameRate(),renderFps,
+            (int)TheNetwork->isPacketRouter(),local,ackMs,inB,outB,inP,outP,unknownP,(int)TheNetwork->sawCRCMismatch());
+        if(TheLAN && TheLAN->GetMyGame()){
+            const auto *game=TheLAN->GetMyGame();
+            for(Int slot=0;slot<MAX_SLOTS;++slot){
+                if(!game->getConstLANSlot(slot)->isHuman())continue;
+                fprintf(out," slot%d_connected=%d slot%d_engine_fps_estimate=%d slot%d_ack_ms=%.1f",
+                    slot,(int)(slot==local || TheNetwork->isPlayerConnected(slot)),
+                    slot,slot==local?TheNetwork->getAverageFPS():(TheNetwork->isPacketRouter()?TheNetwork->getSlotAverageFPS(slot):-1),
+                    slot,1000.0*TheNetwork->getSlotAverageLatency(slot));
+            }
+        }
+        fputc('\n',out);fclose(out);
+    }
+    if(requested && TheInGameUI){
+        char report[250];
+        snprintf(report,sizeof(report),"Network: sim %.1f/%u FPS, draw %.1f FPS, frame ACK %.0f ms, RX %.0f / TX %.0f packets/s",
+            simRate,TheNetwork->getFrameRate(),renderFps,ackMs,inP,outP);
+        UnicodeString msg;msg.translate(AsciiString(report));TheInGameUI->message(msg);
+    }
+    // Preserve the regular five-second sampling window for a meaningful rate.
+    if(elapsed>=5000){lastSample=now;lastFrame=frame;lastDrawCount=drawCount;}
+}
+
+// Export a verified local peer checkpoint without substituting it into the
+// live re-sync consensus. It is NOT a cross-session multiplayer save.
+static PrivatePendingCheckpoint privateManualExport;
+static void privateCompleteManualExport()
+{
+    auto &job=privateManualExport;
+    if(!job.thread || WaitForSingleObject(job.thread,0)!=WAIT_OBJECT_0)return;
+    CloseHandle(job.thread);job.thread=nullptr;
+    bool ok=job.success;
+    const std::string manifest=job.path+".txt",pending=manifest+".pending";
+    if(ok){
+        FILE *out=fopen(pending.c_str(),"w");
+        if(out){
+            const unsigned char *hash=reinterpret_cast<const unsigned char*>(job.digest);
+            bool written=fprintf(out,"type=LOCAL_PEER_CHECKPOINT_ONLY\nframe=%u\ncrc=%08X\nrng=%08X\nobject_counter=%u\nroster_mask=%02X\nbytes=%zu\nsha256=",
+                job.metadata[0],job.metadata[1],job.metadata[2],job.metadata[3],job.metadata[4],job.bytes.size())>=0;
+            for(int i=0;i<32;++i)if(fprintf(out,"%02x",hash[i])<0)written=false;
+            if(fputc('\n',out)==EOF)written=false;
+            if(fclose(out)!=0)written=false;
+            ok=written && MoveFileExA(pending.c_str(),manifest.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
+        }else ok=false;
+    }
+    if(!ok){DeleteFileA(pending.c_str());DeleteFileA(job.path.c_str());}
+    if(FILE *out=fopen(job.logPath.c_str(),"a")){
+        fprintf(out,"MANUAL_CHECKPOINT_%s frame=%u bytes=%zu path=%s\n",ok?"PASS":"FAILED",job.metadata[0],job.bytes.size(),job.path.c_str());fclose(out);
+    }
+    if(TheInGameUI && privateDiagnosticsMatch())
+        TheInGameUI->message(UnicodeString(ok?L"Local peer checkpoint exported to Save folder.":L"Local peer checkpoint export failed."));
+    job=PrivatePendingCheckpoint();
+}
+
+static void privateExportCheckpointAtBoundary()
+{
+    // Isolated regression trigger; it cannot schedule an export in retail play.
+    static bool tested=false;
+    if(!tested && privateDiagnosticsMatch() && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)){
+        char target[16]={};
+        if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_EXPORT_FRAME",target,sizeof(target)) &&
+            TheGameLogic->getFrame()>=(UnsignedInt)atoi(target)){
+            tested=true;PrivateLanRecoveryConfig cfg;
+            if(privateLanConfig(cfg) && cfg.host)privateCheckpointExportRequested=true;
+        }
+    }
+    if(!privateCheckpointExportRequested)return;
+    privateCheckpointExportRequested=false;
+    PrivateLanRecoveryConfig cfg;
+    if(!privateDiagnosticsMatch() || !privateLanConfig(cfg) || !cfg.host ||
+       GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr,0) ||
+       GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr,0) ||
+       TheNetwork->sawCRCMismatch() || !TheGameState){
+        if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Only the re-sync coordinator can export a checkpoint during normal play."));
+        return;
+    }
+    auto &job=privateManualExport;
+    if(job.thread){
+        if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Checkpoint export is already running."));
+        return;
+    }
+    bool ok=false;
+    try{
+        const UnsignedInt frame=TheGameLogic->getFrame(),crc=TheGameLogic->getCRC(CRC_RECALC),
+            rng=GetGameLogicRandomSeedCRC(),counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
+        const std::string file=privateTimestampedName("private-match-checkpoint",frame,".sav");
+        AsciiString name(file.c_str());
+        CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
+        job.path=TheGameState->getFilePathInSaveDirectory(name).str();
+        job.tempPath=job.path+".pending";
+        job.logPath=std::string(TheGlobalData->getPath_UserData().str())+"private-manual-checkpoints.txt";
+        struct CaptureScope{
+            CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
+            ~CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
+        } scope;
+        ok=TheGameState->capturePrivateCheckpoint(name,job.bytes,RECOVERY_LIMIT) &&
+            TheGameLogic->getFrame()==frame && TheGameLogic->getCRC(CRC_RECALC)==crc &&
+            GetGameLogicRandomSeedCRC()==rng && (UnsignedInt)TheGameLogic->getObjectIDCounter()==counter;
+        if(ok){
+            const UnsignedInt meta[5]={frame,crc,rng,counter,privateRosterMask(cfg)};
+            memcpy(job.metadata,meta,sizeof(meta));job.started=GetTickCount();
+            job.thread=CreateThread(nullptr,0,privateCheckpointWorker,&job,0,nullptr);
+            ok=job.thread!=nullptr;
+        }
+    }catch(...){ok=false;}
+    if(!ok){
+        job=PrivatePendingCheckpoint();
+        if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Local peer checkpoint capture failed."));
+    }
+}
+
 static bool privateGuiLiveTrial();
 static void runPrivateLanFaultProbe()
 {
@@ -4114,6 +4297,8 @@ void GameEngine::update()
 			TheGameClient->UPDATE();
 			TheMessageStream->propagateMessages();
             runPrivateLanGuiSmoke();
+            privateCompleteManualExport();
+            privateLanDiagnostics();
 
 			if (TheNetwork != nullptr)
 			{
@@ -4131,6 +4316,7 @@ void GameEngine::update()
 				TheGameClient->step();
 			}
             privatePeriodicCheckpoint();
+            privateExportCheckpointAtBoundary();
             privateCheckpointCaptureProbe();
             privateJournalMoveProbe();
             if(privateHistoricalReplayProbe())return;

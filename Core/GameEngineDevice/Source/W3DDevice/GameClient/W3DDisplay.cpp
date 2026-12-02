@@ -1900,6 +1900,8 @@ static Bool timedScreenshotDue( char *path, size_t size )
 	return TRUE;
 }
 
+UnsignedInt getW3DDrawCountForDiagnostics(){return WW3D::Get_Frame_Count();}
+
 void W3DDisplay::draw()
 {
 	//USE_PERF_TIMER(W3DDisplay_draw)

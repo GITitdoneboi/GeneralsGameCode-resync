@@ -29,6 +29,8 @@ param(
   [switch]$FullscreenHost,
   [switch]$CaptureDecisionScreenshot,
   [switch]$TintRestoreTest,
+  [ValidateRange(0,100000)][int]$DiagnosticsExportFrame=0,
+  [ValidateRange(0,100)][int]$ReconnectStallSeconds=0,
   [ValidateRange(-1,7)][int]$TieAuthority=-1,
   [switch]$ExerciseTieDialog,
   [ValidateRange(0,100000)][int]$CaptureFrame=0,
@@ -46,6 +48,8 @@ param(
   [switch]$NoLegacyDependencies
 )
 $ErrorActionPreference='Stop'
+if($ReconnectStallSeconds -and ($ReconnectStallSeconds -lt 65 -or !$DiagnosticsExportFrame -or $Frame -lt 360 -or $TimeoutSeconds -lt ($ReconnectStallSeconds+120) -or $RepeatDecision)){throw 'Reconnect stall test needs diagnostics, normal fault frame >= 360, 65-100 seconds, and sufficient timeout.'}
+if($DiagnosticsExportFrame -and (!$Graphical -or !$LateToken -or $DiagnosticsExportFrame -lt 20 -or $DiagnosticsExportFrame -ge $Frame -or $LoadOnlySnapshot -or $WrongToken)){throw 'Diagnostics export requires a normal graphical authenticated match and a pre-fault frame.'}
 if($TintRestoreTest -and (!$Graphical -or !$LateToken -or $RepeatDecision -or $TieFault -or $FollowFrames -lt 300)){throw 'TintRestoreTest requires a graphical donor re-sync and at least 300 follow-up frames.'}
 if($LiveRollback -and (!$Journal -or !$TieFault -or $ReplayProbe)){throw 'LiveRollback requires a journal tie fixture.'}
 if($HistoryBadSlot -ge 0 -and !$LiveRollback){throw 'HistoryBadSlot requires LiveRollback.'}
@@ -161,7 +165,7 @@ if($NoLegacyDependencies){
   if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 }
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -220,6 +224,7 @@ try{
     $env:GENERALS_RESYNC_TEST_AUTO='1'
     $env:GENERALS_RESYNC_TEST_GRAPHICAL=if($Graphical){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_TINT_RESTORE=if($TintRestoreTest){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=if($DiagnosticsExportFrame){[string]$DiagnosticsExportFrame}else{$null}
     $env:GENERALS_RESYNC_TEST_KEYFAULT=if($KeyFault){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_PRODUCTION_XFER=if($LateToken){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_FAULT_PLAYER=if($FaultPlayer){'1'}else{$null}
@@ -267,7 +272,47 @@ try{
       $dialogClicked=$false
       $peerDropped=$false
       $finishSignalled=$false
+      $stallCompleted=$false
+      if($ReconnectStallSeconds -and !('PrivateReconnectStallTest' -as [type])){
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class PrivateReconnectStallTest {
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+}
+"@
+      }
       while(@($procs|Where-Object {!$_.HasExited}).Count){
+        if($ReconnectStallSeconds -and !$stallCompleted){
+          $hostFile=Get-ChildItem "$run\slot0" -File -Filter 'private-network-diagnostics-*.txt'|Select-Object -First 1
+          if($hostFile){
+            $sample=[string](Get-Content $hostFile.FullName -Tail 1)
+            $match=[regex]::Match($sample,' frame=(\d+) ')
+            if($match.Success -and [int]$match.Groups[1].Value -ge [math]::Max(90,$DiagnosticsExportFrame) -and [int]$match.Groups[1].Value -lt ($Frame-30)){
+              $target=$procs[$n-1]
+              if($target.HasExited){throw 'Stall target already exited'}
+              $handle=$target.Handle
+              $rc=[PrivateReconnectStallTest]::NtSuspendProcess($handle)
+              if($rc -ne 0){throw "Suspending isolated peer failed status=$rc"}
+              try{
+                Write-Host "RECONNECT_STALL_BEGIN slot=$($n-1) pid=$($target.Id) frame=$($match.Groups[1].Value) seconds=$ReconnectStallSeconds"
+                $stallTimer=[Diagnostics.Stopwatch]::StartNew()
+                while($stallTimer.Elapsed.TotalSeconds -lt $ReconnectStallSeconds){
+                  Start-Sleep -Seconds 5
+                  Write-Host "RECONNECT_STALL_SAMPLE seconds=$([int]$stallTimer.Elapsed.TotalSeconds) $([string](Get-Content $hostFile.FullName -Tail 1))"
+                }
+                $last=[string](Get-Content $hostFile.FullName -Tail 1)
+                if($last -notmatch 'sim_fps=0\.00 '){throw 'Host did not remain paused during temporary peer stall'}
+              }finally{
+                $rc=[PrivateReconnectStallTest]::NtResumeProcess($handle)
+                if($rc -ne 0){throw "Resuming isolated peer failed status=$rc"}
+                Write-Host 'RECONNECT_STALL_END'
+              }
+              $stallCompleted=$true
+            }
+          }
+        }
         if($KeyFault -and !$keySent){
           $target=$procs[$faultSlot];$target.Refresh()
           $traceFile=Join-Path $run "slot$faultSlot\startup-trace.txt"
@@ -706,6 +751,26 @@ try{
         if($Graphical -and $dumps.Count){throw "Slot $i created graphical crash dump"}
       }
       if($TieFault){Write-Host "MAJORITY_MANUAL_TIE_PASS players=$n donor=$TieAuthority matching_frames=$($ref.Count)"}
+      if($ReconnectStallSeconds){if(!$stallCompleted){throw 'Reconnect stall was not exercised'};Write-Host "RECONNECT_STALL_PASS seconds=$ReconnectStallSeconds players=$n matching_frames=$($ref.Count)"}
+      if($DiagnosticsExportFrame){
+        for($i=0;$i -lt $n;$i++){
+          $diagnostics=@(Get-ChildItem "$run\slot$i" -File -Filter 'private-network-diagnostics-*.txt')
+          if($diagnostics.Count -ne 1){throw "Missing or duplicate match diagnostics slot=$i"}
+          $samples=@(Get-Content $diagnostics[0].FullName|Where-Object {$_ -match ' frame=\d+ sample_ms=\d+ sim_fps='})
+          if(!$samples.Count -or !($samples -match 'draw_fps=\d+\.\d+ router=\d local=\d ack_ms=')){throw "Missing sampled metrics slot=$i"}
+          $exports=@(Get-ChildItem "$run\slot$i\Save" -File -Filter 'private-match-checkpoint-*.sav')
+          if($i -ne 0){
+            if($exports.Count){throw "Unexpected noncoordinator checkpoint slot=$i"}
+          }else{
+            if($exports.Count -ne 1){throw 'Expected exactly one coordinator checkpoint'}
+            $meta=Get-Content ($exports[0].FullName+'.txt') -Raw
+            $digest=(Get-FileHash $exports[0].FullName -Algorithm SHA256).Hash
+            if($meta -notmatch '(?m)^type=LOCAL_PEER_CHECKPOINT_ONLY\r?$' -or $meta -notmatch "(?m)^sha256=$digest\r?$" -or $meta -notmatch "(?m)^bytes=$($exports[0].Length)\r?$"){throw 'Checkpoint metadata or SHA-256 disagrees'}
+            if((Get-Content "$run\slot0\private-manual-checkpoints.txt" -Raw) -notmatch 'MANUAL_CHECKPOINT_PASS'){throw 'Checkpoint export was not confirmed'}
+            Write-Host "DIAGNOSTICS_CHECKPOINT_PASS bytes=$($exports[0].Length) sha256=$digest"
+          }
+        }
+      }
       if($TintRestoreTest){
         $fixture=@{}
         foreach($line in Get-Content "$run\slot0\checkpoint-result.txt"){

@@ -2502,6 +2502,15 @@ Int ConnectionManager::getAverageFPS()
 	return m_frameMetrics.getAverageFPS();
 }
 
+Real ConnectionManager::getSlotAverageLatency(Int slot)
+{
+    if (slot < 0 || slot >= MAX_SLOTS) return -1.0f;
+    if (slot == m_localSlot) return m_frameMetrics.getAverageLatency();
+    // The packet router alone receives the other players' metrics.
+    if (m_packetRouterSlot != m_localSlot || !isPlayerConnected(slot)) return -1.0f;
+    return m_latencyAverages[slot]>0.0f?m_latencyAverages[slot]:-1.0f;
+}
+
 Int ConnectionManager::getSlotAverageFPS(Int slot) {
 	if ((slot < 0) || (slot >= MAX_SLOTS)) {
 		return -1;
