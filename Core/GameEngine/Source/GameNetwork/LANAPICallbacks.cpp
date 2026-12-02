@@ -210,7 +210,7 @@ void LANAPI::OnGameStart()
 		if (m_currentGame->amIHost())
     {
     	pref["Map"] = AsciiStringToQuotedPrintable(m_currentGame->getMap());
-      pref.setSuperweaponRestricted( m_currentGame->getSuperweaponRestriction() > 0 );
+      pref.setSuperweaponLimit( m_currentGame->getSuperweaponRestriction() );
       pref.setStartingCash( m_currentGame->getStartingCash() );
     }
 		pref.write();
@@ -677,6 +677,13 @@ void LANAPI::OnInActive(UnsignedInt IP) {
 
 void LANAPI::OnChat( UnicodeString player, UnsignedInt ip, UnicodeString message, ChatType format )
 {
+#if RTS_ZEROHOUR && defined(_WIN32)
+    if(format==LANCHAT_SYSTEM){
+        extern void privateLanLogLobbyReport(const UnicodeString &,UnsignedInt);
+        privateLanLogLobbyReport(message,ip);
+    }
+#endif
+
 	GameWindow *chatWindow = nullptr;
 
 	if (m_inLobby)

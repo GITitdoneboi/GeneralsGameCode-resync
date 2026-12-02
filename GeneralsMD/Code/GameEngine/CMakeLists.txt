@@ -1161,6 +1161,7 @@ target_include_directories(z_gameengine PRIVATE
 )
 
 target_link_libraries(z_gameengine PRIVATE
+    bcrypt
     corei_gameengine_private
     zi_always
 )

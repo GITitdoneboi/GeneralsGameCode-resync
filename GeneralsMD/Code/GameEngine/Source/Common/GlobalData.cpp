@@ -1049,6 +1049,40 @@ GlobalData::GlobalData()
 	// Set user data directory based on registry settings instead of INI parameters.
 	// This allows us to localize the leaf name.
 	m_userDataDir = BuildUserDataPathFromRegistry();
+
+	// Experimental checkpoint test: keep its saves and extracted maps isolated.
+	char resyncUserData[1024];
+	DWORD resyncPathLen = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",
+		resyncUserData, sizeof(resyncUserData));
+    if (!resyncPathLen) resyncPathLen = GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_USERDATA", resyncUserData, sizeof(resyncUserData));
+    if (!resyncPathLen)
+    {
+        char exe[_MAX_PATH]={};
+        if(GetModuleFileNameA(nullptr,exe,sizeof(exe))>0)
+        {
+            // Direct sidecar launch uses separate user data even before lobby opt-in.
+            char *leaf=strrchr(exe,'\\');
+            if(leaf && _stricmp(leaf+1,"generalszh-private-lan.exe")==0)
+            {
+                char appData[768]={};
+                DWORD n=GetEnvironmentVariableA("LOCALAPPDATA",appData,sizeof(appData));
+                if(n && n<sizeof(appData))
+                {
+                    char parent[920]={};
+                    snprintf(parent,sizeof(parent),"%s\\ZeroHourPrivateLAN",appData);
+                    CreateDirectoryA(parent,nullptr);
+                    int len=snprintf(resyncUserData,sizeof(resyncUserData),"%s\\UserData",parent);
+                    if(len>0 && len<(int)sizeof(resyncUserData)) resyncPathLen=len;
+                }
+            }
+        }
+    }
+	if (resyncPathLen > 0 && resyncPathLen < sizeof(resyncUserData))
+	{
+		m_userDataDir = resyncUserData;
+		if (!m_userDataDir.endsWith("\\"))
+			m_userDataDir.concat('\\');
+	}
 	CreateDirectory(m_userDataDir.str(), nullptr);
 
 	//-allAdvice feature

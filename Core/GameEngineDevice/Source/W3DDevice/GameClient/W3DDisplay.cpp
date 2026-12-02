@@ -828,27 +828,27 @@ void W3DDisplay::init()
 			auto number = [&](const char* key, float def) { auto it = prefs.find(key); return it == prefs.end() ? def : (float)atof(it->second.str()); };
 			VkGfx_Settings gs;
 			{ auto it = prefs.find("GraphicsMode"); gs.classic = it != prefs.end() && stricmp(it->second.str(), "classic") == 0; }
-			gs.postProcessing = flag("PostProcessing", true);
-			gs.bloom = flag("Bloom", true);
-			gs.ambientOcclusion = flag("AmbientOcclusion", true);
-			gs.fxaa = flag("AntiAliasingFXAA", true);
-			gs.softShadows = flag("SoftShadows", true);
+			gs.postProcessing = flag("PostProcessing", false);
+			gs.bloom = flag("Bloom", false);
+			gs.ambientOcclusion = flag("AmbientOcclusion", false);
+			gs.fxaa = flag("AntiAliasingFXAA", false);
+			gs.softShadows = flag("SoftShadows", false);
 			gs.sunAzimuth = number("SunAzimuth", -1.0f);
 			gs.sunElevation = number("SunElevation", -1.0f);
 			gs.clouds = flag("Clouds", false);
-			gs.cloudShadows = flag("CloudShadows", true);
+			gs.cloudShadows = flag("CloudShadows", false);
 			gs.cloudBase = number("CloudBase", gs.cloudBase);
 			gs.cloudThickness = number("CloudThickness", gs.cloudThickness);
 			gs.cloudCoverage = number("CloudCoverage", gs.cloudCoverage);
 			gs.cloudDensity = number("CloudDensity", gs.cloudDensity);
 			gs.cloudSpeed = number("CloudSpeed", gs.cloudSpeed);
 			gs.cloudShadowStrength = number("CloudShadowStrength", gs.cloudShadowStrength);
-			gs.dynamicLights = flag("DynamicLights", true);
+			gs.dynamicLights = flag("DynamicLights", false);
 			{ auto it = prefs.find("ShadowQuality"); if (it != prefs.end()) gs.shadowQuality = stricmp(it->second.str(), "low") == 0 ? 0 : (stricmp(it->second.str(), "medium") == 0 ? 1 : 2); }
 			{ auto it = prefs.find("AmbientOcclusionQuality"); if (it != prefs.end()) gs.aoHalfResolution = stricmp(it->second.str(), "full") != 0; }
 			gs.dynamicLightStrength = number("DynamicLightStrength", gs.dynamicLightStrength);
-			gs.anisotropy = (int)number("AnisotropicFiltering", (float)gs.anisotropy);
-			gs.pixelLighting = flag("PixelLighting", true);
+			gs.anisotropy = (int)number("AnisotropicFiltering", 1.0f);
+			gs.pixelLighting = flag("PixelLighting", false);
 			gs.specularStrength = number("SpecularStrength", gs.specularStrength);
 			VkGfx_Configure(gs);
 		}

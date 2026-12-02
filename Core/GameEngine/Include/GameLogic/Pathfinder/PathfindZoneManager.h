@@ -37,6 +37,7 @@ typedef UnsignedShort zoneStorageType;
  */
 class PathfindZoneManager
 {
+    friend class ResyncPathGrid;
 public:
 	enum {INITIAL_ZONES = 256};
 	enum {ZONE_BLOCK_SIZE = 10};	// Zones are calculated in blocks of 20x20.  This way, the raw zone numbers can be used to

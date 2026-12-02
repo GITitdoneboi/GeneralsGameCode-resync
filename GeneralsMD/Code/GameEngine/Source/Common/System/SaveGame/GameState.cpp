@@ -29,6 +29,7 @@
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
 #include "PreRTS.h"
+#include <typeinfo>
 #include "Common/file.h"
 #include "Common/FileSystem.h"
 #include "Common/GameEngine.h"
@@ -37,6 +38,8 @@
 #include "Common/LatchRestore.h"
 #include "Common/MapObject.h"
 #include "Common/PlayerList.h"
+#include "Common/Player.h"
+#include "Common/GameUtility.h"
 #include "Common/RandomValue.h"
 #include "Common/Radar.h"
 #include "Common/Team.h"
@@ -46,6 +49,10 @@
 #include "GameClient/CampaignManager.h"
 #include "GameClient/GadgetListBox.h"
 #include "GameClient/GameClient.h"
+#include "GameClient/View.h"
+#include "GameClient/ControlBar.h"
+#include "GameClient/Drawable.h"
+#include "GameLogic/Object.h"
 #include "GameClient/GameText.h"
 #include "GameClient/MapUtil.h"
 #include "GameClient/MessageBox.h"
@@ -55,6 +62,9 @@
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/GhostObject.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/AI.h"
+#include "GameLogic/AIPathfind.h"
+#include "Common/XferCRC.h"
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/SidesList.h"
 #include "GameLogic/TerrainLogic.h"
@@ -303,6 +313,44 @@ GameState::~GameState()
 // ------------------------------------------------------------------------------------------------
 /** Init the game state subsystem */
 // ------------------------------------------------------------------------------------------------
+namespace
+{
+bool isCheckpointTest()
+{
+    return (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
+}
+
+class CheckpointRandomSnapshot final : public Snapshot
+{
+public:
+    void clear() { m_pending = false; }
+    void apply()
+    {
+        if (m_pending) RestoreGameLogicRandomState(m_state);
+        m_pending = false;
+    }
+
+protected:
+    void crc(Xfer *xfer) override {}
+    void xfer(Xfer *xfer) override
+    {
+        XferVersion version = 1;
+        xfer->xferVersion(&version, 1);
+        if (xfer->getXferMode() == XFER_SAVE) m_state = GetGameLogicRandomState();
+        xfer->xferUnsignedInt(&m_state.baseSeed);
+        for (int i = 0; i < 6; ++i) xfer->xferUnsignedInt(&m_state.seed[i]);
+        if (xfer->getXferMode() == XFER_LOAD) m_pending = true;
+    }
+    void loadPostProcess() override {}
+
+private:
+    GameLogicRandomState m_state = {};
+    bool m_pending = false;
+};
+
+CheckpointRandomSnapshot checkpointRandomSnapshot;
+}
+
 void GameState::init()
 {
 
@@ -325,7 +373,12 @@ void GameState::init()
 	addSnapshotBlock( "CHUNK_TerrainVisual",					TheTerrainVisual,					SNAPSHOT_SAVELOAD );
 	addSnapshotBlock( "CHUNK_GhostObject",						TheGhostObjectManager,		SNAPSHOT_SAVELOAD );
 
-	// add all the snapshot objects to our list of data blocks for deep CRCs of logic
+    // Register once; lobby opt-in may occur long after engine initialization.
+    addSnapshotBlock("CHUNK_ResyncPathfinder", TheAI->pathfinder(), SNAPSHOT_SAVELOAD);
+    addSnapshotBlock("CHUNK_ResyncAI", TheAI, SNAPSHOT_SAVELOAD);
+    addSnapshotBlock("CHUNK_ResyncRandom", &checkpointRandomSnapshot, SNAPSHOT_SAVELOAD);
+
+    // add all the snapshot objects to our list of data blocks for deep CRCs of logic
 	addSnapshotBlock( "CHUNK_TeamFactory",						TheTeamFactory,						SNAPSHOT_DEEPCRC_LOGICONLY );
 	addSnapshotBlock( "CHUNK_Players",								ThePlayerList,						SNAPSHOT_DEEPCRC_LOGICONLY );
 	addSnapshotBlock( "CHUNK_GameLogic",							TheGameLogic,							SNAPSHOT_DEEPCRC_LOGICONLY );
@@ -542,6 +595,79 @@ AsciiString GameState::findNextSaveFilename( UnicodeString desc )
 /** Save the current state of the engine in a save file
 	* NOTE: filename is a *filename only* */
 // ------------------------------------------------------------------------------------------------
+// Only private periodic saves use this bounded memory serializer.
+ // All calls traverse game objects on the game thread; bytes can subsequently
+ // be written by a worker. Match XferSave's on-disk encoding, including offsets.
+namespace {
+class PrivateMemoryXferSave final : public XferSave {
+public:
+    PrivateMemoryXferSave(std::vector<unsigned char> &out, size_t limit)
+        : bytes(out), maxSize(limit) {}
+    void open(AsciiString identifier) override {
+        Xfer::open(identifier); bytes.clear(); position=0; blocks.clear();
+    }
+    void close() override {
+        if(!blocks.empty())throw XFER_BEGIN_END_MISMATCH;
+        m_identifier.clear();
+    }
+    Int beginBlock() override {
+        blocks.push_back(position);
+        XferBlockSize zero=0;
+        xferImplementation(&zero,sizeof(zero));
+        return XFER_OK;
+    }
+    void endBlock() override {
+        if(blocks.empty())throw XFER_BEGIN_END_MISMATCH;
+        const size_t start=blocks.back();blocks.pop_back();
+        if(start+sizeof(XferBlockSize)>position || start+sizeof(XferBlockSize)>bytes.size())
+            throw XFER_WRITE_ERROR;
+        const XferBlockSize size=static_cast<XferBlockSize>(position-start-sizeof(XferBlockSize));
+        memcpy(bytes.data()+start,&size,sizeof(size));
+    }
+    void skip(Int count) override {
+        if(count<0){
+            const size_t back=static_cast<size_t>(-static_cast<long long>(count));
+            if(back>position)throw XFER_SKIP_ERROR;
+            position-=back;
+        }else{
+            if(static_cast<size_t>(count)>maxSize-position)throw XFER_SKIP_ERROR;
+            position+=static_cast<size_t>(count);
+        }
+    }
+protected:
+    void xferImplementation(void *data, Int count) override {
+        if(count<=0 || static_cast<size_t>(count)>maxSize-position)throw XFER_WRITE_ERROR;
+        const size_t end=position+static_cast<size_t>(count);
+        if(end>bytes.size())bytes.resize(end);
+        memcpy(bytes.data()+position,data,static_cast<size_t>(count));
+        position=end;
+    }
+private:
+    std::vector<unsigned char> &bytes;
+    const size_t maxSize;
+    size_t position=0;
+    std::vector<size_t> blocks;
+};
+}
+bool GameState::capturePrivateCheckpoint(const AsciiString &filename, std::vector<unsigned char> &bytes, size_t limit)
+{
+    if(filename.isEmpty() || !limit)return false;
+    // Same metadata and serialization path as saveGame(SAVE_FILE_TYPE_NORMAL).
+    m_gameInfo.description=UnicodeString(L"Live peer checkpoint");
+    SaveGameInfo *info=getSaveGameInfo();
+    info->saveFileType=SAVE_FILE_TYPE_NORMAL;
+    info->missionMapName.clear();
+    try {
+        PrivateMemoryXferSave xfer(bytes,limit);
+        xfer.open(getFilePathInSaveDirectory(filename));
+        xferSaveData(&xfer,SNAPSHOT_SAVELOAD);
+        xfer.close();
+        return !bytes.empty() && bytes.size()<=limit;
+    } catch(...) {
+        bytes.clear();return false;
+    }
+}
+
 SaveResult GameState::saveGame( AsciiString filename, UnicodeString desc,
 													SaveFileType saveType, SnapshotType which )
 {
@@ -666,6 +792,27 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 	XferLoad xferLoad;
 	xferLoad.open( filepath );
 
+	// A network recovery snapshot is shared simulation state, not a shared camera
+	// or fog-of-war perspective. Capture these receiver-local values before reset.
+	const Bool restoringNetworkView =
+		GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0) != 0 &&
+		!TheGlobalData->m_headless && ThePlayerList && ThePlayerList->getLocalPlayer();
+	ViewLocation localView;
+	Int localPlayerIndex = -1, observedIndex = -1, lookedAtIndex = -1;
+	if (restoringNetworkView)
+	{
+		localPlayerIndex = ThePlayerList->getLocalPlayer()->getPlayerIndex();
+		if (TheTacticalView)
+			TheTacticalView->getLocation(&localView);
+		if (TheControlBar)
+		{
+			if (Player *observed = TheControlBar->getObservedPlayer())
+				observedIndex = observed->getPlayerIndex();
+			if (Player *lookedAt = TheControlBar->getObserverLookAtPlayer())
+				lookedAtIndex = lookedAt->getPlayerIndex();
+		}
+	}
+
 	// clear out the game engine
 	TheGameEngine->reset();
 
@@ -673,6 +820,7 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 	TheGhostObjectManager->saveLockGhostObjects( TRUE );
 
 	LatchRestore<Bool> inLoadGame(m_isInLoadGame, TRUE);
+    checkpointRandomSnapshot.clear();
 
 	// load the save data
 	Bool error = FALSE;
@@ -698,6 +846,67 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 	{
 		// do the post-process from a save game load
 		gameStatePostProcessLoad();
+
+		if (restoringNetworkView)
+		{
+			Player *local = ThePlayerList->getLocalPlayer();
+			// Never make the snapshot donor the receiver's controlling player.
+			if (!local || local->getPlayerIndex() != localPlayerIndex)
+				throw SC_INVALID_DATA;
+
+			if (TheControlBar)
+			{
+				TheControlBar->setObservedPlayer(ThePlayerList->getNthPlayer(observedIndex));
+				TheControlBar->setObserverLookAtPlayer(ThePlayerList->getNthPlayer(lookedAtIndex));
+			}
+			const Int perspective = rts::getObservedOrLocalPlayer()->getPlayerIndex();
+			const Int donorPerspective = TheGhostObjectManager->getLocalPlayerIndex();
+			// The donor's ghost objects have now been attached to the scene.
+			// Repaint the receiver's shroud and replace donor ghosts with its own.
+			TheParticleSystemManager->setLocalPlayerIndex(perspective);
+			ThePartitionManager->refreshShroudForLocalPlayer();
+			TheGhostObjectManager->setLocalPlayerIndex(perspective);
+			TheGameClient->updateFakeDrawables();
+			TheRadar->refreshObjects();
+			TheInGameUI->deselectAllDrawables();
+
+			if (TheTacticalView && localView.isValid())
+				TheTacticalView->setLocation(&localView);
+
+			// Regression evidence for graphical recovery tests, not production telemetry.
+			if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_PLAY", nullptr, 0) &&
+				TheTacticalView && localView.isValid())
+			{
+				ViewLocation restoredView;
+				TheTacticalView->getLocation(&restoredView);
+				const Coord3D &before = localView.getPosition(), &after = restoredView.getPosition();
+				const Bool cameraOK = before.x == after.x && before.y == after.y &&
+					localView.getAngle() == restoredView.getAngle() &&
+					localView.getPitch() == restoredView.getPitch() &&
+					localView.getZoom() == restoredView.getZoom();
+				Int visible = 0, obscured = 0;
+				for (Drawable *draw = TheGameClient->firstDrawable(); draw; draw = draw->getNextDrawable())
+				{
+					Object *obj = draw->getObject();
+					if (obj && obj->getControllingPlayer() == local && obj->isKindOf(KINDOF_STRUCTURE) &&
+						obj->getShroudedStatus(perspective) < OBJECTSHROUD_FOGGED)
+					{
+						++visible;
+						if (draw->getFullyObscuredByShroud()) ++obscured;
+					}
+				}
+				AsciiString path = TheGlobalData->getPath_UserData();
+				path.concat("gui-recovery-view.txt");
+				if (FILE *log = fopen(path.str(), "a"))
+				{
+					fprintf(log, "LOCAL_VIEW frame=%u player=%d donor=%d ghost=%d camera=%d visible=%d obscured=%d track_all=%d x=%.3f y=%.3f\n",
+						TheGameLogic->getFrame(), perspective, donorPerspective,
+						TheGhostObjectManager->getLocalPlayerIndex(), cameraOK, visible, obscured,
+						TheGhostObjectManager->trackAllPlayers(), before.x, before.y);
+					fclose(log);
+				}
+			}
+		}
 	}
 	catch (...)
 	{
@@ -1408,6 +1617,9 @@ void GameState::xferSaveData( Xfer *xfer, SnapshotType which )
 
 			// get block name
 			blockName = blockInfo->blockName;
+            // Preserve ordinary retail-compatible save files when not recovering.
+            if (!isCheckpointTest() && (blockName=="CHUNK_ResyncPathfinder" ||
+                blockName=="CHUNK_ResyncAI" || blockName=="CHUNK_ResyncRandom")) continue;
 
 			DEBUG_LOG(("Looking at block '%s'", blockName.str()));
 
@@ -1576,10 +1788,24 @@ void GameState::addPostProcessSnapshot( Snapshot *snapshot )
 // ------------------------------------------------------------------------------------------------
 /** Post process entry point after all game data has been xferd from disk */
 // ------------------------------------------------------------------------------------------------
+static void checkpointPostLoadPartitionTrace(const char *phase)
+{
+    char dir[1024];
+    if (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir))) return;
+    SetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase);
+    XferCRC trace;
+    trace.open("checkpointPartitionPostLoad");
+    trace.xferSnapshot(ThePartitionManager);
+    trace.close();
+    SetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", nullptr);
+}
+
 void GameState::gameStatePostProcessLoad()
 {
 
-	// post process each snapshot that registered with us
+	checkpointPostLoadPartitionTrace("pre-postprocess");
+    const bool profilePostProcess=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0)!=0;
+    // post process each snapshot that registered with us
 	SnapshotListIterator it;
 	Snapshot *snapshot;
 	for( it = m_snapshotPostProcessList.begin(); it != m_snapshotPostProcessList.end(); /*emtpy*/ )
@@ -1592,7 +1818,20 @@ void GameState::gameStatePostProcessLoad()
 		++it;
 
 		// do processing
-		snapshot->loadPostProcess();
+        const DWORD postStarted=profilePostProcess?GetTickCount():0;
+        const char *postType=profilePostProcess?typeid(*snapshot).name():nullptr;
+        try { snapshot->loadPostProcess(); }
+        catch (...) {
+            if(isCheckpointTest())fprintf(stderr,"RECOVERY_POSTPROCESS_FAILED index=%u gameLogic=%d\n",
+                (unsigned)std::distance(m_snapshotPostProcessList.begin(),it)-1,(int)(snapshot==TheGameLogic));
+            throw;
+        }
+        if(profilePostProcess){
+            const DWORD elapsed=GetTickCount()-postStarted;
+            if(elapsed>=100)
+                fprintf(stderr,"RECOVERY_POSTPROCESS_TIMING index=%u type=%s ms=%lu\n",
+                    (unsigned)std::distance(m_snapshotPostProcessList.begin(),it)-1,postType,(unsigned long)elapsed);
+        }
 
 	}
 
@@ -1600,7 +1839,22 @@ void GameState::gameStatePostProcessLoad()
 	m_snapshotPostProcessList.clear();
 
 	// evil... must ensure this is updated prior to the script engine running the first time.
-	ThePartitionManager->update();
+	    checkpointPostLoadPartitionTrace("pre-partition-update");
+    if (isCheckpointTest()) SetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", "1");
+    try
+    {
+        ThePartitionManager->update();
+    }
+    catch (...)
+    {
+        SetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr);
+        checkpointRandomSnapshot.clear();
+        throw;
+    }
+    SetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr);
+    if (isCheckpointTest()) TheAI->pathfinder()->applyResyncGrid();
+    checkpointRandomSnapshot.apply();
+    checkpointPostLoadPartitionTrace("post-partition-update");
 
 }
 

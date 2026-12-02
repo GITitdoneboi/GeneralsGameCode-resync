@@ -377,6 +377,13 @@ void GameLogic::logicMessageDispatcher( GameMessage *msg, void *userData )
 			if (msg->getType() != GameMessage::MSG_LOGIC_CRC && msg->getType() != GameMessage::MSG_SET_REPLAY_CAMERA)
 			{
 				currentlySelectedGroup = TheAI->createGroup(); // can't do this outside a game - it'll cause sync errors galore.
+                char checkpointDir[1024], checkpointPath[1100];
+                if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", checkpointDir, sizeof(checkpointDir)))
+                {
+                    snprintf(checkpointPath,sizeof(checkpointPath),"%s\\checkpoint-message-events.txt",checkpointDir);
+                    FILE *trace = fopen(checkpointPath,"a");
+                    if(trace) { fprintf(trace,"frame=%u type=%d\n",(unsigned int)TheGameLogic->getFrame(),(int)msg->getType()); fclose(trace); }
+                }
 				CRCGEN_LOG(( "Creating AIGroup %d in GameLogic::logicMessageDispatcher()", currentlySelectedGroup?currentlySelectedGroup->getID():0 ));
 #if RETAIL_COMPATIBLE_AIGROUP
 				msgPlayer->getCurrentSelectionAsAIGroup(currentlySelectedGroup);
@@ -2400,6 +2407,13 @@ bool GameLogic::onLogicCrc(MAYBE_UNUSED GameMessage *msg)
 			return false;
 		}
 
+#if RTS_ZEROHOUR && defined(_WIN32)
+        // In the opted-in protocol a second integer carries the sample frame.
+        extern bool privateLanCollectCRC(Int slot, UnsignedInt sampleFrame, UnsignedInt crc);
+        if(msg->getArgumentCount()==2 && msg->getArgumentDataType(1)==ARGUMENTDATATYPE_INTEGER &&
+           privateLanCollectCRC(slotIndex, msg->getArgument(1)->integer, msg->getArgument(0)->integer))
+            return true;
+#endif
 		if (msgPlayer->isLocalPlayer())
 		{
 #if defined(RTS_DEBUG)

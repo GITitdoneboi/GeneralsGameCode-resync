@@ -90,7 +90,9 @@ public:
 	UnicodeString getRemoteIPEntry(Int i);	// convenience function
 
   Bool getSuperweaponRestricted() const;
+  UnsignedShort getSuperweaponLimit() const;
   Money getStartingCash() const;
   void setSuperweaponRestricted( Bool superweaponRestricted);
+  void setSuperweaponLimit( UnsignedShort restriction );
   void setStartingCash( const Money & startingCash );
 };

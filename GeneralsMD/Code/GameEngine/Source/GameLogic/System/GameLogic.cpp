@@ -857,7 +857,7 @@ static void populateRandomStartPosition( GameInfo *game )
 			continue;
 
 		Int posIdx = slot->getStartPos();
-		if (posIdx >= 0 || posIdx >= numPlayers)
+		if (posIdx >= 0 && posIdx < numPlayers && posIdx < MAX_SLOTS)
 		{
 			hasStartSpotBeenPicked = TRUE;
 			taken[posIdx] = TRUE;
@@ -1077,7 +1077,7 @@ static void populateRandomStartPosition( GameInfo *game )
 void GameLogic::updateLoadProgress( Int progress )
 {
 
-	if( m_loadScreen )
+	if( m_loadScreen && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0) )
 		m_loadScreen->update( progress );
 
 	if (TheGameEngine->getQuitting() || m_quitToDesktopAfterMatch)
@@ -2211,7 +2211,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	updateLoadProgress(LOAD_PROGRESS_END);
 
-	if(isInMultiplayerGame() && TheNetwork)
+	if(isInMultiplayerGame() && TheNetwork && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0))
 	{
 		TheNetwork->loadProgressComplete();
 		TheNetwork->liteupdate();
@@ -2618,8 +2618,247 @@ void GameLogic::processDestroyList()
 //-------------------------------------------------------------------------------------------------
 /** Process the command list passed to the logic from the network */
 //-------------------------------------------------------------------------------------------------
+// Regression-only historical command capture. These records are created
+// immediately before dispatch, not on receipt or local input. A full frame
+// record (including empty frames) is necessary for deterministic replay.
+// Encoding is explicitly word-based: no addresses, unions or padding bytes.
+static UnsignedInt privateJournalReal(Real v)
+{
+    static_assert(sizeof(v)==sizeof(UnsignedInt),"journal real must be 32 bits");
+    UnsignedInt bits=0;memcpy(&bits,&v,sizeof(bits));return bits;
+}
+static bool privateJournalArguments(std::vector<UnsignedInt> &out,const GameMessage *msg)
+{
+    const unsigned count=msg->getArgumentCount();
+    out.push_back(count);
+    for(unsigned i=0;i<count;++i){
+        const auto type=msg->getArgumentDataType(i);
+        const auto *arg=msg->getArgument(i);
+        if(!arg)return false;
+        out.push_back((UnsignedInt)type);
+        switch(type){
+        case ARGUMENTDATATYPE_INTEGER: out.push_back((UnsignedInt)arg->integer);break;
+        case ARGUMENTDATATYPE_REAL: out.push_back(privateJournalReal(arg->real));break;
+        case ARGUMENTDATATYPE_BOOLEAN: out.push_back(arg->boolean?1:0);break;
+        case ARGUMENTDATATYPE_OBJECTID: out.push_back((UnsignedInt)arg->objectID);break;
+        case ARGUMENTDATATYPE_DRAWABLEID: out.push_back((UnsignedInt)arg->drawableID);break;
+        case ARGUMENTDATATYPE_TEAMID: out.push_back(arg->teamID);break;
+        case ARGUMENTDATATYPE_LOCATION:
+            out.push_back(privateJournalReal(arg->location.x));
+            out.push_back(privateJournalReal(arg->location.y));
+            out.push_back(privateJournalReal(arg->location.z));break;
+        case ARGUMENTDATATYPE_PIXEL: out.push_back((UnsignedInt)arg->pixel.x);out.push_back((UnsignedInt)arg->pixel.y);break;
+        case ARGUMENTDATATYPE_PIXELREGION:
+            out.push_back((UnsignedInt)arg->pixelRegion.lo.x);out.push_back((UnsignedInt)arg->pixelRegion.lo.y);
+            out.push_back((UnsignedInt)arg->pixelRegion.hi.x);out.push_back((UnsignedInt)arg->pixelRegion.hi.y);break;
+        case ARGUMENTDATATYPE_TIMESTAMP: out.push_back(arg->timestamp);break;
+        case ARGUMENTDATATYPE_WIDECHAR: out.push_back((UnsignedInt)arg->wChar);break;
+        default:return false;
+        }
+        if(out.size()>16384)return false;
+    }
+    return true;
+}
+struct PrivateJournalCapture {
+    bool finished=false,dynamic=false,memoryOnly=false;
+    FILE *file=nullptr;
+    std::vector<UnsignedInt> buffer;
+    UnsignedInt start=0,end=0,next=0,total=0,commands=0;
+};
+static PrivateJournalCapture privateJournal;
+static PrivateJournalCapture privatePeriodicJournals[2];
+static const char *privatePeriodicJournalName(int slot)
+{
+    return slot==0?"private-command-journal-0.bin":"private-command-journal-1.bin";
+}
+static void privateCloseJournal(PrivateJournalCapture &j)
+{
+    if(j.file)fclose(j.file);
+    j=PrivateJournalCapture();
+}
+void privateDiscardPeriodicJournal(int slot)
+{
+    if(slot>=0 && slot<2)privateCloseJournal(privatePeriodicJournals[slot]);
+}
+bool privateStartPeriodicJournal(int slot,UnsignedInt frame)
+{
+    if(slot<0 || slot>=2 || !frame || frame>0xffffffffu-10000)return false;
+    auto &j=privatePeriodicJournals[slot];
+    privateCloseJournal(j);
+    // Bound the same on-disk journal format in memory during ordinary play.
+    // It is written and verified only if recovery requests this candidate.
+    try {
+        const UnsignedInt header[4]={0x4a524e31,1,frame,0};
+        j.buffer.reserve(32768);j.buffer.assign(header,header+4);
+    }catch(...){privateCloseJournal(j);return false;}
+    j.dynamic=true;j.memoryOnly=true;j.start=j.next=frame;j.end=frame+10000;
+    return true;
+}
+static bool privateFinalizeJournal(PrivateJournalCapture &j,UnsignedInt target)
+{
+    if(!j.dynamic || j.finished || !j.file || j.next!=target || target<=j.start || target-j.start>10000)return false;
+    bool ok=fseek(j.file,3*sizeof(UnsignedInt),SEEK_SET)==0 &&
+            fwrite(&target,sizeof(target),1,j.file)==1;
+    if(fclose(j.file)!=0)ok=false;
+    j.file=nullptr;j.finished=true;j.end=target;
+    fprintf(stderr,"PRIVATE_JOURNAL_%s first=%u through=%u frames=%u commands=%u words=%u\n",
+            ok?"PASS":"FAILED",j.start,target-1,target-j.start,j.commands,j.total);
+    return ok;
+}
+bool privateFinalizeLiveCommandJournal(UnsignedInt target){return privateFinalizeJournal(privateJournal,target);}
+bool privateFinalizePeriodicJournal(int slot,UnsignedInt target)
+{
+    if(slot<0 || slot>=2)return false;
+    auto &j=privatePeriodicJournals[slot];
+    if(!j.memoryOnly)return privateFinalizeJournal(j,target);
+    if(!j.dynamic || j.finished || j.buffer.size()<4 || j.next!=target || target<=j.start ||
+       target-j.start>10000 || j.buffer.size()!=4+j.total)return false;
+    j.buffer[3]=target;
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat(privatePeriodicJournalName(slot));
+    FILE *file=fopen(path.str(),"wb");
+    bool ok=file && fwrite(j.buffer.data(),sizeof(UnsignedInt),j.buffer.size(),file)==j.buffer.size();
+    if(file && fclose(file)!=0)ok=false;
+    if(!ok)DeleteFileA(path.str());
+    j.finished=true;j.end=target;
+    fprintf(stderr,"PRIVATE_JOURNAL_%s first=%u through=%u frames=%u commands=%u words=%u\n",
+            ok?"PASS":"FAILED",j.start,target-1,target-j.start,j.commands,j.total);
+    return ok;
+}
+static void privateCaptureJournalFrame(PrivateJournalCapture &j,CommandList *list,UnsignedInt frame,const char *name,bool regression)
+{
+    if(j.finished || !j.start)return;
+    bool &finished=j.finished;
+    FILE *&file=j.file;
+    UnsignedInt &start=j.start,&end=j.end,&next=j.next,&total=j.total,&commands=j.commands;
+    if(frame<start)return;
+    bool ok=frame==next && frame<end;
+    if(ok && !file && !j.memoryOnly){
+        AsciiString path=TheGlobalData->getPath_UserData();path.concat(name);
+        file=fopen(path.str(),"wb");
+        const UnsignedInt header[4]={0x4a524e31,1,start,j.dynamic?0:end};
+        ok=file && fwrite(header,sizeof(UnsignedInt),4,file)==4;
+    }
+    std::vector<UnsignedInt> words;
+    UnsignedInt count=0;
+    if(ok)for(const GameMessage *msg=list->getFirstMessage();msg;msg=msg->next()){
+        const auto type=msg->getType();
+        if(type<=GameMessage::MSG_BEGIN_NETWORK_MESSAGES || type>=GameMessage::MSG_END_NETWORK_MESSAGES ||
+           type==GameMessage::MSG_LOGIC_CRC || type==GameMessage::MSG_SET_REPLAY_CAMERA)continue;
+        words.push_back((UnsignedInt)type);words.push_back((UnsignedInt)msg->getPlayerIndex());
+        if(words.size()>16384 || !privateJournalArguments(words,msg)){ok=false;break;}
+        ++count;
+    }
+    if(ok){
+        const UnsignedInt header[3]={frame,count,(UnsignedInt)words.size()};
+        if(total+3+words.size()>1048576)ok=false;
+        else if(j.memoryOnly){
+            try {
+                j.buffer.insert(j.buffer.end(),header,header+3);
+                j.buffer.insert(j.buffer.end(),words.begin(),words.end());
+            }catch(...){ok=false;}
+        }else if(fwrite(header,sizeof(UnsignedInt),3,file)!=3 ||
+                (!words.empty() && fwrite(words.data(),sizeof(UnsignedInt),words.size(),file)!=words.size()))ok=false;
+        if(ok){total+=3+(UnsignedInt)words.size();commands+=count;++next;}
+    }
+    if(!ok || next==end){
+        if(j.dynamic)ok=false; // live candidates exceeding the bounded history are ineligible
+        if(file && fclose(file)!=0)ok=false;
+        file=nullptr;finished=true;
+        fprintf(stderr,"PRIVATE_JOURNAL_%s first=%u through=%u frames=%u commands=%u words=%u\n",
+                ok?"PASS":"FAILED",start,end-1,next-start,commands,total);
+        if(!ok && regression)TheGameEngine->setQuitting(TRUE);
+    }
+}
+
+// Bounded diagnostic-only ring: recent synchronized game commands,
+// independent of the rollback journals. No network authentication data.
+namespace {
+constexpr unsigned RECENT_COMMAND_FRAMES=128, RECENT_COMMAND_WORDS=2048;
+struct RecentCommandFrame {
+    UnsignedInt frame=0,count=0,complete=0;
+    std::vector<UnsignedInt> words;
+};
+RecentCommandFrame recentCommands[RECENT_COMMAND_FRAMES];
+unsigned recentCommandStart=0,recentCommandCount=0;
+}
+void privateResetRecentCommands()
+{
+    for(unsigned i=0;i<RECENT_COMMAND_FRAMES;++i)recentCommands[i].words.clear();
+    recentCommandStart=recentCommandCount=0;
+}
+static void privateRememberRecentCommands(CommandList *list,UnsignedInt frame)
+{
+    extern bool privateLanTagCRC();
+    if(!privateLanTagCRC()){
+        if(recentCommandCount)privateResetRecentCommands();
+        return;
+    }
+    if(recentCommandCount && recentCommands[(recentCommandStart+recentCommandCount-1)%RECENT_COMMAND_FRAMES].frame>=frame)
+        privateResetRecentCommands();
+    const unsigned index=(recentCommandStart+recentCommandCount)%RECENT_COMMAND_FRAMES;
+    auto &entry=recentCommands[index];
+    entry.frame=frame;entry.count=0;entry.complete=1;entry.words.clear();
+    try{
+        for(const GameMessage *msg=list->getFirstMessage();msg;msg=msg->next()){
+            const auto type=msg->getType();
+            if(type<=GameMessage::MSG_BEGIN_NETWORK_MESSAGES || type>=GameMessage::MSG_END_NETWORK_MESSAGES ||
+               type==GameMessage::MSG_LOGIC_CRC || type==GameMessage::MSG_SET_REPLAY_CAMERA)continue;
+            entry.words.push_back((UnsignedInt)type);entry.words.push_back((UnsignedInt)msg->getPlayerIndex());
+            if(!privateJournalArguments(entry.words,msg) || entry.words.size()>RECENT_COMMAND_WORDS){
+                entry.complete=0;entry.count=0;entry.words.clear();break;
+            }
+            ++entry.count;
+        }
+    }catch(...){entry.complete=0;entry.count=0;entry.words.clear();}
+    if(recentCommandCount<RECENT_COMMAND_FRAMES)++recentCommandCount;
+    else recentCommandStart=(recentCommandStart+1)%RECENT_COMMAND_FRAMES;
+}
+bool privateDumpRecentCommands(const char *path)
+{
+    FILE *file=fopen(path,"wb");if(!file)return false;
+    const UnsignedInt header[3]={0x52434a31,1,recentCommandCount};
+    bool ok=fwrite(header,sizeof(UnsignedInt),3,file)==3;
+    for(unsigned i=0;i<recentCommandCount && ok;++i){
+        const auto &e=recentCommands[(recentCommandStart+i)%RECENT_COMMAND_FRAMES];
+        const UnsignedInt meta[4]={e.frame,e.count,(UnsignedInt)e.words.size(),e.complete};
+        ok=fwrite(meta,sizeof(UnsignedInt),4,file)==4 &&
+           (e.words.empty() || fwrite(e.words.data(),sizeof(UnsignedInt),e.words.size(),file)==e.words.size());
+    }
+    return fclose(file)==0 && ok;
+}
+
+static void privateCaptureCommandJournal(CommandList *list)
+{
+    extern bool privateHistoricalReplayActive();
+    if(privateHistoricalReplayActive())return;
+    if(!TheNetwork || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || TheGameLogic->isInReplayGame()){
+        if(recentCommandCount)privateResetRecentCommands();
+        return;
+    }
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    privateRememberRecentCommands(list,frame);
+    for(int slot=0;slot<2;++slot)
+        privateCaptureJournalFrame(privatePeriodicJournals[slot],list,frame,privatePeriodicJournalName(slot),false);
+    static const bool enabled=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_JOURNAL",nullptr,0)!=0 &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)!=0 &&
+        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PERIODIC",nullptr,0);
+    if(!enabled)return;
+    auto &j=privateJournal;
+    if(j.finished)return;
+    if(!j.start){
+        char capture[16]={},fault[16]={};
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME",capture,sizeof(capture));
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME",fault,sizeof(fault));
+        j.start=(UnsignedInt)strtoul(capture,nullptr,10);j.end=(UnsignedInt)strtoul(fault,nullptr,10);j.next=j.start;
+        j.dynamic=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_ROLLBACK",nullptr,0)!=0;
+        if(j.dynamic)j.end=j.start+10000;
+        if(j.start<20 || j.end<=j.start || j.end-j.start>10000){j.finished=true;TheGameEngine->setQuitting(TRUE);return;}
+    }
+    privateCaptureJournalFrame(j,list,frame,"private-command-journal.bin",true);
+}
 void GameLogic::processCommandList( CommandList *list )
 {
+    privateCaptureCommandJournal(list);
 	m_cachedCRCs.clear();
 	m_shouldValidateCRCs = FALSE;
 
@@ -3749,7 +3988,9 @@ void GameLogic::update()
 	// would be getting the CRC anyway, so replays can get the CRCs from the exact instant in time as the original.
 	Bool isMPGameOrReplay = (TheRecorder && TheRecorder->isMultiplayer() && getGameMode() != GAME_SHELL && getGameMode() != GAME_NONE);
 	Bool isSoloGameOrReplay = (TheRecorder && !TheRecorder->isMultiplayer() && getGameMode() != GAME_SHELL && getGameMode() != GAME_NONE);
-	Bool generateForMP = (isMPGameOrReplay && (m_frame % TheGameInfo->getCRCInterval()) == 0);
+	extern bool privateHistoricalReplayActive();
+    const bool historicalReplay=privateHistoricalReplayActive();
+    Bool generateForMP = (!historicalReplay && isMPGameOrReplay && (m_frame % TheGameInfo->getCRCInterval()) == 0);
 #ifdef DEBUG_CRC
 	Bool generateForSolo = isSoloGameOrReplay && ((m_frame && (m_frame%100 == 0)) ||
 		(getFrame() >= TheCRCFirstFrameToLog && getFrame() < TheCRCLastFrameToLog && ((m_frame % REPLAY_CRC_INTERVAL) == 0)));
@@ -3757,14 +3998,42 @@ void GameLogic::update()
 	Bool generateForSolo = isSoloGameOrReplay && ((m_frame % REPLAY_CRC_INTERVAL) == 0);
 #endif // DEBUG_CRC
 
-	if (generateForSolo || generateForMP)
+    // Regression only: deliver one peer's sampled CRC in a later command
+    // list, retaining the original sample frame and checksum.
+    static UnsignedInt delayedSample=0, delayedCRC=0;
+    static bool delayedOnce=false;
+    if(delayedSample && m_frame>=delayedSample+5)
+    {
+        GameMessage *delayed=TheMessageStream->appendMessage(GameMessage::MSG_LOGIC_CRC);
+        delayed->appendIntegerArgument(delayedCRC);
+        delayed->appendIntegerArgument(delayedSample);
+        delayedSample=0;
+    }
+	if (!historicalReplay && (generateForSolo || generateForMP))
 	{
 		m_CRC = getCRC( CRC_RECALC );
-		bool isPlayback = (TheRecorder && TheRecorder->isPlaybackMode());
 
+		const bool isPlayback = TheRecorder && TheRecorder->isPlaybackMode();
 		GameMessage *msg = newInstance(GameMessage)(GameMessage::MSG_LOGIC_CRC);
-		msg->appendIntegerArgument(m_CRC);
-		msg->appendBooleanArgument(isPlayback);
+        msg->appendIntegerArgument(m_CRC);
+        // Only an opted-in LAN match uses a sampled CRC frame tag. Retail
+        // network games and replay playback retain the existing CRC format.
+        extern bool privateLanTagCRC();
+        const bool tagged=!isPlayback && privateLanTagCRC();
+        if(tagged) msg->appendIntegerArgument(m_frame);
+        else msg->appendBooleanArgument(isPlayback);
+        bool delayThisSample=false;
+        if(tagged && !delayedOnce && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_SPLIT_CRC",nullptr,0))
+        {
+            char slot[16]={}, fault[16]={}, frame[16]={};
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_SLOT",slot,sizeof(slot));
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FAULT_SLOT",fault,sizeof(fault));
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME",frame,sizeof(frame));
+            if(slot[0] && fault[0] && frame[0] && atoi(slot)==atoi(fault) && m_frame>(UnsignedInt)atoi(frame))
+            {
+                delayedSample=m_frame; delayedCRC=m_CRC; delayedOnce=true; delayThisSample=true;
+            }
+        }
 
 		// TheSuperHackers @info helmutbuhler 13/04/2025
 		// During replay simulation, we bypass TheMessageStream and instead put the CRC message
@@ -3772,7 +4041,8 @@ void GameLogic::update()
 		GameMessageList *messageList = TheMessageStream;
 		if (TheRecorder && TheRecorder->getMode() == RECORDERMODETYPE_SIMULATION_PLAYBACK)
 			messageList = TheCommandList;
-		messageList->appendMessage(msg);
+        if(delayThisSample) deleteInstance(msg);
+        else messageList->appendMessage(msg);
 
 		DEBUG_LOG(("Appended %sCRC on frame %d: %8.8X", isPlayback ? "Playback " : "", m_frame, m_CRC));
 	}
@@ -3785,7 +4055,7 @@ void GameLogic::update()
 
 	// Update the Recorder
 	{
-		TheRecorder->UPDATE();
+		if(!historicalReplay)TheRecorder->UPDATE();
 	}
 
 	// process client commands
@@ -4131,6 +4401,38 @@ void GameLogic::destroyObject( Object *obj )
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
 Bool inCRCGen = FALSE;
+
+// Recovery-time diagnostic only. Sorted object IDs let a host distinguish
+// individual object divergence from a different list order. The regular CRC
+// remains the authority for whether recovery can resume.
+void privateLanDescribeState(UnsignedInt *out,std::vector<UnsignedInt> &objects)
+{
+    objects.clear();
+    std::map<UnsignedInt,UnsignedInt> objectHashes;
+    XferCRC all;
+    all.open("privateObjects");
+    for(Object *obj=TheGameLogic->getFirstObject();obj;obj=obj->getNextObject())
+    {
+        all.xferSnapshot(obj);
+        if(objectHashes.size()<65536){
+            XferCRC one;
+            one.open("privateObject");
+            one.xferSnapshot(obj);
+            one.close();
+            objectHashes[(UnsignedInt)obj->getID()]=one.getCRC();
+        }
+    }
+    all.close();out[0]=all.getCRC();
+    for(auto &entry:objectHashes){objects.push_back(entry.first);objects.push_back(entry.second);}
+    Snapshot *components[]={ThePlayerList,ThePartitionManager,TheAI};
+    for(int i=0;i<3;++i){
+        XferCRC one;
+        one.open("privateComponent");
+        one.xferSnapshot(components[i]);
+        one.close();
+        out[i+1]=one.getCRC();
+    }
+}
 UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 {
 	if (mode != CRC_RECALC)
@@ -4171,7 +4473,17 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 		xferCRC->open(crcName);
 	}
 
-	// calculate CRCs
+	    FILE *checkpointCRCTrace = nullptr;
+    char phase[64], dir[1024], tracePath[1200];
+    DWORD pl = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase, sizeof(phase));
+    DWORD dl = GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir));
+    if (pl && pl < sizeof(phase) && dl && dl < sizeof(dir))
+    {
+        snprintf(tracePath, sizeof(tracePath), "%s\\crc-%s.txt", dir, phase);
+        checkpointCRCTrace = fopen(tracePath, "w");
+    }
+
+    // calculate CRCs
 	Object *obj;
 	DEBUG_ASSERTCRASH(this == TheGameLogic, ("Not in GameLogic"));
 	if (isInGameLogicUpdate())
@@ -4183,7 +4495,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	xferCRC->xferAsciiString(&marker);
 	for( obj = m_objList; obj; obj=obj->getNextObject() )
 	{
-		xferCRC->xferSnapshot( obj );
+		xferCRC->xferSnapshot( obj ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "object %u %08X\n", (unsigned int)obj->getID(), (unsigned int)xferCRC->getCRC());
 	}
 	UnsignedInt seed = GetGameLogicRandomSeedCRC();
 	if (isInGameLogicUpdate())
@@ -4201,7 +4513,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	}
 	marker = "MARKER:ThePartitionManager";
 	xferCRC->xferAsciiString(&marker);
-	xferCRC->xferSnapshot( ThePartitionManager );
+	xferCRC->xferSnapshot( ThePartitionManager ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "ThePartitionManager %08X\n", (unsigned int)xferCRC->getCRC());
 	if (isInGameLogicUpdate())
 	{
 		CRCGEN_LOG(("CRC after partition manager for frame %d is 0x%8.8X", m_frame, xferCRC->getCRC()));
@@ -4223,7 +4535,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 
 	marker = "MARKER:ThePlayerList";
 	xferCRC->xferAsciiString(&marker);
-	xferCRC->xferSnapshot( ThePlayerList );
+	xferCRC->xferSnapshot( ThePlayerList ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "ThePlayerList %08X\n", (unsigned int)xferCRC->getCRC());
 	if (isInGameLogicUpdate())
 	{
 		CRCGEN_LOG(("CRC after PlayerList for frame %d is 0x%8.8X", m_frame, xferCRC->getCRC()));
@@ -4231,7 +4543,7 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 
 	marker = "MARKER:TheAI";
 	xferCRC->xferAsciiString(&marker);
-	xferCRC->xferSnapshot( TheAI );
+	xferCRC->xferSnapshot( TheAI ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "TheAI %08X\n", (unsigned int)xferCRC->getCRC());
 	if (isInGameLogicUpdate())
 	{
 		CRCGEN_LOG(("CRC after AI for frame %d is 0x%8.8X", m_frame, xferCRC->getCRC()));
@@ -4244,7 +4556,22 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 		TheGameState->friend_xferSaveDataForCRC(xferCRC, SNAPSHOT_DEEPCRC_LOGICONLY);
 	}
 
-	xferCRC->close();
+	    if (checkpointCRCTrace)
+    {
+        // Independent checksums avoid conflating a prior component's divergence.
+        Snapshot *components[] = { ThePartitionManager, ThePlayerList, TheAI };
+        const char *names[] = { "partition", "players", "ai" };
+        for (int i = 0; i != 3; ++i)
+        {
+            XferCRC independent;
+            independent.open("checkpointComponent");
+            independent.xferSnapshot(components[i]);
+            independent.close();
+            fprintf(checkpointCRCTrace, "independent %s %08X\n", names[i], (unsigned int)independent.getCRC());
+        }
+        fclose(checkpointCRCTrace);
+    }
+    xferCRC->close();
 
 	UnsignedInt theCRC = xferCRC->getCRC();
 
@@ -4592,7 +4919,7 @@ void GameLogic::processProgressComplete(Int playerId)
 Bool GameLogic::isProgressComplete()
 {
 	//If we're not in a network game, always return true
-	if(!isInMultiplayerGame() || !TheNetwork || m_forceGameStartByTimeOut)
+	if(!isInMultiplayerGame() || !TheNetwork || m_forceGameStartByTimeOut || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0))
 		return TRUE;
 
 	// Only loop on the Number of players we got in here
@@ -4988,16 +5315,34 @@ void GameLogic::prepareLogicForObjectLoad()
   * 11: TheSuperHackers @fix Save objects in reverse order so they load in correct order
 	*/
 // ------------------------------------------------------------------------------------------------
+namespace {
+struct CheckpointUpdateEntry
+{
+    ObjectID owner;
+    UnsignedInt moduleIndex;
+    UnsignedInt priority;
+};
+// No serialized pointers: these identifiers are resolved after the world has been loaded.
+static std::vector<CheckpointUpdateEntry> checkpointUpdateOrder;
+static bool checkpointUpdateOrderPending = false;
+}
 void GameLogic::xfer( Xfer *xfer )
 {
 
 	// version
 #if RETAIL_COMPATIBLE_XFER_SAVE
-	const XferVersion currentVersion = 10;
+	const XferVersion ordinaryVersion = 10;
 #else
-	const XferVersion currentVersion = 11;
+	const XferVersion ordinaryVersion = 11;
 #endif
-	XferVersion version = currentVersion;
+	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
+    const XferVersion currentVersion = checkpoint ? 12 : ordinaryVersion;
+    if (xfer->getXferMode() == XFER_LOAD)
+    {
+        checkpointUpdateOrder.clear();
+        checkpointUpdateOrderPending = false;
+    }
+    XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	// logic frame number
@@ -5072,6 +5417,13 @@ void GameLogic::xfer( Xfer *xfer )
 		Team *defaultTeam = ThePlayerList->getNeutralPlayer()->getDefaultTeam();
 		const ThingTemplate *thingTemplate;
 
+        // Test-only trace: compare the snapshot roster against objects actually created.
+        const bool auditLoad = version >= 12 &&
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) &&
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_OBJECT_LOAD_AUDIT", nullptr, 0);
+        if (auditLoad)
+            fprintf(stderr,"RECOVERY_LOAD_AUDIT_BEGIN saved_count=%u initial_count=%u next_id=%u\n",
+                (unsigned)objectCount,(unsigned)getObjectCount(),(unsigned)m_nextObjID);
 		// read all objects
 		Int objectDataSize;
 		UnsignedShort tocID;
@@ -5107,11 +5459,25 @@ void GameLogic::xfer( Xfer *xfer )
 
 			}
 
+            const UnsignedInt beforeCount = auditLoad ? getObjectCount() : 0;
 			// create new object
 			obj = TheThingFactory->newObject( thingTemplate, defaultTeam );
+            const ObjectID temporaryID = auditLoad ? obj->getID() : INVALID_ID;
+            const UnsignedInt afterCreate = auditLoad ? getObjectCount() : 0;
 
 			// xfer the rest of the object data
 			xfer->xferSnapshot( obj );
+            if (auditLoad)
+            {
+                const UnsignedInt afterXfer = getObjectCount();
+                if (afterCreate != beforeCount + 1 || afterXfer != afterCreate)
+                    fprintf(stderr,"RECOVERY_LOAD_SIDE_EFFECT index=%u name=%s temp_id=%u saved_id=%u before=%u created=%u transferred=%u\n",
+                        (unsigned)i,thingTemplate->getName().str(),(unsigned)temporaryID,(unsigned)obj->getID(),
+                        (unsigned)beforeCount,(unsigned)afterCreate,(unsigned)afterXfer);
+                if (obj->getID() >= temporaryID)
+                    fprintf(stderr,"RECOVERY_LOAD_UNEXPECTED_ID index=%u name=%s id=%u temporary=%u\n",
+                        (unsigned)i,thingTemplate->getName().str(),(unsigned)obj->getID(),(unsigned)temporaryID);
+            }
 
 			// end of block of data (not necessary in a load, but looks symettrically nice)
 			xfer->endBlock();
@@ -5121,6 +5487,19 @@ void GameLogic::xfer( Xfer *xfer )
 				TheAI->pathfinder()->addWallPiece( obj );
 
 		}
+
+        const UnsignedInt restoredCount = version >= 12 ? getObjectCount() : 0;
+        if (auditLoad)
+            fprintf(stderr,"RECOVERY_LOAD_AUDIT_END saved_count=%u actual_count=%u next_id=%u\n",
+                (unsigned)objectCount,(unsigned)restoredCount,(unsigned)m_nextObjID);
+        // A private checkpoint describes the complete object roster. If load
+        // side-effects created or dropped any object, fail before postprocess.
+        if (version >= 12 && restoredCount != objectCount)
+        {
+            fprintf(stderr,"RECOVERY_OBJECT_COUNT_INVALID saved=%u restored=%u\n",
+                (unsigned)objectCount,(unsigned)restoredCount);
+            throw SC_INVALID_DATA;
+        }
 
 		// TheSuperHackers @fix bobtista 07/03/2026 Reverse object list after load.
 		// Objects are prepended during creation, which reverses the saved order.
@@ -5345,11 +5724,50 @@ void GameLogic::xfer( Xfer *xfer )
   {
     m_superweaponRestriction = 0;
   }
+
+    // version 12: the heap layout itself determines ordering of equal-priority updates.
+    // Rebuilding it from the object list can assign random values to different objects.
+    if (version >= 12)
+    {
+        UnsignedInt count = (UnsignedInt)m_sleepyUpdates.size();
+        xfer->xferUnsignedInt(&count);
+        if (count > 1000000) throw SC_INVALID_DATA;
+        if (xfer->getXferMode() == XFER_SAVE)
+        {
+            for (UnsignedInt i = 0; i < count; ++i)
+            {
+                UpdateModulePtr update = m_sleepyUpdates[i];
+                const Object *owner = update->friend_getObject();
+                if (!owner) throw SC_INVALID_DATA;
+                CheckpointUpdateEntry entry = { owner->getID(), 0, update->friend_getPriority() };
+                BehaviorModule **module = owner->getBehaviorModules();
+                for (; *module; ++module, ++entry.moduleIndex)
+                    if ((*module)->getUpdate() == update) break;
+                if (!*module) throw SC_INVALID_DATA;
+                xfer->xferObjectID(&entry.owner);
+                xfer->xferUnsignedInt(&entry.moduleIndex);
+                xfer->xferUnsignedInt(&entry.priority);
+            }
+        }
+        else
+        {
+            checkpointUpdateOrder.resize(count);
+            for (UnsignedInt i = 0; i < count; ++i)
+            {
+                CheckpointUpdateEntry &entry = checkpointUpdateOrder[i];
+                xfer->xferObjectID(&entry.owner);
+                xfer->xferUnsignedInt(&entry.moduleIndex);
+                xfer->xferUnsignedInt(&entry.priority);
+            }
+            checkpointUpdateOrderPending = true;
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------
 /** Load post process entry point */
 // ------------------------------------------------------------------------------------------------
+extern ObjectID privateLanLoadedObjectIDCounter();
 void GameLogic::loadPostProcess()
 {
 
@@ -5365,7 +5783,26 @@ void GameLogic::loadPostProcess()
 	Object *obj;
 	for( obj = getFirstObject(); obj; obj = obj->getNextObject() )
 		if( obj->getID() >= m_nextObjID )
-			m_nextObjID = (ObjectID)((UnsignedInt)obj->getID() + 1);
+            m_nextObjID = (ObjectID)((UnsignedInt)obj->getID() + 1);
+
+    if (checkpointUpdateOrderPending)
+    {
+        const ObjectID savedCounter = privateLanLoadedObjectIDCounter();
+        if (savedCounter == INVALID_ID || savedCounter < m_nextObjID)
+        {
+            fprintf(stderr,"RECOVERY_OBJECT_ID_INVALID saved=%u in_use_next=%u\n",(unsigned)savedCounter,(unsigned)m_nextObjID);
+            if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) &&
+                GetEnvironmentVariableA("GENERALS_RESYNC_TEST_OBJECT_LOAD_AUDIT", nullptr, 0))
+                for (Object *unexpected = getFirstObject(); unexpected; unexpected = unexpected->getNextObject())
+                    if (unexpected->getID() >= savedCounter)
+                        fprintf(stderr,"RECOVERY_UNSAVED_OBJECT id=%u name=%s\n",
+                            (unsigned)unexpected->getID(),unexpected->getTemplate()->getName().str());
+            throw SC_INVALID_DATA;
+        }
+        if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0))
+            fprintf(stderr,"RECOVERY_OBJECT_ID_COUNTER saved=%u in_use_next=%u\n",(unsigned)savedCounter,(unsigned)m_nextObjID);
+        m_nextObjID=savedCounter;
+    }
 
 	// blow away the sleepy update and normal update module lists
 	for (std::vector<UpdateModulePtr>::iterator it = m_sleepyUpdates.begin(); it != m_sleepyUpdates.end(); ++it)
@@ -5424,5 +5861,46 @@ void GameLogic::loadPostProcess()
 
 	// re-sort the priority queue all at once now that all modules are on it
 	remakeSleepyUpdate();
+    if (checkpointUpdateOrderPending)
+    {
+        checkpointUpdateOrderPending = false;
+        if (checkpointUpdateOrder.size() != m_sleepyUpdates.size()){
+            fprintf(stderr,"RECOVERY_HEAP_SIZE saved=%u rebuilt=%u\n",(unsigned)checkpointUpdateOrder.size(),(unsigned)m_sleepyUpdates.size());
+            throw SC_INVALID_DATA;
+        }
+        std::vector<UpdateModulePtr> restored;
+        restored.reserve(checkpointUpdateOrder.size());
+        std::vector<bool> seen(m_sleepyUpdates.size(), false);
+        for (const CheckpointUpdateEntry &entry : checkpointUpdateOrder)
+        {
+            Object *owner = findObjectByID(entry.owner);
+            if (!owner){fprintf(stderr,"RECOVERY_HEAP_OWNER id=%u\n",(unsigned)entry.owner);throw SC_INVALID_DATA;}
+            BehaviorModule **module = owner->getBehaviorModules();
+            UnsignedInt i = 0;
+            while (*module && i < entry.moduleIndex) { ++module; ++i; }
+            if (!*module){fprintf(stderr,"RECOVERY_HEAP_MODULE owner=%u module=%u\n",(unsigned)entry.owner,entry.moduleIndex);throw SC_INVALID_DATA;}
+#ifdef DIRECT_UPDATEMODULE_ACCESS
+            UpdateModulePtr update = (UpdateModulePtr)((*module)->getUpdate());
+#else
+            UpdateModulePtr update = (*module)->getUpdate();
+#endif
+            if (!update){fprintf(stderr,"RECOVERY_HEAP_TYPE owner=%u module=%u\n",(unsigned)entry.owner,entry.moduleIndex);throw SC_INVALID_DATA;}
+            int oldIndex = update->friend_getIndexInLogic();
+            if (oldIndex < 0 || (size_t)oldIndex >= seen.size() || seen[oldIndex] ||
+                m_sleepyUpdates[oldIndex] != update){fprintf(stderr,"RECOVERY_HEAP_INDEX owner=%u module=%u old=%d\n",(unsigned)entry.owner,entry.moduleIndex,oldIndex);throw SC_INVALID_DATA;}
+            seen[oldIndex] = true;
+            update->friend_setNextCallFrame(entry.priority >> 2);
+            if (update->friend_getPriority() != entry.priority){fprintf(stderr,"RECOVERY_HEAP_PRIORITY owner=%u module=%u saved=%u actual=%u\n",(unsigned)entry.owner,entry.moduleIndex,entry.priority,update->friend_getPriority());throw SC_INVALID_DATA;}
+            if (!restored.empty() && isLowerPriority(restored[(restored.size()-1)/2], update)){
+                fprintf(stderr,"RECOVERY_HEAP_ORDER owner=%u module=%u pos=%u saved=%u parent=%u\n",(unsigned)entry.owner,entry.moduleIndex,(unsigned)restored.size(),entry.priority,restored[(restored.size()-1)/2]->friend_getPriority());
+                throw SC_INVALID_DATA;
+            }
+            restored.push_back(update);
+        }
+        m_sleepyUpdates.swap(restored);
+        for (size_t i = 0; i < m_sleepyUpdates.size(); ++i)
+            m_sleepyUpdates[i]->friend_setIndexInLogic((Int)i);
+        checkpointUpdateOrder.clear();
+    }
 
 }

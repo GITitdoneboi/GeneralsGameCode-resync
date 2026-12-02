@@ -37,6 +37,10 @@
 #include "GameLogic/GameLogic.h"
 
 
+#if RTS_ZEROHOUR && defined(_WIN32)
+#include "PrivateLanCompatibility.inc"
+#endif
+
 static const UnsignedShort lobbyPort = 8086; ///< This is the UDP port used by all LANAPI communication
 
 AsciiString GetMessageTypeString(UnsignedInt type);
@@ -137,6 +141,10 @@ void LANAPI::init()
 
 void LANAPI::reset()
 {
+#if RTS_ZEROHOUR && defined(_WIN32)
+    privateLanLobbyCompatibilityReset();
+#endif
+
 	if (m_inLobby)
 	{
 		LANMessage msg;
@@ -399,7 +407,18 @@ void LANAPI::update()
 				break;
 
 				// Game options, chat, etc
+#if RTS_ZEROHOUR && defined(_WIN32)
+            case LANMessage::MSG_PRIVATE_COMPAT:
+                if(m_transport->m_inBuffer[i].length==sizeof(LANMessage))
+                    compatReceive(*msg,senderIP,[this](LANMessage &out,UnsignedInt ip){fillInLANMessage(&out);sendMessage(&out,ip);});
+                break;
+#endif
 			case LANMessage::MSG_SET_ACCEPT:					// I'm cool with everything as is.
+#if RTS_ZEROHOUR && defined(_WIN32)
+                if(AmIHost() && privateLanLobbyOptedIn() &&
+                   (m_transport->m_inBuffer[i].length!=sizeof(LANMessage) ||
+                    !privateLanLobbyVerifyGuestAccept(*msg,senderIP)))break;
+#endif
 				handleSetAccept( msg, senderIP );
 				break;
 			case LANMessage::MSG_MAP_AVAILABILITY:		// Map status
@@ -409,6 +428,9 @@ void LANAPI::update()
 				handleChat( msg, senderIP );
 				break;
 			case LANMessage::MSG_GAME_START:					// Hold on; we're starting!
+#if RTS_ZEROHOUR && defined(_WIN32)
+                if(m_transport->m_inBuffer[i].length!=sizeof(LANMessage))break;
+#endif
 				handleGameStart( msg, senderIP );
 				break;
 			case LANMessage::MSG_GAME_START_TIMER:
@@ -416,6 +438,10 @@ void LANAPI::update()
 				break;
 			case LANMessage::MSG_GAME_OPTIONS:				// Here's some info about the game.
 				DEBUG_LOG(("LANAPI::update - got a MSG_GAME_OPTIONS from %d.%d.%d.%d", PRINTF_IP_AS_4_INTS(senderIP)));
+#if RTS_ZEROHOUR && defined(_WIN32)
+                if(m_transport->m_inBuffer[i].length==sizeof(LANMessage))
+                    privateLanLobbyReadRequirement(*msg,senderIP);
+#endif
 				handleGameOptions( msg, senderIP );
 				break;
 			case LANMessage::MSG_INACTIVE:		// someone is telling us that we're inactive.
@@ -436,6 +462,9 @@ void LANAPI::update()
 	}
 	if(LANbuttonPushed)
 		return;
+#if RTS_ZEROHOUR && defined(_WIN32)
+    compatTick([this](LANMessage &out,UnsignedInt ip){fillInLANMessage(&out);sendMessage(&out,ip);});
+#endif
 	// Send out periodic I'm Here messages
 	if (now > s_resendDelta + m_lastResendTime)
 	{
@@ -733,11 +762,18 @@ void LANAPI::RequestAccept()
 	if (m_inLobby || !m_currentGame)
 		return;
 
-	LANMessage msg;
+#if RTS_ZEROHOUR && defined(_WIN32)
+    if(!privateLanLobbyCanAccept())return;
+    privateLanLobbyRecordAccept();
+#endif
+	LANMessage msg={};
 	fillInLANMessage( &msg );
 	msg.messageType = LANMessage::MSG_SET_ACCEPT;
 	msg.Accept.isAccepted = true;
 	wcslcpy(msg.Accept.gameName, m_currentGame->getName().str(), ARRAY_SIZE(msg.Accept.gameName));
+#if RTS_ZEROHOUR && defined(_WIN32)
+    privateLanLobbyWriteAccept(msg);
+#endif
 	sendMessage(&msg);
 }
 
@@ -800,10 +836,22 @@ void LANAPI::RequestGameStart()
 {
 	if (m_inLobby || !m_currentGame || m_currentGame->getIP(0) != m_localIP)
 		return;
+#if RTS_ZEROHOUR && defined(_WIN32)
+    if(!privateLanLobbyFinalCheck()){
+        ResetGameStartTimer();
+        LANEnableStartButton(TRUE);
+        RequestChat(UnicodeString(L"Compatibility changed; check again before starting."),LANCHAT_SYSTEM);
+        return;
+    }
+#endif
 
-	LANMessage msg;
+
+	LANMessage msg={};
 	msg.messageType = LANMessage::MSG_GAME_START;
 	fillInLANMessage( &msg );
+#if RTS_ZEROHOUR && defined(_WIN32)
+    if(!privateLanPrepareStartMessage(msg))return;
+#endif
 	sendMessage(&msg);
 	m_transport->update(); // force a send
 
@@ -844,10 +892,13 @@ void LANAPI::RequestGameOptions( AsciiString gameOptions, Bool isPublic, Unsigne
 		return;
 	}
 
-	LANMessage msg;
+	LANMessage msg={};
 	fillInLANMessage( &msg );
 	msg.messageType = LANMessage::MSG_GAME_OPTIONS;
 	strlcpy(msg.GameOptions.options, gameOptions.str(), ARRAY_SIZE(msg.GameOptions.options));
+#if RTS_ZEROHOUR && defined(_WIN32)
+    privateLanLobbyWriteRequirement(msg);
+#endif
 	sendMessage(&msg, ip);
 
 	m_lastGameopt = gameOptions;

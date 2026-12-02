@@ -668,7 +668,7 @@ Bool OptionPreferences::getUpdatedWaterEnabled()
 		return FALSE;
 	OptionPreferences::const_iterator it = find("UpdatedWater");
 	if (it == end())
-		return TRUE;
+		return FALSE;
 
 	return stricmp(it->second.str(), "no") != 0;
 }
@@ -679,7 +679,7 @@ Bool OptionPreferences::getWaterReflectionsEnabled()
 		return FALSE;
 	OptionPreferences::const_iterator it = find("WaterReflections");
 	if (it == end())
-		return TRUE;
+		return FALSE;
 
 	return stricmp(it->second.str(), "no") != 0;
 }
@@ -690,7 +690,7 @@ Bool OptionPreferences::getShockwavesEnabled()
 		return FALSE;
 	OptionPreferences::const_iterator it = find("Shockwaves");
 	if (it == end())
-		return TRUE;
+		return FALSE;
 
 	return stricmp(it->second.str(), "no") != 0;
 }

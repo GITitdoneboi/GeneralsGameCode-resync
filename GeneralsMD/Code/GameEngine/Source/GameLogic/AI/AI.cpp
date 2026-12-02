@@ -460,7 +460,20 @@ AIGroupPtr AI::createGroup()
 	m_groupList.push_back( group.Peek() );
 #endif
 
-	return group;
+	    char dir[1024], path[1100];
+    if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir)))
+    {
+        snprintf(path, sizeof(path), "%s\\checkpoint-group-events.txt", dir);
+        FILE *trace = fopen(path, "a");
+        if (trace)
+        {
+            fprintf(trace, "frame=%u id=%u load=%d\n",
+                TheGameLogic ? (unsigned int)TheGameLogic->getFrame() : 0,
+                (unsigned int)m_nextGroupID, (int)(TheGameState && TheGameState->isInLoadGame()));
+            fclose(trace);
+        }
+    }
+    return group;
 }
 
 /**
@@ -1010,7 +1023,16 @@ void TAiData::loadPostProcess()
 void AI::crc( Xfer *xfer )
 {
 
-	xfer->xferSnapshot( m_pathfinder );
+	    xfer->xferSnapshot( m_pathfinder );
+    FILE *trace = nullptr;
+    char phase[64], dir[1024], path[1200];
+    if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase, sizeof(phase)) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir)))
+    {
+        snprintf(path, sizeof(path), "%s\\ai-%s.txt", dir, phase);
+        trace = fopen(path, "w");
+        if (trace) fprintf(trace, "pathfinder %08X groups=%u nextGroup=%u nextFormation=%d\n", (unsigned int)((XferCRC *)xfer)->getCRC(), (unsigned int)m_groupList.size(), (unsigned int)m_nextGroupID, (int)m_nextFormationID);
+    }
 	CRCGEN_LOG(("CRC after AI pathfinder for frame %d is 0x%8.8X", TheGameLogic->getFrame(), ((XferCRC *)xfer)->getCRC()));
 
 	AsciiString marker;
@@ -1019,7 +1041,7 @@ void AI::crc( Xfer *xfer )
 	{
 		marker = "MARKER:TAiData";
 		xfer->xferAsciiString(&marker);
-		xfer->xferSnapshot( aiData );
+		xfer->xferSnapshot( aiData ); if (trace) fprintf(trace, "data %08X\n", (unsigned int)((XferCRC *)xfer)->getCRC());
 		aiData = aiData->m_next;
 	}
 
@@ -1029,21 +1051,70 @@ void AI::crc( Xfer *xfer )
 		{
 			marker = "MARKER:AIGroup";
 			xfer->xferAsciiString(&marker);
-			xfer->xferSnapshot( (*groupIt) );
+			xfer->xferSnapshot( (*groupIt) ); if (trace) fprintf(trace, "group %08X\n", (unsigned int)((XferCRC *)xfer)->getCRC());
 		}
 	}
 
+    if (trace) fclose(trace);
 }
 
 //-----------------------------------------------------------------------------
 void AI::xfer( Xfer *xfer )
 {
+    // Private recovery block, not part of ordinary retail saves.
+    XferVersion currentVersion = 3;
+    XferVersion version = currentVersion;
+    xfer->xferVersion(&version, currentVersion);
+    if (version < 2) return;
 
-	// version
-	XferVersion currentVersion = 1;
-	XferVersion version = currentVersion;
-	xfer->xferVersion( &version, currentVersion );
+    const bool loading=xfer->getXferMode()==XFER_LOAD;
+    UnsignedInt activeGroups=(UnsignedInt)m_groupList.size();
+    xfer->xferUnsignedInt(&activeGroups);
+    if(activeGroups>65536 || (loading && !m_groupList.empty()))
+        throw SC_INVALID_DATA;
+    if(version==2 && activeGroups)throw SC_INVALID_DATA;
 
+    UnsignedInt nextID=m_nextGroupID;
+    xfer->xferUnsignedInt(&nextID);
+    Int formation=(Int)m_nextFormationID;
+    xfer->xferInt(&formation);
+
+    if(version>=3){
+        if(loading){
+            for(UnsignedInt i=0;i<activeGroups;++i){
+                AIGroupPtr holder=createGroup();
+#if RETAIL_COMPATIBLE_AIGROUP
+                AIGroup *group=holder;
+#else
+                AIGroup *group=holder.Peek();
+#endif
+                xfer->xferSnapshot(group);
+                if(!group->getID() || group->getID()>nextID)throw SC_INVALID_DATA;
+                for(auto other:m_groupList)
+                    if(other!=group && other->getID()==group->getID())throw SC_INVALID_DATA;
+#if !RETAIL_COMPATIBLE_AIGROUP
+                // At a held simulation boundary, only the members own groups.
+                // After this temporary reference is released the members must
+                // keep it alive; do not silently drop an empty/foreign owner.
+                if(group->isEmpty() || group->Num_Refs()!=group->getCount()+1)
+                    throw SC_INVALID_DATA;
+#endif
+            }
+        }else{
+            for(auto group:m_groupList){
+                if(!group || !group->getID() || group->getID()>nextID)throw SC_INVALID_DATA;
+#if !RETAIL_COMPATIBLE_AIGROUP
+                if(group->isEmpty() || group->Num_Refs()!=group->getCount())
+                    throw SC_INVALID_DATA;
+#endif
+                xfer->xferSnapshot(group);
+            }
+        }
+    }
+    if(loading){
+        m_nextGroupID=nextID;
+        m_nextFormationID=(FormationID)formation;
+    }
 }
 
 //-----------------------------------------------------------------------------

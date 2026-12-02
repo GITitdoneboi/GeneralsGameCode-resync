@@ -37,6 +37,7 @@
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "GameNetwork/NetworkInterface.h"
+#include "GameNetwork/networkutil.h"
 #include "GameNetwork/udp.h"
 #include "GameNetwork/Transport.h"
 #include "WWLib/strtok_r.h"
@@ -128,6 +129,11 @@ public:
 	virtual Int getFileTransferProgress(Int playerID, AsciiString path) override;
 	virtual Bool areAllQueuesEmpty() override;
 
+#if RTS_ZEROHOUR && defined(_WIN32)
+    Bool privateRecoveryRemovePeer(Int slot);
+    Bool privateRecoveryResume(Int kickedSlot);
+    void privateRecoveryPump();
+#endif
 	virtual void quitGame() override;
 	virtual void selfDestructPlayer(Int index) override;
 
@@ -364,6 +370,20 @@ void Network::init()
 
 void Network::setSawCRCMismatch()
 {
+#if RTS_ZEROHOUR && defined(_WIN32)
+        // Real LAN matches use an explicitly configured authenticated recovery session.
+    extern bool requestPrivateLanRecovery();
+    if (requestPrivateLanRecovery()) return;
+// Experimental, headless-only private LAN regression. Defer the reload
+    // until GameEngine's frame boundary; never reload from the command dispatcher.
+    if (TheGlobalData->m_headless &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN",nullptr,0) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0))
+    {
+        SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_REQUESTED","1");
+        return;
+    }
+#endif
 	m_sawCRCMismatch = TRUE;
 
 	TheScriptActions->closeWindows( TRUE );
@@ -942,6 +962,50 @@ Bool Network::areAllQueuesEmpty()
 /**
  * Quit the game now.  This should only be called from the disconnect screen.
  */
+#if RTS_ZEROHOUR && defined(_WIN32)
+Bool Network::privateRecoveryRemovePeer(Int slot)
+{
+    if(!m_conMgr || m_localStatus!=NETLOCALSTATUS_INGAME) return FALSE;
+    return m_conMgr->privateRecoveryRemovePeer(slot);
+}
+Bool Network::privateRecoveryResume(Int kickedSlot)
+{
+    if(!m_conMgr || m_localStatus!=NETLOCALSTATUS_INGAME) return FALSE;
+    m_conMgr->privateRecoveryResume();
+    // Use the normal frame-synchronized destroy-player command. The new
+    // packet router alone queues it after every survivor's restore ACK.
+    if(kickedSlot>0 && m_conMgr->isPacketRouter()){
+        NetDestroyPlayerCommandMsg *msg=newInstance(NetDestroyPlayerCommandMsg);
+        msg->setExecutionFrame(getExecutionFrame()+1);
+        msg->setPlayerID(m_conMgr->getLocalPlayerID());
+        msg->setPlayerIndex(kickedSlot);
+        if(DoesCommandRequireACommandID(NETCOMMANDTYPE_DESTROYPLAYER))msg->setID(GenerateNextCommandID());
+        m_conMgr->sendLocalCommand(msg);
+        msg->detach();
+    }
+    return TRUE;
+}
+void Network::privateRecoveryPump()
+{
+    // Keep the original reliable UDP relay working while this participant is
+    // held at a mismatch boundary. Skip DisconnectManager wall-clock votes /
+    // timeouts: a deliberate recovery pause is not a player disconnection.
+    if(m_conMgr && m_localStatus==NETLOCALSTATUS_INGAME)m_conMgr->update(FALSE);
+}
+void privateLanRecoveryNetworkPump()
+{
+    if(TheNetwork)static_cast<Network*>(TheNetwork)->privateRecoveryPump();
+}
+bool privateLanRecoveryNetworkRemove(Int slot)
+{
+    return TheNetwork && static_cast<Network*>(TheNetwork)->privateRecoveryRemovePeer(slot);
+}
+bool privateLanRecoveryNetworkResume(Int kickedSlot)
+{
+    return TheNetwork && static_cast<Network*>(TheNetwork)->privateRecoveryResume(kickedSlot);
+}
+#endif
+
 void Network::quitGame() {
 	if (m_conMgr != nullptr) {
 		m_conMgr->quitGame();

@@ -244,20 +244,31 @@ UnicodeString LANPreferences::getRemoteIPEntry(Int i)
 
 static const char superweaponRestrictionKey[] = "SuperweaponRestrict";
 
-Bool LANPreferences::getSuperweaponRestricted() const
+UnsignedShort LANPreferences::getSuperweaponLimit() const
 {
   LANPreferences::const_iterator it = find(superweaponRestrictionKey);
   if (it == end())
   {
-    return false;
+    return 0;
   }
+  if (it->second.compareNoCase("None") == 0)
+    return 0xffff;
+  return it->second.compareNoCase("Yes") == 0 ? 1 : 0;
+}
 
-  return ( it->second.compareNoCase( "yes" ) == 0 );
+Bool LANPreferences::getSuperweaponRestricted() const
+{
+  return getSuperweaponLimit() != 0;
+}
+
+void LANPreferences::setSuperweaponLimit( UnsignedShort restriction )
+{
+  (*this)[superweaponRestrictionKey] = restriction == 0xffff ? "None" : restriction ? "Yes" : "No";
 }
 
 void LANPreferences::setSuperweaponRestricted( Bool superweaponRestricted )
 {
-  (*this)[superweaponRestrictionKey] = superweaponRestricted ? "Yes" : "No";
+  setSuperweaponLimit(superweaponRestricted ? 1 : 0);
 }
 
 static const char startingCashKey[] = "StartingCash";

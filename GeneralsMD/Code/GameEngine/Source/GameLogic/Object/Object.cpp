@@ -3934,6 +3934,18 @@ void Object::onDisabledEdge(Bool becomingDisabled)
 //-------------------------------------------------------------------------------------------------
 void Object::crc( Xfer *xfer )
 {
+    FILE *trace=nullptr;
+    char phase[64],dir[1024],path[1200];
+    if(xfer->getXferMode()==XFER_CRC &&
+       GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE",phase,sizeof(phase)) &&
+       GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",dir,sizeof(dir))){
+        snprintf(path,sizeof(path),"%s\\object-fields-%s.txt",dir,phase);
+        trace=fopen(path,"a");
+        if(trace)fprintf(trace,"object %u %s",(unsigned)m_id,getTemplate()->getName().str());
+    }
+    auto field=[&](const char *name){
+        if(trace)fprintf(trace," %s=%08X",name,(unsigned)((XferCRC*)xfer)->getCRC());
+    };
 #ifdef DEBUG_CRC
 //	g_logObjectCRCs = TRUE;
 //	Bool g_logAllObjects = TRUE;
@@ -3947,7 +3959,7 @@ void Object::crc( Xfer *xfer )
 	}
 #endif // DEBUG_CRC
 
-	xfer->xferUnsignedByte(&m_privateStatus);
+	xfer->xferUnsignedByte(&m_privateStatus); field("status");
 #ifdef DEBUG_CRC
 	if (doLogging)
 	{
@@ -3959,7 +3971,7 @@ void Object::crc( Xfer *xfer )
 	// This is evil - we cast the const Matrix3D * to a Matrix3D * because the XferCRC class must use
 	// the same interface as the XferLoad class for save game restore.  This only works because
 	// XferCRC does not modify its data.
-	xfer->xferUser((Matrix3D *)getTransformMatrix(),	sizeof(Matrix3D));
+	xfer->xferUser((Matrix3D *)getTransformMatrix(),	sizeof(Matrix3D)); field("matrix");
 #ifdef DEBUG_CRC
 	if (doLogging)
 	{
@@ -3986,6 +3998,7 @@ void Object::crc( Xfer *xfer )
 #else
 	xfer->xferUser(&m_objectUpgradesCompleted, sizeof(m_objectUpgradesCompleted));
 #endif
+    field("upgrades");
 #ifdef DEBUG_CRC
 	if (doLogging)
 	{
@@ -3999,6 +4012,7 @@ void Object::crc( Xfer *xfer )
 #endif // DEBUG_CRC
 	if (m_experienceTracker)
 		xfer->xferSnapshot( m_experienceTracker );
+    field("experience");
 #ifdef DEBUG_CRC
 	if (doLogging)
 	{
@@ -4011,6 +4025,7 @@ void Object::crc( Xfer *xfer )
 	}
 #endif // DEBUG_CRC
 
+    field("experienceEnd");
 	Real health = getBodyModule()->getHealth();
 	xfer->xferUser(&health,														sizeof(health));
 #ifdef DEBUG_CRC
@@ -4021,7 +4036,8 @@ void Object::crc( Xfer *xfer )
 	}
 #endif // DEBUG_CRC
 
-	xfer->xferUnsignedInt(&m_weaponBonusCondition);
+    field("health");
+	xfer->xferUnsignedInt(&m_weaponBonusCondition); field("bonus");
 #ifdef DEBUG_CRC
 	if (doLogging)
 	{
@@ -4042,14 +4058,16 @@ void Object::crc( Xfer *xfer )
 	}
 #endif // DEBUG_CRC
 
+    field("scalar");
 	for (Int i=0; i<WEAPONSLOT_COUNT; ++i)
 	{
 		Weapon *thisWeapon = getWeaponInWeaponSlot((WeaponSlotType)i);
 		if (thisWeapon)
 		{
-			xfer->xferSnapshot( thisWeapon );
+			xfer->xferSnapshot( thisWeapon ); field("weapon");
 		}
-	}
+    }
+    if(trace){fputc('\n',trace);fclose(trace);}
 
 }
 
@@ -4873,7 +4891,16 @@ Bool Object::hasGhostObject() const
 /// We have moved a 'significant' amount, so do maintenance that can be considered 'cell-based'
 void Object::onPartitionCellChange()
 {
-	handlePartitionCellMaintenance();
+    // A checkpoint load already restored each object's visibility contribution
+    // and the partition counters. Rebuilding the cell index is not a movement.
+    if (TheGameState && TheGameState->isInLoadGame() &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr, 0))
+    {
+        handleValueMap();
+        handleThreatMap();
+        return;
+    }
+    handlePartitionCellMaintenance();
 }
 
 //-------------------------------------------------------------------------------------------------

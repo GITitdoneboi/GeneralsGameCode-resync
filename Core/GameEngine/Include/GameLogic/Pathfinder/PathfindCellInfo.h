@@ -22,6 +22,7 @@ class PathfindCell;
 
 class PathfindCellInfo
 {
+    friend class ResyncPathGrid;
 	friend class PathfindCell;
 public:
 #if RETAIL_COMPATIBLE_PATHFINDING

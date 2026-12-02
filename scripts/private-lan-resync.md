@@ -1,0 +1,213 @@
+# Experimental private LAN consensus recovery (Zero Hour)
+
+Opt-in for 2-8 connected human players, with distinct reachable IPv4 addresses. All players need the same patched executable and matching game data/mods. The lowest connected human slot coordinates recovery; the strict majority of matching states supplies the snapshot. The original lobby creator is not permanently authoritative. All peers authenticate recovery messages using the same randomly generated per-match key, exchanged automatically during lobby preflight. The LAN key exchange and the snapshot are not encrypted by the game. Do not expose the recovery TCP port to the public Internet. Public/online matches, reconnecting disconnected players and hostile participants are not supported.
+
+## Install and use
+
+Extract the packaged ZIP and run Install-Private-LAN.cmd once. The installer discovers EA App, Steam and retail Zero Hour installations; choose or browse only when needed. Choose whether to leave the current camera INI unchanged or change the original MaxCameraHeight setting to 600.0 in Data/INI/GameData.ini. The installer backs up the INI (or extracts it from the user's own INIZH.big when absent), preserving the original archives and requiring matching game data for recovery. It creates PrivateLANRecovery and a desktop Play Zero Hour - Private LAN shortcut without overwriting original executables. Launch the shortcut directly; no batch launcher or manually set environment variables are required. User data is isolated under %LOCALAPPDATA%/ZeroHourPrivateLAN/UserData.
+
+1. Open Multiplayer > Network and host or join a LAN match.
+2. Host: tick Re-sync on mismatch beside Limit Super Weapons.
+3. Every guest: tick Re-sync on mismatch before clicking Accept. The setting is local opt-in, not forced on other players. Once a guest clicks Accept, leave and rejoin to change that choice. The key is generated automatically during preflight, sent only to requesting accepted guests and activated by the signed match start. There is no code entry or clipboard step.
+4. Host: click Start to verify compatible game files. All players get the results in lobby chat. Once every player passes, click Start again within 60 seconds. The host and potential successor coordinators may need to permit inbound TCP 38088 on its private network firewall only.
+5. Press F8 on any one human player while in the match to deliberately inject a random-state mismatch. Normal play doesn't require F8.
+
+Private-match CRC messages carry the original simulation sample frame, so peers compare the same roster even when network run-ahead places CRCs in separate command lists. The game pauses at a safe simulation boundary after mismatch detection. The current coordinator waits for every expected human to authenticate and reports a vote table containing the current CRC, RNG CRC and next object ID. With three or more humans, a strict majority determines the recovery snapshot donor, which may be a guest. The donor saves once, the coordinator relays the same snapshot to everyone, all participants restore it, and the simulation resumes only after verified acknowledgements. Two-player ties retain the coordinator fallback (there is no independent majority). Check for "Re-sync successful. Match resumed." and PRIVATE_LAN_RECOVERY_PASS in private-resync-*.txt on every machine. If recovery cannot safely finish, the match closes instead of intentionally continuing with a divergent state.
+
+## Compatibility and mismatch diagnostics
+
+With recovery enabled, Start checks an authenticated SHA-256 manifest per human slot. It covers the running executable, engine loaded-INI checksum, effective virtual Data/INI files, Data/Scripts and Data/AI, the selected map and map-specific INI/SCB/Lua/XML files that are found. The file names and hashes, not file contents or absolute personal paths, are exchanged. A missing, extra or different file prevents start; up to three details per player appear in lobby chat and the host logs the full list in private-compatibility.txt. Every guest logs the host's displayed report. Old builds or guests who did not enable recovery may not respond and fail closed. If the roster/map changes or the check expires, Start verifies again. This conservative exact-byte comparison can reject harmless INI-only cosmetic or comment changes too. It does not prove that all possible simulation inputs are identical.
+
+The in-game re-sync protocol reports player names and slots, RNG, objects/units/structures, player state, partition/pathfinding and AI differences relative to the selected majority authority, and the first differing object ID where available. The same authenticated report is written to private-resync-*.txt by each participant and displayed in game, before snapshot transfer. These are recovery-boundary observations, not proof of the first causal event or which player is responsible. A rapid additional mismatch within 300 simulation frames after successful recovery without a confirmed recurring sole outlier halts rather than cycling snapshots.
+
+## No-majority fallback and coordinator migration
+
+A split such as 2-2, 3-3 or 4-4 has no independently established correct current state. The experimental protocol 7 first looks for an eligible historical checkpoint (below). When no unanimous checkpoint and command history are available, the coordinator receives a dialog listing each distinct group with player names and slots. No choice is preselected. Select a group and click Use selected state, or click End match. Closing the dialog or waiting 90 seconds ends the match. Manual selection is explicitly an adoption of a state, not proof of fault or correctness. No player can be removed on an ambiguous vote. Rapid repeated mismatches in matches with three or more humans and without a confirmed recurring lone outlier terminate rather than repeatedly selecting states. A rapid two-player repeat instead offers the coordinator Retry re-sync (using the same host fallback) or End match; Kick player is disabled.
+
+The current coordinator communicates its selected donor in the authenticated decision, and each client validates the selected slot against the matching-state table before acknowledging the commit. After the original host gracefully leaves, the lowest connected human slot coordinates subsequent recovery. CRC groups from the old roster are discarded. A hard crash, partition, unreachable coordinator during recovery, or recovery transport failure is not proven recoverable.
+
+This development branch uses recovery protocol revision 7. All players must use exactly the same executable and matching game files. Prior releases do not include all of these features. Do not substitute this experimental build for the existing release until the periodic-scheduler and integrity integration tests pass.
+
+## Experimental historical tie recovery
+
+The periodic scheduler is intended to acquire two bounded, local snapshots for opted-in private LAN matches with at least three connected humans. The first capture is at simulation frame 300 (about 10 seconds at 30 logic FPS), then another every 1,800 frames (about one minute). A checkpoint can briefly pause simulation while it is serialized. Rolling journals record executed commands including empty frames.
+
+At a tie, the recovery handshake compares checkpoint metadata and the ordered journal hash across all current peers and chooses the newest candidate with exact unanimous agreement. Local snapshots must still match their original file fingerprints and the journal must pass a non-destructive format check. If the latest is inconsistent or damaged, the other retained candidate may qualify. If neither qualifies, the explicit manual group selection or safe end-match choice remains. This is not an indefinite archive of every formerly agreed state: only two captures are retained.
+
+During a committed rollback every peer locally restores the chosen checkpoint and replays already executed commands while the native network is paused at the current boundary. Replay must not retransmit inputs or rewind the transport. The coordinator compares every peer's replayed target CRC, random state, object counter and roster before signed release. A failure or a peer departure during recovery may require ending the match; migration before a subsequent recovery is distinct from migration during a committed rollback. The checkpoint/journal candidates are invalidated after recovery or a roster/session transition. Two-player matches continue to use the explicit coordinator fallback. A reproduced deterministic bug or incompatible data can still fail.
+
+Protocol 6 passed a 4-4 tie across eight independent loopback clients, four graphical clients, and a late 4-human + 4-AI battle at frame 9062 with 901 matched follow-up frames. Protocol 7 adds the production-schedule prototype and corruption checks; the live test matrix was still pending at the time of this change. See private-lan-rollback-design.md for exact test results and limitations.
+
+## Separate-machine test checklist
+
+- Install the identical ZIP on each PC using the isolated patch installer; do not replace the original executable. Confirm every player uses the same mod, game data and map.
+- On the same trusted LAN, all players opt in before Accept; no manual code is required. Verify the Start compatibility check succeeds, then start the match.
+- After several minutes of ordinary gameplay, press F8 on **one** non-coordinator client. Confirm recovery and continue issuing commands, building and attacking for several minutes. Repeat at a later stage of a different match. A single intentional F8 is not a 2-2 tie test.
+- Collect private-resync-*.txt and private-periodic-checkpoint.txt (when present) from each isolated user-data folder. Compare frame, authority, recovery outcome and pause duration. Never publish session secrets or private player addresses.
+- Radmin, Tailscale and other overlays no longer require an address or adapter allowlist. Valid IPv4 endpoints are accepted independently of subnet; the authenticated roster and explicit opt-in are required. This does not prove LAN discovery or interface selection works on the overlay. Verify the game already joins normally on that private network before attempting recovery. Allow inbound recovery TCP 38088 only on the trusted LAN/Tailscale path on every potential coordinator; do not expose it publicly. Real separate-PC and Tailscale recovery are still release-validation work.
+
+## Coordinator removal of a recurring mismatch outlier
+
+The host is offered a three-way Windows confirmation dialog if the same non-host slot is the sole checksum/RNG outlier on consecutive authenticated recovery checks with the same roster, and at least three humans are connected. The same peer must be the outlier; all other peers must agree with one another. This is evidence of divergence, not proof that the player caused the underlying issue. A coordinator divergence or split consensus cannot be used to kick a guest. The coordinator may choose retry from the majority or stop when it is the repeated sole outlier. The choice is manual, not automatic:
+
+- Kick player: remove the displayed player and resume with the survivors.
+- Retry re-sync: retry with the original roster.
+- End match: stop the match rather than resume a divergent state.
+
+For a rapid repeated mismatch in a two-player match (within 300 simulation frames of successful re-sync), the coordinator receives the same dialog with Kick player disabled. Retry uses the coordinator fallback, not a majority claim. End match, closing the dialog, or its 90-second timeout safely stops the match.
+
+All players receive the authenticated action, exact current simulation frame, target slot and original/reduced roster masks, acknowledge the action, and wait for the authenticated commit. The removed peer is notified and quits; it receives no second snapshot. Survivors restore the same selected majority snapshot, apply the stock disconnect handler locally at that frame, release the target's connection and future frame commands, reject late input from its slot and IP, and acknowledge the same new roster and restored CRC/RNG before resuming. Normal synchronized destroy-player semantics remove/transfer the departed player's assets. Slots are not renumbered, and later recovery can use the smaller roster. During every recovery, the coordinator and donor also restore the verified selected snapshot so reconstructed transient state is normalized on all survivors. During the connection barrier, the original reliable UDP transport continues relaying commands without advancing the paused simulation or triggering disconnect vote/timeouts.
+
+All current peers, including the target, must reach and authenticate the recovery handshake; this feature does not promise to recover from a crashed, unreachable, or intentionally uncooperative peer. Guests wait up to two minutes for the host decision. If a required acknowledgement or restore verification fails, the match stops. Use matching patch versions, and only with trusted friends on a private network. This feature has no automatic kick setting.
+
+## Active-match snapshot restoration and checksum history
+
+The live checkpoint now preserves active AI groups in the recovery-only AI chunk: list order, group ID, member object IDs, cached movement speed, dirty flag and ground path. Group ownership is validated in both pointer and reference-counted builds, and object IDs are resolved against the restored world rather than copying addresses. The ordinary save file format is unchanged. The weapon-set loader also clears a freshly constructed object's default weapon when the saved slot is empty.
+
+Recent native checksum groups are retained in a 64-entry in-memory history, including source simulation frame, first-seen/observed frame, expected/actual player masks, per-player CRC and outcome (agreement, divergence, incomplete or conflicting duplicate). The history is written to private-resync-*.txt at recovery or checkpoint-result.txt in a regression run; it is reset after recovery. This locates the first observed differing sample, not necessarily the first causal event. It does not continuously write checksums to disk.
+
+The extended harness can fill unused lobby slots with actual brutal AI players. For example:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 5 -LateToken -Frame 1500 -FollowFrames 600 -TimeoutSeconds 480
+
+The initial active-game fixture (Twilight Flame, three human peers and five brutal AI opponents) reproduced a checkpoint save rejection with four live AI groups. After group serialization, it reproduced mismatched weapon availability on three construction dozers. Both defects were corrected: the same scenario recovered at frame 1506 with 258 objects at fault injection, identical snapshot bytes on the guests, and 601 matching frame-by-frame CRC/RNG values through frame 2106. This is more demanding than the earlier idle-human fixtures, not yet proof of reliable recovery in every long match.
+
+The deeper fixture at frame 3606 exposed two more independent restore errors. Two ChinaStandardMine objects were created again by upgrade behavior during loading, adding 14 unexpected update modules (2517 saved versus 2531 rebuilt). Recovery now suppresses mine generation while the authoritative snapshot is being loaded, retaining the strict heap membership/order check. The stock partition refresh also consumed three queued undo-shroud reveals at the restore frame. The checkpoint-only rebuild now preserves the saved queue and lets the next natural simulation update process it.
+
+For reproducible debugging, the harness supports a load-only probe of a frozen snapshot without replaying the entire match. Supply both expected checksum values from the original host to verify it rather than only comparing the independently loaded peers. Example for the recorded frame-3606 fixture:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 5 -LateToken -LoadOnlySnapshot <snapshot> -ExpectedLoadCRC D1BCE228 -ExpectedLoadRNG 5171C4E9 -TimeoutSeconds 120
+
+The original snapshot had failed to load. With the two fixes, three independent peers loaded it at frame 3606, all 334 object diagnostics matched, and the original host CRC D1BCE228 and RNG 5171C4E9 were restored exactly. A load-only test does not prove subsequent simulation remains deterministic. In fact, the next live retry verified all peers at frame 3606 but the untouched host differed from both identically restored guests at frame 3607, including RNG. This is evidence that CRC equality at the boundary does not cover all transient execution state. The host now goes through the same checkpoint restore path on every recovery (previously done only after player removal), still requiring its original network object, roster, frame, CRC and RNG to match before transmitting the authoritative snapshot and releasing the barrier. The next live regression passed: 329 objects at fault injection, three humans plus five brutal AI, same CRC/RNG at frame 3606, identical SHA-256 snapshot bytes across clients, and 1201 matching CRC/RNG samples through 4806. Recovery including all three reloads took about 3.3 seconds on local loopback. The real F8 / host confirmation regression also passed on three graphical peers, with two recoveries and 502 matching post-kick frames. After the host-reload change, eight human loopback peers also passed the middle-slot removal test (slot 1, survivor mask FD), two recoveries and 553 matching post-kick frames.
+
+The compatibility fixture also verifies a shared custom camera configuration without editing installed game files:
+
+    & scripts/test-private-lan-compatibility.ps1 -Players 3 -SameCameraHeight 600
+
+All three actual graphical lobby clients parsed MaxCameraHeight=600.0 (rather than original 310.0) and passed the authenticated compatibility check. The fixture extracts the installed INIZH.big GameData.ini locally and changes only the maximum camera height in a temporary runtime; no game data is committed. This confirms that matching custom configurations are allowed, not that different configuration files or all mods are safe.
+
+## Automated tests
+
+From the source tree, stage legally installed game data in build/runtime (headless) and build/graphical-runtime (rendered). Use the GNU Windows build in build/resync/GeneralsMD/generalszh.exe. The headless D3DX8 test guard is not suitable for gameplay; rendered tests need the original verified Microsoft SDK DLL locally.
+
+Run these commands in PowerShell:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players @(3,4,5,6,7,8) -LateToken -FollowFrames 300
+    & scripts/compare-multi-lan-resync.ps1 -Players @(3,8) -Graphical -KeyFault -LateToken -FollowFrames 300
+    & scripts/compare-multi-lan-resync.ps1 -Players 8 -WrongToken -LateToken
+    & scripts/compare-multi-lan-resync.ps1 -Players @(5,8) -SplitCRC -LateToken -FollowFrames 300
+
+Kick and Resume regression (two real faults, same slot):
+
+    & scripts/compare-multi-lan-resync.ps1 -Players @(3,4,5,6,7,8) -LateToken -RepeatDecision kick -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 8 -LateToken -RepeatDecision kick -RepeatSlot 1 -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -Graphical -KeyFault -LateToken -RepeatDecision kick -ExerciseHostDialog -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -LateToken -RepeatDecision retry -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -LateToken -RepeatDecision abort -SecondFaultSlot 0 -FollowFrames 600
+    & scripts/compare-multi-lan-resync.ps1 -Players 3 -LateToken -RepeatDecision kick -PostKickFaultSlot 1 -FollowFrames 1100
+
+The kick regression requires the target to receive no second snapshot or resume, all survivors to agree on the reduced roster, the target to be defeated and disconnected on every survivor, and at least 301 identical post-decision frames. The post-kick fault test exercises a later recovery using the reduced roster. The rendered dialog option exercises the actual Yes/No/Cancel host window rather than the test-only decision override.
+
+Tie and migration regressions:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -TieFault -TieAuthority 2 -FollowFrames 300
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -TieFault -TieAuthority 0 -FollowFrames 300
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -TieFault -Graphical -ExerciseTieDialog -TieAuthority 2 -FollowFrames 300
+    & scripts/compare-multi-lan-resync.ps1 -Players 4 -LateToken -TieFault -Graphical -ExerciseTieDialog
+    & scripts/compare-multi-lan-resync.ps1 -Players 8 -LateToken -HostExitFrame 60 -Frame 300 -FollowFrames 300
+    python scripts/test-private-lan-consensus.py --compiler g++
+
+The unit test extracts the actual selector and decision validation from GameEngine.cpp and enumerates sparse rosters and three state labels, including absent slot zero. The tie fixture validates both groups' injected divergence, authenticated decision, identical donor bytes, all-peer resume and frame-by-frame agreement (or no snapshot/resume on abort).
+
+Real graphical lobby checks (staged runtime; test differences are confined to a separate fixture):
+
+    & scripts/test-private-lan-compatibility.ps1 -Players 3
+    & scripts/test-private-lan-compatibility.ps1 -Players 3 -DifferentFile -DifferentExe
+    & scripts/test-private-lan-compatibility.ps1 -Players 8 -DifferentFile
+
+The lobby fixture drives actual LAN create, direct join, accept, compatibility check and final authorization. It does not start the simulation. It checks that every player receives the same outcome; different-file fixture adds a harmless INI, different-executable fixture appends a byte to a copy of the executable. No installed game files are edited.
+
+The fixture creates independent engines with distinct loopback addresses and an actual CRC mismatch. Each guest must load the identical snapshot, retain its existing network connection, reach the same frame, and match every checksum for 301 frames. The late-token option tests recovery enabled after initialization, like the GUI. KeyFault sends actual F8 messages to the graphical game's window. SplitCRC delays one peer's sampled CRC by five simulation frames and asserts that every peer observed the split. This exercises the timing race discovered in five-player graphical testing. The earlier two-peer rendered regression also tested player-state faults with 601 matching frames.
+
+Observed kick regressions passed for 3, 4, 5, 6, 7 and 8 independent game instances with 500 or more matching continuation frames; a middle-slot removal and the actual graphical host confirmation also passed. A third induced mismatch after removal recovered with two survivors and 659 further identical frames. These tests use local network loopback, not separate computers. Physical cross-machine LAN matches, every map/mod, all possible mismatch causes, and removal of an unreachable peer remain unverified. Treat this as an experimental private-match build.
+
+
+## Extended stress matrix (development)
+
+The regression harness accepts a deterministic game seed and one exact playable
+PlayerTemplate name per occupied human/AI slot (or Random), and records the chosen
+templates on every peer. For example, run a rendered match on Fallen Empire with
+aircraft and GLA AI factions:
+
+    & scripts/compare-multi-lan-resync.ps1 -Players 2 -AIPlayers 2 -Graphical -LateToken -FaultPlayer -Map 'Maps\Fallen Empire\Fallen Empire.map' -Seed 12345 -Factions @('FactionChinaNukeGeneral','FactionGLAStealthGeneral','FactionAmericaAirForceGeneral','FactionGLAToxinGeneral') -Frame 3600 -FollowFrames 900 -TimeoutSeconds 600
+
+The repeatable matrix records an explicit result, source revision, whether tracked
+source was dirty, executable SHA-256, elapsed time and original logs for each case.
+Its quick profile covers 2-8 humans, repeated recovery and removal, authentication
+failure, delayed network CRC, graphical F8 and compatible/incompatible lobbies.
+Its active profile exercises populated matches, multiple maps and factions, and
+repeated recovery. Marathon includes 27,000 and 54,000-frame injections (15 and 30
+simulation minutes at 30 Hz). A planned case is not a passed case.
+
+    & scripts/run-private-lan-stress.ps1 -Profile quick
+    & scripts/run-private-lan-stress.ps1 -Profile active
+    & scripts/run-private-lan-stress.ps1 -Profile marathon
+    & scripts/run-private-lan-stress.ps1 -Case recover-2,lobby-custom-camera-3
+
+
+Development evidence (recorded independently of the previous release):
+
+- Fallen Empire, seed 12345, two humans and two brutal AI (Nuke, Stealth,
+  Air Force and Toxin): 172 objects at injection, recovery at frame 3606,
+  901 matching samples through 4506, about 1.8 seconds.
+- Twilight Flame, three humans plus five brutal AI at frame 9000 (494
+  objects): first live recovery saved successfully but reloaded CRC
+  5ABADFD1 instead of 1161E143; RNG 8DC0417D was unchanged.
+  The original checkpoint was replayed from disk. All 499 saved object
+  diagnostics, partition and pathfinder state, and player checksums matched.
+  The failure was isolated to AI groups: 33 saved, 30 reconstructed.
+  Stock TunnelTracker and OpenContain restored existing passengers by
+  removing their AI group membership. Private recovery now preserves that
+  membership during loading. Replay preserved 30 contained memberships,
+  restored all 33 groups, and restored the authoritative CRC/RNG on all
+  three independent peers.
+- A fresh live attempt reached frame 9011 and verified the host reload,
+  but the host took about 79 seconds and guests expired after 15 seconds.
+  Snapshot bytes are now sent before the host reload so peers can reconstruct
+  concurrently. Authenticated snapshot operations receive a separate
+  180-second timeout; authentication/decision timeouts remain unchanged.
+  A successful restore on every survivor is still required before resume.
+- Third live Twilight Flame attempt passed: three human peers and five brutal
+  AI, 494 objects at injected frame 9000; recovery at 9024, payload 5899006
+  bytes, host CRC 4894F24C / RNG A04553DD, all authenticated ACKs received.
+  Recovery took 76687 ms with all three peers on one PC. All 1801 frame,
+  CRC and RNG samples through 10824 agreed, and all snapshot SHA256s matched.
+  The live snapshot had a naturally occurring ID gap (saved 1892, next
+  surviving ID 1891), also retained after reload.
+- Deliberately delayed host and guest restores (25 seconds each, separate
+  rendered three-peer tests) both passed with 301 matching continuation frames.
+- Eight rendered peers running concurrently with the large battlefield test
+  exited before a native mismatch, after the F8 message was posted. This is
+  not a recovery pass; retest independently of the eight-AI workload.
+- Object ID counter: the existing saved map block contains the original
+  high-water counter, but stock load recomputed it from the live objects.
+  Recovery now retains the original counter after reconstruction and rejects
+  any overlap with surviving IDs. No new save format is required.
+- The graphical matrix passed F8 (2), actual kick confirmation (3),
+  identical lobby (8), different executable (3), different INI (8) and
+  shared camera height 600 (3). The last three required a retry after
+  fixing the harness to wait for its own processes to exit and restoring
+  its environment between cases.
+
+Use slow host/guest delay cases to check that a paused peer cannot timeout
+at the previous 15-second threshold:
+
+    & scripts/run-private-lan-stress.ps1 -Case slow-host-restore,slow-guest-restore
+
+Only one simultaneous suite per staged runtime: each test copies the binary to
+its own test executable in that runtime. Do not edit installed game data, and do
+not publish a test package unless the relevant cases have succeeded.
+
+## Packaging
+
+Commit source and build the tested GNU Windows executable, then run scripts/package-private-lan.ps1. It creates a ZIP with executable, redistributable winpthreads library and license, source.zip, checksums and installer. No original game assets or Microsoft SDK DLLs are distributed. The installer uses a separately obtained, exact-hash- and Authenticode-verified Microsoft SDK archive without executing the archive or installing DirectX system-wide. Optional legacy batch launchers remain for developer regression testing.

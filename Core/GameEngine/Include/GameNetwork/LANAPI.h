@@ -170,6 +170,8 @@ struct LANMessage
 		MSG_INACTIVE,						///< I've alt-tabbed out.  Unaccept me cause I'm a poo-flinging monkey.
 
 		MSG_REQUEST_GAME_INFO,	///< For direct connect, get the game info from a specific IP Address
+        MSG_PRIVATE_COMPAT,    ///< Experimental private LAN manifest exchange
+
 	} messageType;
 
 	WideChar name[g_lanPlayerNameLength+1]; ///< My name, for convenience
@@ -240,6 +242,9 @@ struct LANMessage
 		{
 			WideChar gameName[g_lanGameNameLength+1];
 			Bool isAccepted;
+            // Optional private recovery consent, in unused space of the fixed-size LAN union.
+            UnsignedInt privateRecoveryMagic;
+            UnsignedInt privateRecoveryEpoch;
 		} Accept;
 
 		// Accept is sent with MAP_AVAILABILITY
@@ -262,8 +267,12 @@ struct LANMessage
 		struct
 		{
 			char options[m_lanMaxOptionsLength+1];
+            UnsignedInt privateRecoveryMagic;
+            UnsignedInt privateRecoveryEpoch;
 		} GameOptions;
 		static_assert(ARRAY_SIZE(GameOptions.options) > m_lanMaxOptionsLength, "GameOptions.options buffer must be larger than m_lanMaxOptionsLength");
+        static_assert(sizeof(GameOptions)<=sizeof(GameInfo) && sizeof(Accept)<=sizeof(GameInfo),
+            "Private recovery extensions must not increase the stock LAN packet size");
 
 	};
 };

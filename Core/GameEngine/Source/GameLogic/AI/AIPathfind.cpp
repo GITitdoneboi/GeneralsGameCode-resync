@@ -67,6 +67,7 @@
 #endif
 
 #include "Common/Xfer.h"
+#include "Common/GameState.h"
 #include "Common/XferCRC.h"
 
 //------------------------------------------------------------------------------ Performance Timers
@@ -334,7 +335,7 @@ void Path::xfer( Xfer *xfer )
 	xfer->xferBool(&m_isOptimized);
 	Int obsolete1 = 0;
 	xfer->xferInt(&obsolete1);
-	UnsignedInt obsolete2;
+	UnsignedInt obsolete2 = 0;
 	xfer->xferUnsignedInt(&obsolete2);
 	xfer->xferBool(&m_blockedByAlly);
 
@@ -11277,6 +11278,51 @@ Path *Pathfinder::findSafePath( const Object *obj, const LocomotorSet& locomotor
 //-----------------------------------------------------------------------------
 void Pathfinder::crc( Xfer *xfer )
 {
+    char phase[64], dir[1024], path[1200];
+    if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE", phase, sizeof(phase)) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", dir, sizeof(dir)))
+    {
+        snprintf(path, sizeof(path), "%s\\pathfinder-%s.txt", dir, phase);
+        FILE *trace = fopen(path, "w");
+        if (trace)
+        {
+            fprintf(trace, "extent=%d,%d,%d,%d logical=%d,%d,%d,%d ready=%d tunneling=%d ignore=%u head=%d tail=%d walls=%d wallHeight=%g allocated=%d\n",
+                m_extent.lo.x,m_extent.lo.y,m_extent.hi.x,m_extent.hi.y,
+                m_logicalExtent.lo.x,m_logicalExtent.lo.y,m_logicalExtent.hi.x,m_logicalExtent.hi.y,
+                (int)m_isMapReady,(int)m_isTunneling,(unsigned int)m_ignoreObstacleID,
+                m_queuePRHead,m_queuePRTail,m_numWallPieces,(double)m_wallHeight,m_cumulativeCellsAllocated);
+            for (int i=0; i<PATHFIND_QUEUE_LEN; ++i) fprintf(trace,"queue %d %u\n",i,(unsigned int)m_queuedPathfindRequests[i]);
+            for (int i=0; i<MAX_WALL_PIECES; ++i) fprintf(trace,"wall %d %u\n",i,(unsigned int)m_wallPieces[i]);
+            // A pointer-free diagnostic of persistent pathfinder cell state.
+            snprintf(path, sizeof(path), "%s\\pathgrid-%s.bin", dir, phase);
+            FILE *grid = fopen(path, "wb");
+            if (grid && m_map)
+            {
+                for (Int x = m_extent.lo.x; x <= m_extent.hi.x; ++x)
+                    for (Int y = m_extent.lo.y; y <= m_extent.hi.y; ++y)
+                    {
+                        PathfindCell &c = m_map[x][y];
+                        UnsignedInt fields[] = {
+                            (UnsignedInt)c.getType(), (UnsignedInt)c.getFlags(), (UnsignedInt)c.getZone(),
+                            (UnsignedInt)c.getPinched(), (UnsignedInt)c.getObstacleID(), (UnsignedInt)c.getGoalUnit(),
+                            (UnsignedInt)c.getGoalAircraft(), (UnsignedInt)c.getPosUnit(), (UnsignedInt)c.hasInfo(),
+                            (UnsignedInt)c.getLayer(), (UnsignedInt)c.getConnectLayer(),
+                            (UnsignedInt)c.isObstacleFence(), (UnsignedInt)c.isObstacleTransparent(),
+                            (UnsignedInt)c.isAircraftGoal(),
+#if RETAIL_COMPATIBLE_PATHFINDING_ALLOCATION
+                            (UnsignedInt)((s_useFixedPathfinding || c.hasInfo()) ? c.isBlockedByAlly() : false)
+#else
+                            (UnsignedInt)c.isBlockedByAlly()
+#endif
+                        };
+                        fwrite(fields, sizeof(fields), 1, grid);
+                    }
+            }
+            if (grid) fclose(grid);
+            fclose(trace);
+        }
+    }
+
 	CRCDEBUG_LOG(("Pathfinder::crc() on frame %d", TheGameLogic->getFrame()));
 	CRCDEBUG_LOG(("beginning CRC: %8.8X", ((XferCRC *)xfer)->getCRC()));
 
@@ -11327,14 +11373,218 @@ void Pathfinder::crc( Xfer *xfer )
 }
 
 //-----------------------------------------------------------------------------
+// Experimental pointer-free grid. Only valid at a frame boundary with no active search.
+// The data is retained until the normal object's post-load rebuild has completed.
+class ResyncPathGrid
+{
+    static constexpr size_t MAX_WORDS = 16000000;
+    std::vector<UnsignedInt> m_words;
+    size_t m_cursor = 0;
+    bool m_loading = false;
+public:
+    void clear() { m_words.clear(); m_cursor = 0; m_loading = false; }
+    UnsignedInt word(UnsignedInt v)
+    {
+        if (m_loading)
+        {
+            if (m_cursor >= m_words.size()) throw SC_INVALID_DATA;
+            return m_words[m_cursor++];
+        }
+        if (m_words.size() >= MAX_WORDS) throw SC_INVALID_DATA;
+        m_words.push_back(v);
+        return v;
+    }
+    template <typename T> void transfer(T &v) { v = static_cast<T>(word(static_cast<UnsignedInt>(v))); }
+    void validate(UnsignedInt v) { if (word(v) != v) throw SC_INVALID_DATA; }
+
+    void cell(PathfindCell &c, Int x, Int y)
+    {
+        UnsignedInt packed = c.m_type | (c.m_flags << 4) | (c.m_layer << 8) |
+            (c.m_connectsToLayer << 12) | (static_cast<UnsignedInt>(c.m_zone) << 16) |
+            (static_cast<UnsignedInt>(c.m_pinched) << 30) | (static_cast<UnsignedInt>(c.m_aircraftGoal) << 31);
+        UnsignedInt flags = (c.m_info != nullptr) | (c.m_blockedByAlly << 1) |
+            (c.m_obstacleIsFence << 2) | (c.m_obstacleIsTransparent << 3);
+        packed = word(packed);
+        flags = word(flags);
+        if ((packed & 15) > PathfindCell::CELL_IMPASSABLE || ((packed >> 4) & 15) > PathfindCell::UNIT_GOAL_OTHER_MOVING ||
+            (flags & ~15u)) throw SC_INVALID_DATA;
+        c.m_type = packed & 15; c.m_flags = (packed >> 4) & 15;
+        c.m_layer = (packed >> 8) & 15; c.m_connectsToLayer = (packed >> 12) & 15;
+        c.m_zone = (packed >> 16) & 0x3fff; c.m_pinched = (packed >> 30) & 1; c.m_aircraftGoal = packed >> 31;
+        c.m_blockedByAlly = (flags >> 1) & 1; c.m_obstacleIsFence = (flags >> 2) & 1;
+        c.m_obstacleIsTransparent = (flags >> 3) & 1;
+        transfer(c.m_obstacleID);
+        if (!(flags & 1)) return;
+        if (m_loading)
+        {
+            ICoord2D pos = { x, y };
+            if (!c.allocateInfo(pos)) throw SC_INVALID_DATA;
+        }
+        PathfindCellInfo *info = c.m_info;
+        if (!info || info->m_isFree || info->m_open || info->m_closed || info->m_nextOpen ||
+            info->m_prevOpen || info->m_pathParent) throw SC_INVALID_DATA;
+        transfer(info->m_pos.x); transfer(info->m_pos.y);
+        transfer(info->m_goalUnitID); transfer(info->m_posUnitID); transfer(info->m_goalAircraftID);
+        transfer(info->m_obstacleID);
+        transfer(info->m_totalCost); transfer(info->m_costSoFar);
+        UnsignedInt infoFlags = word(info->m_blockedByAlly | (info->m_obstacleIsFence << 1) | (info->m_obstacleIsTransparent << 2));
+        if (infoFlags & ~7u) throw SC_INVALID_DATA;
+        info->m_blockedByAlly = infoFlags & 1;
+        info->m_obstacleIsFence = (infoFlags >> 1) & 1;
+        info->m_obstacleIsTransparent = (infoFlags >> 2) & 1;
+    }
+
+    void table(zoneStorageType *&data, UnsignedInt count)
+    {
+        if (m_loading && count) data = MSGNEW("ResyncZoneInfo") zoneStorageType[count];
+        if (count && !data) throw SC_INVALID_DATA;
+        for (UnsignedInt i = 0; i < count; ++i)
+        {
+            UnsignedInt value = word(m_loading ? 0 : data[i]);
+            if (value > 65535) throw SC_INVALID_DATA;
+            if (m_loading) data[i] = (zoneStorageType)value;
+        }
+    }
+
+    void zones(PathfindZoneManager &z)
+    {
+        validate((UnsignedInt)z.m_zoneBlockExtent.x);
+        validate((UnsignedInt)z.m_zoneBlockExtent.y);
+        UnsignedInt maxZone = word(z.m_maxZone), capacity = word(z.m_zonesAllocated);
+        if (maxZone > 16384 || capacity > 32768 || (capacity && maxZone >= capacity) ||
+            (!capacity && maxZone > 1)) throw SC_INVALID_DATA;
+        transfer(z.m_nextFrameToCalculateZones);
+        if (m_loading) z.freeZones();
+        z.m_maxZone = (UnsignedShort)maxZone;
+        z.m_zonesAllocated = (UnsignedShort)capacity;
+        table(z.m_groundCliffZones, capacity); table(z.m_groundWaterZones, capacity);
+        table(z.m_groundRubbleZones, capacity); table(z.m_terrainZones, capacity);
+        table(z.m_crusherZones, capacity); table(z.m_hierarchicalZones, capacity);
+        if (!z.m_zoneBlocks) throw SC_INVALID_DATA;
+        for (Int x = 0; x < z.m_zoneBlockExtent.x; ++x)
+            for (Int y = 0; y < z.m_zoneBlockExtent.y; ++y)
+            {
+                ZoneBlock &b = z.m_zoneBlocks[x][y];
+                transfer(b.m_cellOrigin.x); transfer(b.m_cellOrigin.y);
+                transfer(b.m_firstZone); transfer(b.m_numZones);
+                transfer(b.m_interactsWithBridge); transfer(b.m_markedPassable);
+                UnsignedInt n = word(b.m_numZones > 1 ? b.m_zonesAllocated : 0);
+                if (n > 32768 || (b.m_numZones > 1 && n <= b.m_numZones)) throw SC_INVALID_DATA;
+                if (m_loading) { b.freeZones(); b.m_zonesAllocated = (UnsignedShort)n; }
+                table(b.m_groundCliffZones,n); table(b.m_groundWaterZones,n);
+                table(b.m_groundRubbleZones,n); table(b.m_crusherZones,n);
+            }
+    }
+
+    void grid(Pathfinder &p)
+    {
+        if (!p.m_openList.empty() || !p.m_closedList.empty() || p.m_moveAlliesDepth || !p.m_map) throw SC_INVALID_DATA;
+        // Release the receiver's persistent cell infos before allocating the sender's.
+        if (m_loading)
+        {
+            for (Int x=p.m_extent.lo.x; x<=p.m_extent.hi.x; ++x)
+                for (Int y=p.m_extent.lo.y; y<=p.m_extent.hi.y; ++y) p.m_map[x][y].reset();
+            for (Int i=0;i<=LAYER_LAST;++i)
+            {
+                PathfindLayer &l = p.m_layers[i];
+                if (l.m_layerCells)
+                    for (Int x=0;x<l.m_width;++x)
+                        for (Int y=0;y<l.m_height;++y) l.m_layerCells[x][y].reset();
+            }
+        }
+        for (Int x=p.m_extent.lo.x; x<=p.m_extent.hi.x; ++x)
+            for (Int y=p.m_extent.lo.y; y<=p.m_extent.hi.y; ++y) cell(p.m_map[x][y],x,y);
+
+        for (Int i=0;i<=LAYER_LAST;++i)
+        {
+            PathfindLayer &l = p.m_layers[i];
+            validate(l.m_layerCells != nullptr);
+            if (!l.m_layerCells) continue;
+            validate((UnsignedInt)l.m_width); validate((UnsignedInt)l.m_height);
+            validate((UnsignedInt)l.m_xOrigin); validate((UnsignedInt)l.m_yOrigin);
+            validate(l.m_bridge ? (UnsignedInt)l.getBridgeID() : (UnsignedInt)INVALID_ID);
+            transfer(l.m_startCell.x); transfer(l.m_startCell.y);
+            transfer(l.m_endCell.x); transfer(l.m_endCell.y);
+            transfer(l.m_layer); transfer(l.m_zone); transfer(l.m_destroyed);
+            for (Int x=0;x<l.m_width;++x)
+                for (Int y=0;y<l.m_height;++y) cell(l.m_layerCells[x][y],x+l.m_xOrigin,y+l.m_yOrigin);
+        }
+        zones(p.m_zoneManager);
+    }
+
+    void xfer(Pathfinder &p, Xfer *x)
+    {
+        clear();
+        if (x->getXferMode() == XFER_SAVE) grid(p);
+        UnsignedInt n = (UnsignedInt)m_words.size();
+        x->xferUnsignedInt(&n);
+        if (!n || n > MAX_WORDS) throw SC_INVALID_DATA;
+        if (x->getXferMode() == XFER_LOAD)
+        {
+            m_words.resize(n);
+            m_loading = true;
+        }
+        x->xferUser(m_words.data(), n * sizeof(UnsignedInt));
+        if (!m_loading) clear();
+    }
+
+    void apply(Pathfinder &p)
+    {
+        if (!m_loading) return;
+        try
+        {
+            grid(p);
+            if (m_cursor != m_words.size()) throw SC_INVALID_DATA;
+        }
+        catch (...) { clear(); throw; }
+        clear();
+    }
+};
+static ResyncPathGrid resyncPathGrid;
+
+void Pathfinder::applyResyncGrid()
+{
+    resyncPathGrid.apply(*this);
+}
 void Pathfinder::xfer( Xfer *xfer )
 {
+    // Version 2 is used by the experimental resync snapshot block only.
+    XferVersion currentVersion = 3;
+    XferVersion version = currentVersion;
+    xfer->xferVersion(&version, currentVersion);
+    if (version < 2) return;
 
-	// version
-	XferVersion currentVersion = 1;
-	XferVersion version = currentVersion;
-	xfer->xferVersion( &version, currentVersion );
+    // The grid itself is reconstructed from map/object data on load. Do not
+    // overwrite its allocation dimensions with unchecked data from a file.
+    IRegion2D savedExtent = m_extent;
+    Bool savedMapReady = m_isMapReady;
+    xfer->xferICoord2D(&savedExtent.lo);
+    xfer->xferICoord2D(&savedExtent.hi);
+    xfer->xferBool(&savedMapReady);
+    if (xfer->getXferMode() == XFER_LOAD &&
+        (savedExtent.lo.x != m_extent.lo.x || savedExtent.lo.y != m_extent.lo.y ||
+         savedExtent.hi.x != m_extent.hi.x || savedExtent.hi.y != m_extent.hi.y ||
+         savedMapReady != m_isMapReady))
+        throw SC_INVALID_DATA;
 
+    xfer->xferICoord2D(&m_logicalExtent.lo);
+    xfer->xferICoord2D(&m_logicalExtent.hi);
+    xfer->xferBool(&m_isTunneling);
+    xfer->xferObjectID(&m_ignoreObstacleID);
+    for (Int i = 0; i < PATHFIND_QUEUE_LEN; ++i)
+        xfer->xferObjectID(&m_queuedPathfindRequests[i]);
+    xfer->xferInt(&m_queuePRHead);
+    xfer->xferInt(&m_queuePRTail);
+    xfer->xferInt(&m_numWallPieces);
+    if (m_queuePRHead < 0 || m_queuePRHead >= PATHFIND_QUEUE_LEN ||
+        m_queuePRTail < 0 || m_queuePRTail >= PATHFIND_QUEUE_LEN ||
+        m_numWallPieces < 0 || m_numWallPieces > MAX_WALL_PIECES)
+        throw SC_INVALID_DATA;
+    for (Int i = 0; i < MAX_WALL_PIECES; ++i)
+        xfer->xferObjectID(&m_wallPieces[i]);
+    xfer->xferReal(&m_wallHeight);
+    xfer->xferInt(&m_cumulativeCellsAllocated);
+    if (version >= 3) resyncPathGrid.xfer(*this, xfer);
 }
 
 //-----------------------------------------------------------------------------

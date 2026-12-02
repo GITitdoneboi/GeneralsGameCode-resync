@@ -67,6 +67,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Object.h"
+#include "GameNetwork/GameInfo.h"
 #include "GameLogic/Powers.h"
 #include "GameLogic/Weapon.h"
 
@@ -1492,6 +1493,12 @@ const AudioEventRTS *ThingTemplate::getPerUnitSound(const AsciiString& soundName
 }
 
 //-------------------------------------------------------------------------------------------------
+Bool ThingTemplate::isBlockedBySuperweaponRestriction() const
+{
+  return m_maxSimultaneousDeterminedBySuperweaponRestriction && TheGameLogic &&
+    TheGameLogic->getSuperweaponRestriction() == SUPERWEAPON_RESTRICTION_NONE;
+}
+
 UnsignedInt ThingTemplate::getMaxSimultaneousOfType() const
 {
   if ( m_maxSimultaneousDeterminedBySuperweaponRestriction && TheGameLogic )

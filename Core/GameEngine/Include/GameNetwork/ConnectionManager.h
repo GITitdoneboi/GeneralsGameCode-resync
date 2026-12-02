@@ -92,6 +92,11 @@ public:
 	UnsignedInt getPacketRouterFallbackSlot(Int packetRouterNumber);	///< Returns the slot of the given packet router number in the fallback plan.
 	UnsignedInt getPacketRouterSlot();																///< Returns the current packet router's slot.
 	PlayerLeaveCode disconnectPlayer(Int slot);												///< Disconnect this player immediately.  This should only be called by the disconnect manager.
+#if RTS_ZEROHOUR && defined(_WIN32)
+    // Only called at a held recovery boundary after an authenticated decision.
+    Bool privateRecoveryRemovePeer(Int slot);
+    void privateRecoveryResume();
+#endif
 	void disconnectLocalPlayer();																			///< Does whatever is necessary to get TheNetwork to realize that it should be leaving the game now.
 	void quitGame();																									///< Disconnect from the game RIGHT NOW!!  Tell everyone else we are disconnecting.
 
@@ -178,6 +183,10 @@ private:
 	// The connections are set up like the slot list. The connection corresponding to the local
 	// player's position in the slot list will be null.  Connections corresponding to slots that
 	// do not have a player will also be null.
+#if RTS_ZEROHOUR && defined(_WIN32)
+    UnsignedInt m_privateRecoveryRemovedMask=0;
+    UnsignedInt m_privateRecoveryRemovedIPs[MAX_SLOTS]={};
+#endif
 	Connection *m_connections[MAX_SLOTS];
 
 	Transport *m_transport;

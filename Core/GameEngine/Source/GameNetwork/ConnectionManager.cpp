@@ -268,6 +268,10 @@ ConnectionManager::ConnectionManager()
  */
 void ConnectionManager::init()
 {
+#if RTS_ZEROHOUR && defined(_WIN32)
+    m_privateRecoveryRemovedMask=0;
+    memset(m_privateRecoveryRemovedIPs,0,sizeof(m_privateRecoveryRemovedIPs));
+#endif
 //	if (m_transport == nullptr) {
 //		m_transport = new Transport;
 //	}
@@ -461,6 +465,13 @@ void ConnectionManager::destroyGameMessages() {
 void ConnectionManager::doRelay() {
 	for (size_t i = 0; i < ARRAY_SIZE(m_transport->m_inBuffer); ++i) {
 		if (m_transport->m_inBuffer[i].length > 0) {
+#if RTS_ZEROHOUR && defined(_WIN32)
+            bool removedSource=false;
+            for(int n=1;n<MAX_SLOTS;++n)
+                if((m_privateRecoveryRemovedMask&(1u<<n)) && m_transport->m_inBuffer[i].addr==m_privateRecoveryRemovedIPs[n])
+                    removedSource=true;
+            if(removedSource){m_transport->m_inBuffer[i].length=0;continue;}
+#endif
 			// This transport buffer has yet to be processed.
 
 			// make a NetPacket out of this data so it can be broken up into individual commands.
@@ -477,7 +488,11 @@ void ConnectionManager::doRelay() {
 				//DEBUG_LOG(("ConnectionManager::doRelay() - Looking at a command of type %s",
 					//GetNetCommandTypeAsString(cmd->getCommand()->getNetCommandType())));
 
-				if (CommandRequiresAck(cmd->getCommand())) {
+				#if RTS_ZEROHOUR && defined(_WIN32)
+                if(cmd->getCommand()->getPlayerID()<MAX_SLOTS &&
+                   (m_privateRecoveryRemovedMask&(1u<<cmd->getCommand()->getPlayerID()))) continue;
+#endif
+                if (CommandRequiresAck(cmd->getCommand())) {
 					ackCommand(cmd, m_localSlot);
 				}
 				if (!processNetCommand(cmd)) {
@@ -497,7 +512,11 @@ void ConnectionManager::doRelay() {
 
 	NetCommandList *cmdList = m_netCommandWrapperList->getReadyCommands();
 	for (NetCommandRef* cmd = cmdList->getFirstMessage(); cmd; cmd = cmd->getNext()) {
-		if (CommandRequiresAck(cmd->getCommand())) {
+		#if RTS_ZEROHOUR && defined(_WIN32)
+                if(cmd->getCommand()->getPlayerID()<MAX_SLOTS &&
+                   (m_privateRecoveryRemovedMask&(1u<<cmd->getCommand()->getPlayerID()))) continue;
+#endif
+                if (CommandRequiresAck(cmd->getCommand())) {
 			ackCommand(cmd, m_localSlot);
 		}
 		if (!processNetCommand(cmd)) {
@@ -1903,6 +1922,51 @@ PlayerLeaveCode ConnectionManager::disconnectPlayer(Int slot) {
 
 	return retval;
 }
+
+#if RTS_ZEROHOUR && defined(_WIN32)
+Bool ConnectionManager::privateRecoveryRemovePeer(Int slot)
+{
+    if(slot<=0 || slot>=MAX_SLOTS || slot==m_localSlot || !m_disconnectManager ||
+       !m_frameData[slot] || !m_connections[slot] || !isPlayerConnected(slot) ||
+       !TheGameInfo || !TheGameInfo->getSlot(slot) || !TheGameInfo->getSlot(slot)->isHuman())
+        return FALSE;
+
+    m_privateRecoveryRemovedMask|=1u<<slot;
+    m_privateRecoveryRemovedIPs[slot]=TheGameInfo->getSlot(slot)->getIP();
+    // Never resend the removed peer's queued commands, nor wait for its ACK.
+    NetCommandList *lists[]={m_pendingCommands,m_relayedCommands};
+    for(auto list:lists) if(list)
+        for(NetCommandRef *ref=list->getFirstMessage();ref;){
+            NetCommandRef *next=ref->getNext();
+            const UnsignedByte relay=ref->getRelay()&~(1u<<slot);
+            if(ref->getCommand()->getPlayerID()==slot || !relay){
+                list->removeMessage(ref);deleteInstance(ref);
+            }else ref->setRelay(relay);
+            ref=next;
+        }
+
+    // Run the stock disconnect handler locally on each survivor at the SAME
+    // frame. Do not transmit an unauthenticated UDP kick or wait for a vote.
+    NetDisconnectPlayerCommandMsg *msg=newInstance(NetDisconnectPlayerCommandMsg);
+    msg->setDisconnectSlot(slot);
+    msg->setDisconnectFrame(TheGameLogic->getFrame());
+    msg->setPlayerID(0);
+    NetCommandRef *ref=NEW_NETCOMMANDREF(msg);
+    ref->setRelay(1u<<m_localSlot);
+    m_disconnectManager->processDisconnectCommand(ref,this);
+    deleteInstance(ref);msg->detach();
+    privateRecoveryResume();
+    return !m_frameData[slot] && !m_connections[slot] && TheGameInfo->getSlot(slot)->disconnected();
+}
+
+void ConnectionManager::privateRecoveryResume()
+{
+    if(m_disconnectManager){
+        m_disconnectManager->nextFrame(TheGameLogic->getFrame(),this);
+        m_disconnectManager->allCommandsReady(TheGameLogic->getFrame(),this,FALSE);
+    }
+}
+#endif
 
 void ConnectionManager::quitGame() {
 	// Need to do the NetDisconnectPlayerCommandMsg creation and sending here.

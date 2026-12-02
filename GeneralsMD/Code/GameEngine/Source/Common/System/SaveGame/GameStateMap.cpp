@@ -45,6 +45,13 @@
 // GLOBALS ////////////////////////////////////////////////////////////////////////////////////////
 GameStateMap *TheGameStateMap = nullptr;
 
+// The map block already contains the authoritative next object ID.
+// Preserve it separately from the temporary counter consumed by object creation
+// during load so private recovery can restore it after world reconstruction.
+static ObjectID checkpointMapObjectIDCounter = INVALID_ID;
+ObjectID privateLanLoadedObjectIDCounter() { return checkpointMapObjectIDCounter; }
+
+
 
 // METHODS ////////////////////////////////////////////////////////////////////////////////////////
 
@@ -405,6 +412,7 @@ void GameStateMap::xfer( Xfer *xfer )
 	//
 	ObjectID highObjectID = TheGameLogic->getObjectIDCounter();
 	xfer->xferObjectID( &highObjectID );
+	if (xfer->getXferMode() == XFER_LOAD) checkpointMapObjectIDCounter = highObjectID;
 	TheGameLogic->setObjectIDCounter( highObjectID );
 
 	//
