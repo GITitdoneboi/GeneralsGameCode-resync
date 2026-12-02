@@ -313,6 +313,8 @@ GameState::~GameState()
 // ------------------------------------------------------------------------------------------------
 /** Init the game state subsystem */
 // ------------------------------------------------------------------------------------------------
+extern void privateCaptureVictoryCheckpoint(UnsignedInt *state);
+extern bool privateRestoreVictoryCheckpoint(const UnsignedInt *state);
 namespace
 {
 bool isCheckpointTest()
@@ -349,6 +351,26 @@ private:
 };
 
 CheckpointRandomSnapshot checkpointRandomSnapshot;
+class CheckpointVictorySnapshot final : public Snapshot
+{
+public:
+    void clear(){pending=false;}
+    bool apply(){const bool ok=pending ? privateRestoreVictoryCheckpoint(state) : (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RESUME_FILE",nullptr,0) || privateRestoreVictoryCheckpoint(nullptr));pending=false;return ok;}
+protected:
+    void crc(Xfer *) override {}
+    void xfer(Xfer *xfer) override
+    {
+        XferVersion version=1;xfer->xferVersion(&version,1);
+        if(xfer->getXferMode()==XFER_SAVE)privateCaptureVictoryCheckpoint(state);
+        for(int i=0;i<6;++i)xfer->xferUnsignedInt(&state[i]);
+        if(xfer->getXferMode()==XFER_LOAD)pending=true;
+    }
+    void loadPostProcess() override {}
+private:
+    UnsignedInt state[6]={};
+    bool pending=false;
+};
+CheckpointVictorySnapshot checkpointVictorySnapshot;
 }
 
 void GameState::init()
@@ -377,6 +399,7 @@ void GameState::init()
     addSnapshotBlock("CHUNK_ResyncPathfinder", TheAI->pathfinder(), SNAPSHOT_SAVELOAD);
     addSnapshotBlock("CHUNK_ResyncAI", TheAI, SNAPSHOT_SAVELOAD);
     addSnapshotBlock("CHUNK_ResyncRandom", &checkpointRandomSnapshot, SNAPSHOT_SAVELOAD);
+    addSnapshotBlock("CHUNK_ResyncVictory", &checkpointVictorySnapshot, SNAPSHOT_SAVELOAD);
 
     // add all the snapshot objects to our list of data blocks for deep CRCs of logic
 	addSnapshotBlock( "CHUNK_TeamFactory",						TheTeamFactory,						SNAPSHOT_DEEPCRC_LOGICONLY );
@@ -821,6 +844,7 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 
 	LatchRestore<Bool> inLoadGame(m_isInLoadGame, TRUE);
     checkpointRandomSnapshot.clear();
+    checkpointVictorySnapshot.clear();
 
 	// load the save data
 	Bool error = FALSE;
@@ -1639,7 +1663,7 @@ void GameState::xferSaveData( Xfer *xfer, SnapshotType which )
 			blockName = blockInfo->blockName;
             // Preserve ordinary retail-compatible save files when not recovering.
             if (!isCheckpointTest() && (blockName=="CHUNK_ResyncPathfinder" ||
-                blockName=="CHUNK_ResyncAI" || blockName=="CHUNK_ResyncRandom")) continue;
+                blockName=="CHUNK_ResyncAI" || blockName=="CHUNK_ResyncRandom" || blockName=="CHUNK_ResyncVictory")) continue;
 
 			DEBUG_LOG(("Looking at block '%s'", blockName.str()));
 
@@ -1869,11 +1893,15 @@ void GameState::gameStatePostProcessLoad()
     {
         SetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr);
         checkpointRandomSnapshot.clear();
+        checkpointVictorySnapshot.clear();
         throw;
     }
     SetEnvironmentVariableA("GENERALS_RESYNC_REBUILD_PARTITION", nullptr);
     if (isCheckpointTest()) TheAI->pathfinder()->applyResyncGrid();
     checkpointRandomSnapshot.apply();
+    // Rebuild or restore eliminated-player bookkeeping only for network recovery.
+    if(TheNetwork && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr,0) &&
+        !checkpointVictorySnapshot.apply())throw SC_INVALID_DATA;
     checkpointPostLoadPartitionTrace("post-partition-update");
 
 }

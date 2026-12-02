@@ -96,6 +96,7 @@ public:
     // Only called at a held recovery boundary after an authenticated decision.
     Bool privateRecoveryRemovePeer(Int slot);
     void privateRecoveryResume();
+    Bool privateFreshResumeFrames(UnsignedInt frame,Int runAhead);
 #endif
 	void disconnectLocalPlayer();																			///< Does whatever is necessary to get TheNetwork to realize that it should be leaving the game now.
 	void quitGame();																									///< Disconnect from the game RIGHT NOW!!  Tell everyone else we are disconnecting.

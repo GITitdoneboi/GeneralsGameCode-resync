@@ -225,3 +225,49 @@ Regression fixture (use an isolated runtime and the candidate executable):
     .\scripts\compare-multi-lan-resync.ps1 -Players 3 -Frame 480 -FollowFrames 300 -LateToken -Graphical -DiagnosticsExportFrame 90 -ReconnectStallSeconds 70 -TimeoutSeconds 220 -BinaryOverride <candidate> -RuntimeOverride <isolated-runtime> -NoLegacyDependencies
 
 The fixture suspends only its own last test peer for seventy seconds, resumes it in a finally block, then requires a later controlled mismatch to recover with identical follow-up CRC traces. The export test checks that only the coordinator produced a checkpoint and verifies its sidecar byte count and SHA-256. This is a synthetic test, not evidence that all real networking failures or late-game mismatches are solved.
+
+## Fresh-session checkpoint resume (QA prototype only)
+
+The new-session bootstrap can load a host-exported local peer checkpoint before
+normal simulation resumes, verify SHA-256, file size, frame, CRC, RNG, object
+counter and human roster mask, preserve the new network and receiver slot,
+then initialise the command-frame ring at the restored frame. The path is
+restricted to an explicitly configured automated private-LAN test. It is
+not available in the regular lobby or single-player load menu. Production
+resume additionally needs authenticated checkpoint selection/distribution,
+full map/engine/player/faction/team/AI identity validation, and a coordinated
+all-peers-ready barrier. Crash rejoin into an already running match is a
+separate unsolved feature.
+
+The source-equivalence regression compares 301 samples (frame, CRC, RNG,
+object counter) from the original exported checkpoint onward with all
+restarted peers, not just the peer-to-peer agreement after restore:
+
+    .\scripts\compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 3 -Frame 1000 -FollowFrames 100 -LateToken -Graphical -DiagnosticsExportFrame 600 -BinaryOverride <candidate> -RuntimeOverride <isolated-runtime> -NoLegacyDependencies -TimeoutSeconds 120
+    .\scripts\compare-multi-lan-resync.ps1 -Players 3 -AIPlayers 3 -Frame 1000 -FollowFrames 100 -LateToken -Graphical -FreshResumeCheckpoint <exported-save> -CompareSavedContinuation -BinaryOverride <candidate> -RuntimeOverride <isolated-runtime> -NoLegacyDependencies -TimeoutSeconds 120
+
+Regression (2026-12-03): three rendered peers, Twilight Flame, six configured
+slots (three human, three AI). Prior to the fix the restored frame 600
+matched, but frame 601 diverged from the uninterrupted run: partition CRC
+changed while object, player and AI hashes, RNG and object counter agreed.
+VictoryConditions reset on load; already eliminated players were processed
+again and acquired another whole-map shroud looker. The versioned private
+CHUNK_ResyncVictory now saves the cached roster, eliminated/victorious
+masks, alliance/end-frame and victory-rule state. Restore rebinds local
+identity, checks the saved roster, restores the bookkeeping rather than
+reprocessing defeat, and is restricted to private network recovery. Ordinary
+saves do not contain this block. Legacy reconstruction from player-dead
+flags is allowed only in explicit fresh-resume QA with an older checkpoint.
+
+On the same older checkpoint, source-equivalence passed all 301 frames
+600-900, with subsequent induced re-sync at frame 1026 and 101 matching
+frames. A newly exported 5,564,627-byte checkpoint with the new block also
+passed the 301-frame source-equivalence comparison on all three restarted
+peers, followed by a controlled mismatch at frame 1000 and 101 matching
+frames 1007-1107. Normal in-session re-sync in its source run passed 101
+frames 1006-1106. This is a controlled fixture with 223 objects, not a
+natural late-game mismatch, complex battle or real Internet rejoin test.
+The fixture finish signal is now polled independently of logic advancement
+so a completed peer cannot strand another at teardown.
+
+Separate fullscreen-host repeated-mismatch regression: two recoveries, actual Retry button clicked by the harness, 502 matching post-decision frames 308-809 across three rendered peers. The dialog was exposed but did not acquire foreground in this multi-window automated run; this is not proof of real fullscreen foreground focus.

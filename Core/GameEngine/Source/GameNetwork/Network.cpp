@@ -133,6 +133,7 @@ public:
     Bool privateRecoveryRemovePeer(Int slot);
     Bool privateRecoveryResume(Int kickedSlot);
     void privateRecoveryPump();
+    Bool privateFreshResume(UnsignedInt frame);
 #endif
 	virtual void quitGame() override;
 	virtual void selfDestructPlayer(Int index) override;
@@ -986,6 +987,26 @@ Bool Network::privateRecoveryResume(Int kickedSlot)
     }
     return TRUE;
 }
+Bool Network::privateFreshResume(UnsignedInt frame)
+{
+    // Never rebase a running network: a fresh session has no queued gameplay
+    // commands, and deliberately discards the original run-ahead empty frames.
+    if(!m_conMgr || m_localStatus!=NETLOCALSTATUS_PREGAME ||
+        frame!=TheGameLogic->getFrame() ||
+        !m_conMgr->privateFreshResumeFrames(frame,m_runAhead))return FALSE;
+    m_lastFrame=frame;
+    m_lastExecutionFrame=frame+m_runAhead-1;
+    m_lastFrameCompleted=m_lastExecutionFrame;
+    m_localStatus=NETLOCALSTATUS_INGAME;
+    m_frameDataReady=FALSE;
+    m_isStalling=FALSE;
+    m_didSelfSlug=FALSE;
+    m_nextFrameTime=0;
+    m_sawCRCMismatch=FALSE;
+    m_checkCRCsThisFrame=FALSE;
+    return TRUE;
+}
+
 void Network::privateRecoveryPump()
 {
     // Keep the original reliable UDP relay working while this participant is
@@ -1000,6 +1021,10 @@ void privateLanRecoveryNetworkPump()
 bool privateLanRecoveryNetworkRemove(Int slot)
 {
     return TheNetwork && static_cast<Network*>(TheNetwork)->privateRecoveryRemovePeer(slot);
+}
+bool privateLanFreshResumeNetwork(UnsignedInt frame)
+{
+    return TheNetwork && static_cast<Network*>(TheNetwork)->privateFreshResume(frame);
 }
 bool privateLanRecoveryNetworkResume(Int kickedSlot)
 {

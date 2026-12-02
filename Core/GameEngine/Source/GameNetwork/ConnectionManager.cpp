@@ -1959,6 +1959,20 @@ Bool ConnectionManager::privateRecoveryRemovePeer(Int slot)
     return !m_frameData[slot] && !m_connections[slot] && TheGameInfo->getSlot(slot)->disconnected();
 }
 
+Bool ConnectionManager::privateFreshResumeFrames(UnsignedInt frame,Int runAhead)
+{
+    // Only callable from the new-session (PREGAME) network bootstrap. There
+    // are no previous-session transport packets or pending player commands.
+    if(!frame || frame>0x7fffffffu-MAX_FRAMES_AHEAD || runAhead<1 ||
+        runAhead>=MAX_FRAMES_AHEAD || !m_frameData[m_localSlot])return FALSE;
+    for(Int slot=0;slot<MAX_SLOTS;++slot)
+        if(m_frameData[slot])m_frameData[slot]->reset();
+    zeroFrames(frame,runAhead);
+    m_frameMetrics.reset();
+    privateRecoveryResume();
+    return TRUE;
+}
+
 void ConnectionManager::privateRecoveryResume()
 {
     if(m_disconnectManager){

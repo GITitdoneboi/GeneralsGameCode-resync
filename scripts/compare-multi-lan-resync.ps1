@@ -30,6 +30,8 @@ param(
   [switch]$CaptureDecisionScreenshot,
   [switch]$TintRestoreTest,
   [ValidateRange(0,100000)][int]$DiagnosticsExportFrame=0,
+  [string]$FreshResumeCheckpoint,
+  [switch]$CompareSavedContinuation,
   [ValidateRange(0,100)][int]$ReconnectStallSeconds=0,
   [ValidateRange(-1,7)][int]$TieAuthority=-1,
   [switch]$ExerciseTieDialog,
@@ -48,6 +50,18 @@ param(
   [switch]$NoLegacyDependencies
 )
 $ErrorActionPreference='Stop'
+if($FreshResumeCheckpoint){
+  if(!$LateToken -or !$Graphical -or $LoadOnlySnapshot -or $DiagnosticsExportFrame -or $WrongToken -or $ReconnectStallSeconds){throw 'Fresh resume requires normal authenticated graphical fixture'}
+  $FreshResumeCheckpoint=(Resolve-Path -LiteralPath $FreshResumeCheckpoint).Path
+  $meta=Get-Content ($FreshResumeCheckpoint+'.txt') -Raw
+  if($meta -notmatch '(?m)^frame=(\d+)\r?$'){throw 'Missing saved frame metadata'}
+  $resumeFrame=[int]$Matches[1]
+  if($Frame -le $resumeFrame+300){throw 'Fault must occur after all 301 fresh-resume trace frames'}
+  if($CompareSavedContinuation){
+    $savedTrace=Join-Path (Split-Path (Split-Path $FreshResumeCheckpoint -Parent) -Parent) 'private-export-continuation.txt'
+    if(!(Test-Path -LiteralPath $savedTrace)){throw 'Original saved continuation trace not found'}
+  }
+}elseif($CompareSavedContinuation){throw 'CompareSavedContinuation requires FreshResumeCheckpoint'}
 if($ReconnectStallSeconds -and ($ReconnectStallSeconds -lt 65 -or !$DiagnosticsExportFrame -or $Frame -lt 360 -or $TimeoutSeconds -lt ($ReconnectStallSeconds+120) -or $RepeatDecision)){throw 'Reconnect stall test needs diagnostics, normal fault frame >= 360, 65-100 seconds, and sufficient timeout.'}
 if($DiagnosticsExportFrame -and (!$Graphical -or !$LateToken -or $DiagnosticsExportFrame -lt 20 -or $DiagnosticsExportFrame -ge $Frame -or $LoadOnlySnapshot -or $WrongToken)){throw 'Diagnostics export requires a normal graphical authenticated match and a pre-fault frame.'}
 if($TintRestoreTest -and (!$Graphical -or !$LateToken -or $RepeatDecision -or $TieFault -or $FollowFrames -lt 300)){throw 'TintRestoreTest requires a graphical donor re-sync and at least 300 follow-up frames.'}
@@ -165,7 +179,7 @@ if($NoLegacyDependencies){
   if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 }
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -225,6 +239,7 @@ try{
     $env:GENERALS_RESYNC_TEST_GRAPHICAL=if($Graphical){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_TINT_RESTORE=if($TintRestoreTest){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=if($DiagnosticsExportFrame){[string]$DiagnosticsExportFrame}else{$null}
+    $env:GENERALS_RESYNC_TEST_RESUME_FILE=if($FreshResumeCheckpoint){$FreshResumeCheckpoint}else{$null}
     $env:GENERALS_RESYNC_TEST_KEYFAULT=if($KeyFault){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_PRODUCTION_XFER=if($LateToken){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_FAULT_PLAYER=if($FaultPlayer){'1'}else{$null}
@@ -751,6 +766,20 @@ public static class PrivateReconnectStallTest {
         if($Graphical -and $dumps.Count){throw "Slot $i created graphical crash dump"}
       }
       if($TieFault){Write-Host "MAJORITY_MANUAL_TIE_PASS players=$n donor=$TieAuthority matching_frames=$($ref.Count)"}
+      if($FreshResumeCheckpoint){
+        $resumeHash=$null
+        for($i=0;$i -lt $n;$i++){
+          $status=Get-Content "$run\slot$i\private-fresh-resume.txt" -Raw
+          if($status -notmatch "FRESH_RESUME_PASS preflight=1 load=0 state=1 network=1 frame=$resumeFrame\b"){throw "Fresh resume state failed slot=$i"}
+          $tracePath="$run\slot$i\private-fresh-resume-frames.txt"
+          $trace=@(Get-Content $tracePath)
+          if($trace.Count -ne 301 -or $trace[0] -notmatch "^$resumeFrame " -or $trace[-1] -notmatch "^$($resumeFrame+300) "){throw "Incomplete fresh-resume trace slot=$i"}
+          $hash=(Get-FileHash $tracePath -Algorithm SHA256).Hash
+          if($i -eq 0){$resumeHash=$hash}elseif($hash -ne $resumeHash){throw "Fresh resume trace divergence slot=$i"}
+        }
+        if($CompareSavedContinuation -and (Get-FileHash $savedTrace -Algorithm SHA256).Hash -ne $resumeHash){throw 'Fresh-resume trace differs from original uninterrupted match'}
+        Write-Host "FRESH_RESUME_PASS players=$n frames=$resumeFrame-$($resumeFrame+300) matching_frames=301 sha256=$resumeHash source_equivalence=$CompareSavedContinuation"
+      }
       if($ReconnectStallSeconds){if(!$stallCompleted){throw 'Reconnect stall was not exercised'};Write-Host "RECONNECT_STALL_PASS seconds=$ReconnectStallSeconds players=$n matching_frames=$($ref.Count)"}
       if($DiagnosticsExportFrame){
         for($i=0;$i -lt $n;$i++){
