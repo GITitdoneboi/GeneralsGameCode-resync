@@ -1,34 +1,33 @@
 ZERO HOUR PRIVATE LAN - EXPERIMENTAL X64 VULKAN PREVIEW
 
-Requires an existing, legitimately installed Zero Hour game and 64-bit Windows,
-a Vulkan-capable graphics driver and the Microsoft Visual C++ x64 runtime if
-not already present. No retail game data is included.
+Requires a complete, legitimate Zero Hour installation, 64-bit Windows,
+Vulkan graphics drivers and the Microsoft Visual C++ x64 runtime if missing.
+No retail data or third-party mod files are distributed.
 
 INSTALL
-1. Run the self-extracting archive and choose a writable extraction folder.
-   Alternatively extract the normal RAR with WinRAR or another RAR tool.
-2. Run Install-ZeroHour-Vulkan.cmd if it did not open automatically.
-3. Select the installed Zero Hour folder containing INIZH.big.
-4. Start the game using the "Zero Hour Vulkan Private LAN" desktop shortcut.
-   The launcher is also in %LOCALAPPDATA%\ZeroHourVulkanPrivateLAN.
+1. Open the SFX and choose an extraction folder, or extract the plain RAR.
+2. Run Install-ZeroHour-Vulkan.cmd if the installer did not start.
+3. The installer locates EA App, Steam and retail copies automatically.
+   When several are found you choose one; when none are found you browse.
+4. Widescreen is enabled by default. If the original ZeroHourWidescreen.zip
+   is in Downloads it installs automatically after SHA-256 verification.
+   Otherwise the author download page opens; download the ZIP and continue.
+   You can choose N to skip widescreen instead. ControlBar HD is not installed.
+5. Launch via the Zero Hour Vulkan Private LAN desktop shortcut.
 
-The launcher uses the original game directory for data, but the executable
-and settings are separate under %LOCALAPPDATA%\ZeroHourVulkanPrivateLAN.
-The installer never overwrites the retail executable, original BIG archives
-or retail settings. Reinstalling preserves the isolated UserData directory.
+Widescreen uses a separate locally generated visual-only BIG archive,
+excluding GameData.ini, so camera height remains an in-game setting.
+The initial widescreen resolution is 1920x1080 if not previously chosen.
+Windowed edge scrolling and cursor capture are enabled. Existing settings
+are preserved. The original executable and BIG archives are untouched.
+Widescreen UI mod: pWn3d, Stalker, xezon. Original download:
+https://www.moddb.com/groups/cc-generals-lovers/addons/widescreen-for-zero-hour
 
-Changes in this experimental preview:
-- Native x64 Vulkan renderer integration with vanilla game content.
-- Classic water rendering improvements and projectile depth-state correction.
-- View height in display options and LAN lobby; default 500, maximum 800.
-- Camera height preference persistence and always-on windowed edge scrolling.
-- Audio playback rate/pitch and ADPCM decoding corrections.
-- Compatibility diagnostics identify effective source archives and loose files.
-- Private LAN re-sync and superweapon limit options carried forward.
+Includes Vulkan water/projectile depth-state fixes, saved view height (default
+500, up to 800), audio pitch/rate/ADPCM corrections, compatibility source
+diagnostics, and private LAN re-sync and superweapon controls.
 
-Experimental: full-length multiplayer, repeated re-sync, projectiles in combat
-and all rendering paths are not yet comprehensively validated. Use identical
-builds and compatible game data on all peers. This is not the stable release.
-This build is unsigned; follow your organisation's normal security policy.
-
-Source: source.zip in this archive, LICENSE.md, THIRD_PARTY_NOTICES.md.
+Experimental: full-length multiplayer, repeated re-sync and all rendering
+paths are not comprehensively tested. Use matching builds and visual add-ons
+on all multiplayer peers. This build is unsigned; follow your normal
+Windows security policy. Source: source.zip, LICENSE.md, THIRD_PARTY_NOTICES.md.

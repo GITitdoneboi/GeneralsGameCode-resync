@@ -8,7 +8,11 @@ if not exist "%GAME%\INIZH.big" goto missing
 set "GENERALS_GFX=vulkan"
 set "GENERALS_RESYNC_PRIVATE_USERDATA=%~dp0UserData"
 cd /d "%GAME%" || goto missing
-start "" "%~dp0bin\generalszh.exe" -win -nologo -useCwd
+if exist "%~dp0Visuals\Widescreen.big" (
+    start "" "%~dp0bin\generalszh.exe" -win -nologo -useCwd -mod "%~dp0Visuals\Widescreen.big"
+) else (
+    start "" "%~dp0bin\generalszh.exe" -win -nologo -useCwd
+)
 exit /b 0
 :missing
 echo Zero Hour game folder not found. Run the installer again.

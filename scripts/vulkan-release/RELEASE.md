@@ -1,12 +1,3 @@
-# Experimental x64 Vulkan preview
+# Vulkan preview: auto-discovery and widescreen installer
 
-This release packages the experimental Vulkan branch only. It is not a replacement for the stable private LAN build.
-
-- Native x64 Vulkan renderer integration over the GPLv3 source base.
-- Classic water and projectile depth-state fixes.
-- Camera height option (default 500, maximum 800), persistence, LAN lobby control and always-enabled windowed edge scrolling.
-- Audio rate/pitch and ADPCM fixes.
-- Effective file/source archive compatibility diagnostics.
-- Existing private LAN re-sync and superweapon controls.
-
-The per-user installer uses the player's existing Zero Hour installation and isolates the executable/settings. No retail BIG files or visual mods are distributed. The installer supports the standard WinRAR SFX and plain RAR release formats. Source, license and notices accompany the release. Full-length multiplayer, repeated re-sync and all rendering paths remain experimental.
+The installer restores EA App, Steam and retail game discovery with manual fallback. Widescreen is the default visual selection. The original proprietary mod is supplied by its author; the helper verifies the locally downloaded ZIP and creates an isolated visual-only BIG excluding GameData.ini. No ControlBar HD or third-party assets are distributed. The launcher loads the isolated BIG via the engine's mod argument. Resolution defaults to 1920x1080 on a new widescreen profile and windowed edge scrolling is enabled. Existing installation and options remain separate.
