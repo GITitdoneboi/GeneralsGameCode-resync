@@ -102,7 +102,7 @@ Bool WorkingDirectory::setExecutableWorkingDirectory()
     // parent directory. Launching its EXE directly should require no wrapper.
     char *folderEnd=pEnd;
     *folderEnd='\0';
-    char *folderStart=getLastPathSeparator(buffer);
+    char *folderStart=strrchr(buffer, '\\');
     if(folderStart && _stricmp(folderStart+1,"PrivateLANRecovery")==0)
     {
         char dataPath[_MAX_PATH];

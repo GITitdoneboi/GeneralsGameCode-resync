@@ -76,11 +76,28 @@ static bool compatDiskExe(CompatDigest &hash) {
     while((n=fread(b,1,sizeof(b),f))!=0)if(!h.add(b,(unsigned)n)){ok=false;break;}
     ok=ok&&!ferror(f);fclose(f);return ok&&h.finish(hash);
 }
+static bool compatMakePathKey(char *key, size_t size, const char *path) {
+    if(!key || !size || !path) return false;
+    const char *pairEnd=path;
+    const auto separator=[](char c){return c=='\\'||c=='/';};
+    if(separator(path[0]) && separator(path[1])) pairEnd=path+2;
+    size_t n=0;
+    while(*path){
+        unsigned char c=(unsigned char)*path++;
+        if(separator((char)c)) c='\\';
+        else if(c>='A' && c<='Z') c=(unsigned char)(c+('a'-'A'));
+        if(n>=size-1){key[0]=0;return false;}
+        key[n++]=(char)c;
+        if(c=='\\') while(path>pairEnd && separator(*path)) ++path;
+    }
+    key[n]=0;return true;
+}
+
 static bool compatAddDir(CompatManifest &m,const AsciiString &dir,const char *pattern,const char *prefix=nullptr) {
     FilenameList list;
     TheFileSystem->getFileListInDirectory(dir,pattern,list,TRUE);
     for(const auto &file:list){
-        char key[1024]={};if(!FileSystem::makePathKey(key,sizeof(key),file.str()))return false;
+        char key[1024]={};if(!compatMakePathKey(key,sizeof(key),file.str()))return false;
         std::string name=key;
         if(prefix){
             size_t pos=name.find_last_of("\\/");name=std::string(prefix)+(pos==std::string::npos?name:name.substr(pos+1));
