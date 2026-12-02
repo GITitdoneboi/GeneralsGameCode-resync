@@ -177,6 +177,13 @@ public:
 	void rest()    { m_envState = ENVELOPE_STATE_REST; } // goes away now!
 	Bool isEffective() const { return m_affect; }
 	const Vector3* getColor() const { return &m_currentColor; }
+	// A status tint uses a near-infinite sustain counter, unlike a normal flash.
+	Bool hasPendingStatusTint(const RGBColor &peak) const
+	{
+		return m_affect && (m_envState == ENVELOPE_STATE_ATTACK || m_envState == ENVELOPE_STATE_SUSTAIN) &&
+			m_sustainCounter >= (double)SUSTAIN_INDEFINITELY / 2.0 &&
+			m_peakColor.X == peak.red && m_peakColor.Y == peak.green && m_peakColor.Z == peak.blue;
+	}
 
 protected:
 

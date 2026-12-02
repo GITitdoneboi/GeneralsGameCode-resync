@@ -5418,6 +5418,19 @@ void Drawable::loadPostProcess()
 	if (m_object != nullptr)
 	{
 		setTransformMatrix(m_object->getTransformMatrix());
+
+		// A snapshot may be taken between clearing a disabled status and the
+		// draw update which releases its indefinite dark tint. The previous
+		// tint flags are intentionally not restored, so that edge would be
+		// lost and a functioning vehicle could stay grey indefinitely.
+		// Only release the stale status tint, never an active disabled state
+		// or a finite flash / another legitimately scripted color effect.
+		if (!m_object->isDisabled() && !m_object->isEffectivelyDead() &&
+			m_tintStatus == 0 && m_colorTintEnvelope &&
+			m_colorTintEnvelope->hasPendingStatusTint(DARK_GRAY_DISABLED_COLOR))
+		{
+			m_colorTintEnvelope->release();
+		}
 	}
 
 	if( m_ambientSoundEnabled && m_ambientSoundEnabledFromScript )

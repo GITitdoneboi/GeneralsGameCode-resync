@@ -28,6 +28,7 @@ param(
   [switch]$ExerciseHostDialog,
   [switch]$FullscreenHost,
   [switch]$CaptureDecisionScreenshot,
+  [switch]$TintRestoreTest,
   [ValidateRange(-1,7)][int]$TieAuthority=-1,
   [switch]$ExerciseTieDialog,
   [ValidateRange(0,100000)][int]$CaptureFrame=0,
@@ -45,6 +46,7 @@ param(
   [switch]$NoLegacyDependencies
 )
 $ErrorActionPreference='Stop'
+if($TintRestoreTest -and (!$Graphical -or !$LateToken -or $RepeatDecision -or $TieFault -or $FollowFrames -lt 300)){throw 'TintRestoreTest requires a graphical donor re-sync and at least 300 follow-up frames.'}
 if($LiveRollback -and (!$Journal -or !$TieFault -or $ReplayProbe)){throw 'LiveRollback requires a journal tie fixture.'}
 if($HistoryBadSlot -ge 0 -and !$LiveRollback){throw 'HistoryBadSlot requires LiveRollback.'}
 if($DropPeerDuringRollback -ge 0 -and (!$LiveRollback -or $HistoryBadSlot -ge 0 -or $CorruptCheckpointSlot -ge 0 -or $CorruptJournalSlot -ge 0 -or $DropPeerAfterSnapshot -or $TieAuthority -ge 0)){throw 'DropPeerDuringRollback needs intact historical rollback without another fault fixture.'}
@@ -159,7 +161,7 @@ if($NoLegacyDependencies){
   if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 }
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -217,6 +219,7 @@ try{
     $env:GENERALS_RESYNC_TEST_SPLIT_CRC=if($SplitCRC){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_AUTO='1'
     $env:GENERALS_RESYNC_TEST_GRAPHICAL=if($Graphical){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_TINT_RESTORE=if($TintRestoreTest){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_KEYFAULT=if($KeyFault){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_PRODUCTION_XFER=if($LateToken){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_FAULT_PLAYER=if($FaultPlayer){'1'}else{$null}
@@ -703,6 +706,24 @@ try{
         if($Graphical -and $dumps.Count){throw "Slot $i created graphical crash dump"}
       }
       if($TieFault){Write-Host "MAJORITY_MANUAL_TIE_PASS players=$n donor=$TieAuthority matching_frames=$($ref.Count)"}
+      if($TintRestoreTest){
+        $fixture=@{}
+        foreach($line in Get-Content "$run\slot0\checkpoint-result.txt"){
+          if($line -match '^TINT_FIXTURE object=(\d+) mode=(\d+) pending=(\d+) tint=(\d+)$'){
+            $fixture[[int]$Matches[2]]=[int]$Matches[1]
+          }
+        }
+        if($fixture.Count -ne 3){throw 'Tint restore fixture missing'}
+        for($i=0;$i -lt $n;$i++){
+          $restored=Get-Content "$run\slot$i\private-tint-restore-test.txt" -Raw
+          $follow=Get-Content "$run\slot$i\checkpoint-result.txt" -Raw
+          if($restored -notmatch "(?m)^object=$($fixture[0]) disabled=0 tint=0 pending=0 effective=1\r?$"){throw "Stale disabled status tint was not released slot=$i"}
+          if($restored -notmatch "(?m)^object=$($fixture[1]) disabled=0 tint=1 pending=1 effective=1\r?$"){throw "Active status tint was lost slot=$i"}
+          if($restored -notmatch "(?m)^object=$($fixture[2]) disabled=0 tint=0 pending=0 effective=1\r?$"){throw "Finite tint flash was lost slot=$i"}
+          if($follow -notmatch "(?m)^TINT_FOLLOWUP object=$($fixture[0]) disabled=0 flag=0 pending=0 effective=0 color=0\.000,0\.000,0\.000\r?$"){throw "Stale disabled tint did not disappear slot=$i"}
+        }
+        Write-Host "TINT_RESTORE_PASS players=$n stale=$($fixture[0]) active_status=$($fixture[1]) finite_flash=$($fixture[2])"
+      }
       Write-Host "MULTI_RECOVERY_PASS players=$n matching_frames=$($ref.Count) frames=$detected-$($detected+$FollowFrames) identical_snapshot_sha256=$sha"
     }finally{
         foreach($p in $procs){

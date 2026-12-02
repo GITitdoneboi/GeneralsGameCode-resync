@@ -869,6 +869,26 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 			TheGameClient->updateFakeDrawables();
 			TheRadar->refreshObjects();
 			TheInGameUI->deselectAllDrawables();
+			if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO", nullptr, 0) &&
+				GetEnvironmentVariableA("GENERALS_RESYNC_TEST_TINT_RESTORE", nullptr, 0))
+			{
+				AsciiString path = TheGlobalData->getPath_UserData();
+				path.concat("private-tint-restore-test.txt");
+				if (FILE *log = fopen(path.str(), "a"))
+				{
+					const RGBColor grey={-0.5f,-0.5f,-0.5f};
+					for (Drawable *d=TheGameClient->firstDrawable(); d; d=d->getNextDrawable())
+					{
+						Object *o=d->getObject();
+						TintEnvelope *env=d->getColorTintEnvelope();
+						if (!o || !o->isKindOf(KINDOF_VEHICLE) || !env) continue;
+						fprintf(log,"object=%u disabled=%d tint=%d pending=%d effective=%d\n",
+							(unsigned)o->getID(),o->isDisabled(),d->testTintStatus(TINT_STATUS_DISABLED),
+							env->hasPendingStatusTint(grey),env->isEffective());
+					}
+					fclose(log);
+				}
+			}
 
 			if (TheTacticalView && localView.isValid())
 				TheTacticalView->setLocation(&localView);

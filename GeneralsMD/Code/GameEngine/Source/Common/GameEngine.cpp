@@ -114,6 +114,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Drawable.h"
+#include "GameLogic/Object.h"
 #include "GameClient/GUICallbacks.h"
 
 #include "GameNetwork/NetworkInterface.h"
@@ -1505,6 +1506,36 @@ static void privateLogAuthority(FILE *log,const PrivateAuthority &authority,int 
 static bool privateCreateSnapshot(FILE *log,const char *name,UnsignedInt frame,UnsignedInt crc,UnsignedInt rng,
                                   UnsignedInt counter,AsciiString &path,std::vector<unsigned char> &data,UnsignedInt *header)
 {
+    // Isolated graphical regression: simulate a disabled tint whose status bit
+    // was cleared before the draw update, plus active and finite tint controls.
+    if(!TheGlobalData->m_headless && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) &&
+       GetEnvironmentVariableA("GENERALS_RESYNC_TEST_TINT_RESTORE",nullptr,0)){
+        Drawable *vehicles[3]={};
+        for(Drawable *d=TheGameClient->firstDrawable();d;d=d->getNextDrawable()){
+            Object *o=d->getObject();
+            if(!o || !o->isKindOf(KINDOF_VEHICLE) || o->isDisabled() || o->isEffectivelyDead())continue;
+            for(int i=0;i<3;++i){
+                if(!vehicles[i] || o->getID()<vehicles[i]->getObject()->getID()){
+                    for(int j=2;j>i;--j)vehicles[j]=vehicles[j-1];
+                    vehicles[i]=d;break;
+                }
+            }
+        }
+        if(!vehicles[0] || !vehicles[1] || !vehicles[2]){
+            fprintf(log,"TINT_FIXTURE_NOT_ENOUGH_VEHICLES\n");fflush(log);return false;
+        }
+        const RGBColor grey={-0.5f,-0.5f,-0.5f};
+        for(int i=0;i<3;++i){
+            Drawable *d=vehicles[i];
+            d->clearTintStatus(TINT_STATUS_DISABLED);
+            if(i==1)d->setTintStatus(TINT_STATUS_DISABLED);
+            d->colorFlash(&grey,30,1,i==2?45:SUSTAIN_INDEFINITELY);
+            fprintf(log,"TINT_FIXTURE object=%u mode=%d pending=%d tint=%d\n",
+                (unsigned)d->getObject()->getID(),i,d->getColorTintEnvelope()->hasPendingStatusTint(grey),
+                d->testTintStatus(TINT_STATUS_DISABLED));
+        }
+        fflush(log);
+    }
     const SaveResult saved=TheGameState->saveGame(name,UnicodeString(L"Live peer checkpoint"),SAVE_FILE_TYPE_NORMAL);
     const UnsignedInt savedCRC=TheGameLogic->getCRC(CRC_RECALC),savedRNG=GetGameLogicRandomSeedCRC();
     fprintf(log,"PRIVATE_LAN_SAVE_RESULT code=%d frame=%u crc=%08X rng=%08X\n",(int)saved.saveCode,TheGameLogic->getFrame(),savedCRC,savedRNG);fflush(log);
@@ -3765,7 +3796,20 @@ static void runCheckpointRoundTripProbe()
         if (lastFrame == finalFrame)
         {
             FILE *result = fopen(resultPath.str(),"a");
-            if (result) { fprintf(result,"FOLLOWUP_COMPLETE frame=%u\n",(unsigned int)lastFrame); fclose(result); }
+            if (result) {
+                if(!TheGlobalData->m_headless && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_TINT_RESTORE",nullptr,0)){
+                    const RGBColor grey={-0.5f,-0.5f,-0.5f};
+                    for(Drawable *d=TheGameClient->firstDrawable();d;d=d->getNextDrawable()){
+                        Object *o=d->getObject();TintEnvelope *env=d->getColorTintEnvelope();
+                        if(!o || !o->isKindOf(KINDOF_VEHICLE) || !env)continue;
+                        const Vector3 *tint=d->getTintColor();
+                        fprintf(result,"TINT_FOLLOWUP object=%u disabled=%d flag=%d pending=%d effective=%d color=%.3f,%.3f,%.3f\n",
+                            (unsigned)o->getID(),o->isDisabled(),d->testTintStatus(TINT_STATUS_DISABLED),
+                            env->hasPendingStatusTint(grey),tint!=nullptr,tint?tint->X:0.0f,tint?tint->Y:0.0f,tint?tint->Z:0.0f);
+                    }
+                }
+                fprintf(result,"FOLLOWUP_COMPLETE frame=%u\n",(unsigned int)lastFrame); fclose(result);
+            }
             following = false;
             if(native && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FINISH_SIGNAL",nullptr,0))
                 waitingForHarnessFinish=true;
