@@ -29,5 +29,5 @@ diagnostics, and private LAN re-sync and superweapon controls.
 
 Experimental: full-length multiplayer, repeated re-sync and all rendering
 paths are not comprehensively tested. Use matching builds and visual add-ons
-on all multiplayer peers. This build is unsigned; follow your normal
+on all multiplayer peers. The installer uses a process-only PowerShell execution policy override; it does not change system policy. This build is unsigned; follow your normal
 Windows security policy. Source: source.zip, LICENSE.md, THIRD_PARTY_NOTICES.md.
