@@ -1,4 +1,5 @@
 set(LIBRARIES_INCLUDE_SRC
+    Lib/BaseDefines.h
     Lib/BaseFunctions.h
     Lib/BaseType.h
     Lib/Coord2D.h
@@ -33,6 +34,7 @@ target_sources(core_libraries PRIVATE ${LIBRARIES_INCLUDE_SRC})
 
 target_link_libraries(core_libraries INTERFACE
     deps_precompiled
+    gamemath
 )
 
 # Makes the game base macros and types available in every C++ translation unit
