@@ -85,6 +85,7 @@
 #include "W3DDevice/GameClient/W3DDisplay.h"
 #include "W3DDevice/GameClient/W3DScene.h"
 #include "W3DDevice/GameClient/W3DView.h"
+#include "GameClient/CameraHeight.h"
 #include "d3dx8math.h"
 #include "W3DDevice/GameClient/W3DShaderManager.h"
 #include "W3DDevice/GameClient/W3DShockwave.h"
@@ -676,7 +677,7 @@ Real W3DView::getCameraOffsetZ() const
 	}
 #endif
 
-	return m_pos.z + TheGlobalData->m_maxCameraHeight;
+	return m_pos.z + m_maxHeightAboveGround;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1376,7 +1377,8 @@ void W3DView::update()
 	{
 		static Bool s_menuClamped = FALSE;
 		const Real original = g_originalMaxCameraHeight;
-		const Real raised = TheGlobalData->m_maxCameraHeight;
+		const Real raised = (Real)getEffectiveCameraHeight();
+		static Real lastRaised = raised;
 		if (original > 0.0f && raised > original && TheGameLogic)
 		{
 			const Bool shell = TheGameLogic->isInShellGame();
@@ -1387,13 +1389,17 @@ void W3DView::update()
 				m_heightAboveGround *= f;
 				s_menuClamped = TRUE;
 			}
-			else if (!shell && s_menuClamped)
+			else if (!shell && (s_menuClamped || raised != lastRaised))
 			{
-				const Real f = raised / original;
-				m_maxHeightAboveGround *= f;		// only the limit: the camera of a new game starts where the map put it
+				m_maxHeightAboveGround = raised;
+				if (m_isUserControlled) m_heightAboveGround = raised;
+				else if (m_heightAboveGround > raised) m_heightAboveGround = raised;
+				m_cameraAreaConstraintsValid = false;
+				m_recalcCamera = true;
 				s_menuClamped = FALSE;
 			}
 		}
+		lastRaised = raised;
 	}
 
 #ifdef LOG_FRAME_TIMES
@@ -2285,7 +2291,7 @@ void W3DView::setDefaultView(Real pitch, Real angle, Real maxHeight)
 	if (menuScene && g_originalMaxCameraHeight > 0.0f)
 		m_maxHeightAboveGround = g_originalMaxCameraHeight*maxHeight;
 	else
-		m_maxHeightAboveGround = TheGlobalData->m_maxCameraHeight*(maxHeight < 1.0f ? maxHeight : 1.0f);
+		m_maxHeightAboveGround = (Real)getEffectiveCameraHeight()*(maxHeight < 1.0f ? maxHeight : 1.0f);
 	if (m_minHeightAboveGround > m_maxHeightAboveGround)
 		m_maxHeightAboveGround = m_minHeightAboveGround;
 }
@@ -2323,11 +2329,14 @@ void W3DView::setZoom(Real z)
 //-------------------------------------------------------------------------------------------------
 void W3DView::setZoomToDefault()
 {
-	// a new game starts at the game's own default distance, not at the raised zoom-out limit
-	const Real scale = (g_originalMaxCameraHeight > 0.0f && m_maxHeightAboveGround > g_originalMaxCameraHeight * 1.001f) ? g_originalMaxCameraHeight / m_maxHeightAboveGround : 1.0f;
-	// default zoom has to be max, otherwise players will just zoom to max always
-	m_heightAboveGround = m_maxHeightAboveGround * scale;
-	m_zoom = getMaxZoom(m_pos.x, m_pos.y);
+	// New games start fully zoomed out at the configured height (500 by default).
+	// Keep the shell's scripted camera at its original framing, not at the player's gameplay height.
+	const Bool shell = TheGameLogic && TheGameLogic->isInShellGame();
+	if (shell && g_originalMaxCameraHeight > 0.0f)
+		m_heightAboveGround = min(m_maxHeightAboveGround, g_originalMaxCameraHeight);
+	else
+		m_heightAboveGround = m_maxHeightAboveGround;
+	m_zoom = getDesiredZoom(m_pos.x, m_pos.y);
 
 	stopDoingScriptedCamera();
 	m_CameraArrivedAtWaypointOnPathFlag = false;

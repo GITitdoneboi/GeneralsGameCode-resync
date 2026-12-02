@@ -128,6 +128,10 @@ static GameWindow *checkboxLimitSuperweapons = nullptr;
 static GameWindow *comboBoxStartingCash = nullptr;
 static GameWindow *windowMap = nullptr;
 static GameWindow *checkboxResync = nullptr;
+#include "CameraHeightDropdown.h"
+static GameWindow *cameraHeightDropdown = nullptr;
+static NameKeyType cameraHeightDropdownID = NAMEKEY_INVALID;
+static bool updatingCameraHeightDropdown = false;
 static GameWindow *superweaponDropdown = nullptr;
 static NameKeyType superweaponDropdownID = NAMEKEY_INVALID;
 static bool updatingSuperweaponDropdown = false;
@@ -275,6 +279,19 @@ static void createSuperweaponDropdown()
     superweaponDropdown->winEnable(TheLAN->AmIHost());
 }
 
+static void createCameraHeightDropdown()
+{
+    if (!parentLanGameOptions || !comboBoxStartingCash) return;
+    Int w=0,h=0; parentLanGameOptions->winGetSize(&w,&h);
+    cameraHeightDropdownID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:CameraHeightDropdown");
+    cameraHeightDropdown=createCameraCombo(parentLanGameOptions,parentLanGameOptions,comboBoxStartingCash,
+        cameraHeightDropdownID,w*326/800,h*48/600,w*210/800,h*30/600);
+    if (cameraHeightDropdown)
+    {
+        cameraHeightDropdown->winEnable(TheLAN->AmIHost());
+        cameraHeightDropdown->winSetTooltip(UnicodeString(L"Host selects the maximum camera height for all players. Default 500."));
+    }
+}
 static void toggleResyncControls()
 {
     if(!checkboxResync||!TheLAN||updatingResyncCheckbox)return;
@@ -307,6 +324,14 @@ bool exercisePrivateLanLobbyControls()
        !checkboxLimitSuperweapons->winIsHidden())return false;
     LANGameInfo *game=TheLAN->GetMyGame();
     if(!game)return false;
+    if(!cameraHeightDropdown || !cameraHeightDropdown->winGetEnabled() || GadgetComboBoxGetLength(cameraHeightDropdown)!=7)return false;
+    const Int originalHeight=game->getCameraHeight();
+    for(Int i=0;i<7;++i){
+        GadgetComboBoxSetSelectedPos(cameraHeightDropdown,i);
+        if(game->getCameraHeight()!=500+50*i)return false;
+    }
+    if(!strstr(GenerateGameOptionsString().str(),"VH=800;"))return false;
+    GadgetComboBoxSetSelectedPos(cameraHeightDropdown,(originalHeight-500)/50);
     const UnsignedShort original=game->getSuperweaponRestriction();
     const UnsignedShort limits[]={SUPERWEAPON_RESTRICTION_NONE,1,0};
     for(Int i=0;i<3;++i){
@@ -990,6 +1015,7 @@ void DeinitLanGameGadgets()
 {
     checkboxResync=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;
     superweaponDropdown=nullptr;updatingSuperweaponDropdown=false;
+    cameraHeightDropdown=nullptr;updatingCameraHeightDropdown=false;
 	parentLanGameOptions = nullptr;
 	buttonChat = nullptr;
 	buttonSelectMap = nullptr;
@@ -1040,6 +1066,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	InitLanGameGadgets();
     createResyncControls();
     createSuperweaponDropdown();
+    createCameraHeightDropdown();
 	EnableSlotListUpdates(TRUE);
 	Int start = 0;
 
@@ -1061,6 +1088,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		game->setMap( pref.getPreferredMap() );
     game->setStartingCash( pref.getStartingCash() );
     game->setSuperweaponRestriction( pref.getSuperweaponLimit() );
+    game->setCameraHeight(getLocalCameraHeight());
 		AsciiString lowerMap = pref.getPreferredMap();
 		lowerMap.toLower();
 		std::map<AsciiString, MapMetaData>::iterator it = TheMapCache->find(lowerMap);
@@ -1164,6 +1192,15 @@ void updateGameOptions()
 			LanPositionStartSpots();
 		GadgetStaticTextSetText(textEntryMapDisplay, mapDisplayName);
 
+    if (cameraHeightDropdown)
+    {
+      updatingCameraHeightDropdown=true;
+      Int current=-1;
+      GadgetComboBoxGetSelectedPos(cameraHeightDropdown,&current);
+      const Int desired=(theGame->getCameraHeight()-500)/50;
+      if (current!=desired) GadgetComboBoxSetSelectedPos(cameraHeightDropdown,desired);
+      updatingCameraHeightDropdown=false;
+    }
     if (superweaponDropdown)
     {
       updatingSuperweaponDropdown=true;
@@ -1370,7 +1407,22 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				Int controlID = control->winGetWindowId();
 				LANGameInfo *myGame = TheLAN->GetMyGame();
 
-        if (controlID == superweaponDropdownID && superweaponDropdown)
+        if (controlID == cameraHeightDropdownID && cameraHeightDropdown)
+        {
+          if (!updatingCameraHeightDropdown && !s_isIniting && myGame && myGame->amIHost())
+          {
+            Int choice=-1;
+            GadgetComboBoxGetSelectedPos(cameraHeightDropdown,&choice);
+            if (choice>=0 && choice<=6 && myGame->getCameraHeight()!=500+choice*50)
+            {
+              myGame->setCameraHeight(500+choice*50);
+              myGame->resetAccepted();
+              TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+              lanUpdateSlotList();
+            }
+          }
+        }
+        else if (controlID == superweaponDropdownID && superweaponDropdown)
         {
           if (!updatingSuperweaponDropdown && !s_isIniting && myGame && myGame->amIHost())
           {

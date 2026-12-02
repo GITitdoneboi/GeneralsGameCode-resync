@@ -100,6 +100,8 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameClient/FXList.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/View.h"
+#include "GameClient/CameraHeight.h"
+#include "GameClient/GadgetComboBox.h"
 #include "GameClient/Keyboard.h"
 #include "GameClient/Shell.h"
 #include "GameClient/GameText.h"
@@ -3750,7 +3752,8 @@ static void runPrivateLanGuiSmoke()
 {
     const bool compatTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0)!=0;
     const bool guiPlay=privateGuiLiveTrial();
-    if(!compatTest && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0)) return;
+    const bool cameraOptionsTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CAMERA_OPTIONS",nullptr,0)!=0;
+    if(!compatTest && !cameraOptionsTest && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_LOBBY",nullptr,0)) return;
     if(
        TheGlobalData->m_headless || !TheShell || !TheWindowManager) return;
     static int stage=0;
@@ -3774,12 +3777,56 @@ static void runPrivateLanGuiSmoke()
         FILE *file=fopen(path.str(),"a");
         if(file){fprintf(file,"stage=%d main=%d lobby=%d options=%d lan=%d\n",stage,main!=nullptr,lobby!=nullptr,options!=nullptr,TheLAN!=nullptr);fclose(file);}
     }
+    if(cameraOptionsTest)
+    {
+        if(stage==0 && main && !TheWindowManager->isHidden(main))
+        {
+            GameWindow *button=TheWindowManager->winGetWindowFromId(main,NAMEKEY("MainMenu.wnd:ButtonOptions"));
+            if(!button)return;
+            TheWindowManager->winSendSystemMsg(main,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
+            stage=1;last=GetTickCount();return;
+        }
+        GameWindow *menu=TheWindowManager->winGetWindowFromId(nullptr,NAMEKEY("OptionsMenu.wnd:OptionsMenuParent"));
+        if(stage==1 && menu && !TheWindowManager->isHidden(menu))
+        {
+            GameWindow *combo=TheWindowManager->winGetWindowFromId(menu,NAMEKEY("OptionsMenu.wnd:CameraHeightDropdown"));
+            GameWindow *accept=TheWindowManager->winGetWindowFromId(menu,NAMEKEY("OptionsMenu.wnd:ButtonAccept"));
+            if(!combo || !accept){testWrite("camera-options-test.txt","CAMERA_OPTIONS_CONTROL_MISSING");stage=3;return;}
+            Int selected=-1;GadgetComboBoxGetSelectedPos(combo,&selected);
+            char cameraMode[16]={}; GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CAMERA_OPTIONS",cameraMode,sizeof(cameraMode)); const bool verifyOnly=strcmp(cameraMode,"verify")==0; if(selected!=(verifyOnly?6:0) || GadgetComboBoxGetLength(combo)!=7){testWrite("camera-options-test.txt","CAMERA_OPTIONS_DEFAULT_FAILED");stage=3;return;}
+            if(verifyOnly){testWrite("camera-options-test.txt","CAMERA_OPTIONS_RESTART_PASS");stage=5;return;}
+            GadgetComboBoxSetSelectedPos(combo,6);
+            stage=2; last=GetTickCount();return;
+        }
+        if(stage==2 && menu && GetTickCount()-last>3000)
+        {
+            GameWindow *accept=TheWindowManager->winGetWindowFromId(menu,NAMEKEY("OptionsMenu.wnd:ButtonAccept"));
+            if(!accept)return;
+            TheWindowManager->winSendSystemMsg(menu,GBM_SELECTED,(WindowMsgData)accept,accept->winGetWindowId());
+            if(getLocalCameraHeight()!=800){testWrite("camera-options-test.txt","CAMERA_OPTIONS_SAVE_FAILED");stage=5;return;}
+            stage=3;last=GetTickCount();return;
+        }
+        if(stage==3 && main && !TheWindowManager->isHidden(main))
+        {
+            GameWindow *button=TheWindowManager->winGetWindowFromId(main,NAMEKEY("MainMenu.wnd:ButtonOptions"));
+            if(!button)return;
+            TheWindowManager->winSendSystemMsg(main,GBM_SELECTED,(WindowMsgData)button,button->winGetWindowId());
+            stage=4;last=GetTickCount();return;
+        }
+        if(stage==4 && menu && !TheWindowManager->isHidden(menu))
+        {
+            GameWindow *combo=TheWindowManager->winGetWindowFromId(menu,NAMEKEY("OptionsMenu.wnd:CameraHeightDropdown"));
+            Int selected=-1;if(combo)GadgetComboBoxGetSelectedPos(combo,&selected);
+            testWrite("camera-options-test.txt",selected==6?"CAMERA_OPTIONS_PASS":"CAMERA_OPTIONS_REOPEN_FAILED");stage=5;
+        }
+        return;
+    }
     if(stage==0 && main && !TheWindowManager->isHidden(main))
     {
         if(compatTest){
             TheWritableGlobalData->m_defaultIP=0x7f000001u+testSlot;
             char cameraHeight[40];
-            snprintf(cameraHeight,sizeof(cameraHeight),"%.1f",TheGlobalData->m_maxCameraHeight);
+            snprintf(cameraHeight,sizeof(cameraHeight),"%.1f",(double)getEffectiveCameraHeight());
             testWrite("compat-camera-height.txt",cameraHeight);
         }
         GameWindow *button=TheWindowManager->winGetWindowFromId(main,TheNameKeyGenerator->nameToKey("MainMenu.wnd:ButtonMultiplayer"));
@@ -3950,7 +3997,7 @@ static void runPrivateLanGuiSmoke()
 
 void GameEngine::update()
 {
-	static unsigned int traceUpdates = 0; if (++traceUpdates == 1 || traceUpdates % 300 == 0) { char line[256]; snprintf(line, sizeof(line), "update=%u frame=%u inGame=%d shell=%d replay=%d network=%d", traceUpdates, (unsigned int)TheGameLogic->getFrame(), (int)TheGameLogic->isInGame(), (int)TheGameLogic->isInShellGame(), (int)TheGameLogic->isInReplayGame(), TheNetwork != nullptr); checkpointTrace(line); }
+	static unsigned int traceUpdates = 0; if (++traceUpdates == 1 || traceUpdates % 300 == 0) { char line[256]; snprintf(line, sizeof(line), "update=%u frame=%u inGame=%d shell=%d replay=%d network=%d cameraPreference=%d cameraHeight=%.1f cameraX=%.1f cameraY=%.1f", traceUpdates, (unsigned int)TheGameLogic->getFrame(), (int)TheGameLogic->isInGame(), (int)TheGameLogic->isInShellGame(), (int)TheGameLogic->isInReplayGame(), TheNetwork != nullptr, getEffectiveCameraHeight(), TheTacticalView ? (double)TheTacticalView->getHeightAboveGround() : 0.0, TheTacticalView ? (double)TheTacticalView->getPosition().x : 0.0, TheTacticalView ? (double)TheTacticalView->getPosition().y : 0.0); checkpointTrace(line); }
     USE_PERF_TIMER(GameEngine_update)
 	{
 		{

@@ -317,6 +317,7 @@ void GameInfo::reset()
 	m_mapCRC = 0;
 	m_mapSize = 0;
   m_superweaponRestriction = 0;
+  m_cameraHeight = 500;
   m_startingCash = TheGlobalData->m_defaultStartingCash;
 
 	for (Int i=0; i<MAX_SLOTS; ++i)
@@ -995,6 +996,12 @@ static AsciiString buildGameInfoAsciiString(const GameInfo& game, const AsciiStr
 		game.getStartingCash().countMoney(), game.oldFactionsOnly() ? 'Y' : 'N' );
 #endif
 
+	// Optional LAN camera preference, not a gameplay rule.
+	if (game.getCameraHeight() != 500)
+	{
+		AsciiString camera; camera.format("VH=%d;",game.getCameraHeight());
+		optionsString.concat(camera);
+	}
 	//add player info for each slot
 	optionsString.concat(slotListID);
 	optionsString.concat('=');
@@ -1119,6 +1126,7 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 	Int useStats = TRUE;
   Money startingCash = TheGlobalData->m_defaultStartingCash;
   UnsignedShort restriction = 0; // Always the default
+  Int cameraHeight = 500;
 
 	Bool sawMap = FALSE;
 	Bool sawMapCRC = FALSE;
@@ -1225,6 +1233,11 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
     {
       restriction = (UnsignedShort)atoi(val.str());
       sawSuperweaponRestriction = TRUE;
+    }
+    else if (key.compare("VH") == 0)
+    {
+      cameraHeight = atoi(val.str());
+      if (cameraHeight < 500 || cameraHeight > 800 || (cameraHeight-500)%50 != 0) { optionsOk = false; break; }
     }
     else if (key.compare("SC") == 0 )
     {
@@ -1604,6 +1617,7 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 		game->setCRCInterval(crc);
 		game->setUseStats(useStats);
 		game->setSuperweaponRestriction(restriction);
+		game->setCameraHeight(cameraHeight);
 		game->setStartingCash(startingCash);
 		game->setOldFactionsOnly(oldFactionsOnly);
 

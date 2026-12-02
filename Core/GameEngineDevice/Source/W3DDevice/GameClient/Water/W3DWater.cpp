@@ -991,11 +991,18 @@ void WaterRenderObjClass::ReAcquireResources()
 			mul r1.rgb, r1, v0.a\n\
 			+mul r0.a, r0, t3\n\
 			add r0.rgb, r0, r1\n";
-		hr = D3DXAssembleShader( shader, strlen(shader), 0, nullptr, &compiledShader, nullptr);
-		if (hr==0) {
-			hr = 	DX8Wrapper::Raw_Create_Pixel_Shader((DWORD*)compiledShader->GetBufferPointer(), &m_riverWaterPixelShader);
-			compiledShader->Release();
-		}
+        if (VkGfx_NativeActive())
+        {
+            const DWORD code[] = {0xFFFF0101u,0x0001FFFEu,VKGFX_CLASSIC_RIVER_TAG,0x0000FFFFu};
+            DX8Wrapper::Raw_Create_Pixel_Shader(code,&m_riverWaterPixelShader);
+        }
+        else {
+            hr = D3DXAssembleShader(shader,strlen(shader),0,nullptr,&compiledShader,nullptr);
+            if (hr==0) {
+                hr = DX8Wrapper::Raw_Create_Pixel_Shader((DWORD*)compiledShader->GetBufferPointer(),&m_riverWaterPixelShader);
+                compiledShader->Release();
+            }
+        }
 
 		// Updated ps_3_0 water (HLSL source in Water/Shaders/WaterModern.hlsl). Accepted by the patched Vulkan translation
 		// layer shipped with the x64 port; a real Direct3D 8 device or stock DXVK rejects it and the classic shaders keep running.
@@ -1036,11 +1043,18 @@ void WaterRenderObjClass::ReAcquireResources()
 			mad r0.rgb, t1, t2, r0	; blend sparkles and noise \n\
 			mul r0.rgb, r0, t3 ; blend in black shroud \n\
 			;\n";
-		hr = D3DXAssembleShader( shader, strlen(shader), 0, nullptr, &compiledShader, nullptr);
-		if (hr==0) {
-			hr = 	DX8Wrapper::Raw_Create_Pixel_Shader((DWORD*)compiledShader->GetBufferPointer(), &m_trapezoidWaterPixelShader);
-			compiledShader->Release();
-		}
+        if (VkGfx_NativeActive())
+        {
+            const DWORD code[] = {0xFFFF0101u,0x0001FFFEu,VKGFX_CLASSIC_SEA_TAG,0x0000FFFFu};
+            DX8Wrapper::Raw_Create_Pixel_Shader(code,&m_trapezoidWaterPixelShader);
+        }
+        else {
+            hr = D3DXAssembleShader(shader,strlen(shader),0,nullptr,&compiledShader,nullptr);
+            if (hr==0) {
+                hr = DX8Wrapper::Raw_Create_Pixel_Shader((DWORD*)compiledShader->GetBufferPointer(),&m_trapezoidWaterPixelShader);
+                compiledShader->Release();
+            }
+        }
 	}
 
 	//W3D Invalidate textures after losing the device and since we peek at the textures directly, it won't
@@ -3785,7 +3799,7 @@ void WaterRenderObjClass::drawTrapezoidWater(Vector3 points[4])
 		DX8Wrapper::Raw_Set_Render_State(GFX_RS_FILLMODE,GFX_FILL_SOLID);
 	}
 
-	if (m_riverWaterPixelShader) DX8Wrapper::Raw_Set_Pixel_Shader(0);
+	if (m_trapezoidWaterPixelShader || m_modernTrapezoidPS) DX8Wrapper::Raw_Set_Pixel_Shader(0);
 	cleanupUpdatedWaterStages();
 	//Restore alpha blend to default values since we may have changed them to feather edges.
 	if (!TheWaterTransparency->m_additiveBlend)

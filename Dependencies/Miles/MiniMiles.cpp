@@ -61,6 +61,7 @@ struct WavInfo
 	unsigned rate;
 	const unsigned char* data;
 	unsigned dataLen;
+	unsigned sampleFrames; // valid PCM frames from RIFF fact, not padded ADPCM blocks
 	size_t imageSize; // bytes from the start of the image to the end of the data chunk
 };
 
@@ -74,12 +75,15 @@ static bool parseWav(const void* image, WavInfo& w)
 	if (!b || memcmp(b, "RIFF", 4) != 0 || memcmp(b + 8, "WAVE", 4) != 0)
 		return false;
 
-	const unsigned char* p = b + 12;
+	const size_t riffEnd = (size_t)rd32(b + 4) + 8;
+	if (riffEnd < 12) return false;
 	bool haveFmt = false;
-	for (int guard = 0; guard < 64; ++guard)
+	for (size_t off = 12; off + 8 <= riffEnd;)
 	{
+		const unsigned char* p = b + off;
 		const unsigned size = rd32(p + 4);
-		if (memcmp(p, "fmt ", 4) == 0)
+		if ((size_t)size > riffEnd - off - 8) return false;
+		if (memcmp(p, "fmt ", 4) == 0 && size >= 16)
 		{
 			w.format = rd16(p + 8);
 			w.channels = rd16(p + 10);
@@ -88,16 +92,17 @@ static bool parseWav(const void* image, WavInfo& w)
 			w.bits = rd16(p + 22);
 			haveFmt = true;
 		}
+		else if (memcmp(p, "fact", 4) == 0 && size >= 4)
+			w.sampleFrames = rd32(p + 8);
 		else if (memcmp(p, "data", 4) == 0)
 		{
 			w.data = p + 8;
 			w.dataLen = size;
-			w.imageSize = (size_t)(p + 8 - b) + size;
-			return haveFmt;
 		}
-		p += 8 + size + (size & 1);
+		off += 8 + (size_t)size + (size & 1);
 	}
-	return false;
+	w.imageSize = riffEnd;
+	return haveFmt && w.data && w.channels && w.rate && w.blockAlign;
 }
 
 static const int kImaIndexTable[16] = { -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
@@ -133,10 +138,11 @@ static void* decodeImaAdpcm(const WavInfo& w, unsigned& outSize)
 
 	const int samplesPerBlock = (block - 4 * ch) * 2 / ch + 1;
 	const unsigned blocks = w.dataLen / block;
-	const unsigned totalFrames = blocks * samplesPerBlock;
+	const unsigned paddedFrames = blocks * samplesPerBlock;
+	const unsigned totalFrames = w.sampleFrames && w.sampleFrames < paddedFrames ? w.sampleFrames : paddedFrames;
 	const unsigned pcmBytes = totalFrames * ch * 2;
 
-	unsigned char* out = (unsigned char*)malloc(44 + pcmBytes);
+	unsigned char* out = (unsigned char*)malloc(44 + (size_t)paddedFrames * ch * 2);
 	if (!out)
 		return nullptr;
 
@@ -775,8 +781,13 @@ S32 __stdcall AIL_WAV_info(const void* data, AILSOUNDINFO* info)
 	info->channels = w.channels;
 	info->block_size = w.blockAlign;
 	info->initial_ptr = data;
-	if (w.channels && w.bits)
-		info->samples = w.dataLen / (w.channels * ((w.bits + 7) / 8));
+	if (w.format == WAVE_FORMAT_IMA_ADPCM && w.blockAlign >= 4 * w.channels)
+	{
+		const unsigned paddedFrames = (w.dataLen / w.blockAlign) * ((w.blockAlign - 4 * w.channels) * 2 / w.channels + 1);
+		info->samples = w.sampleFrames && w.sampleFrames < paddedFrames ? w.sampleFrames : paddedFrames;
+	}
+	else if (w.blockAlign)
+		info->samples = w.dataLen / w.blockAlign;
 	return 1;
 }
 
@@ -793,6 +804,7 @@ S32 __stdcall AIL_decompress_ADPCM(const AILSOUNDINFO* info, void** outdata, U32
 	w.rate = info->rate;
 	w.data = (const unsigned char*)info->data_ptr;
 	w.dataLen = info->data_len;
+	w.sampleFrames = info->samples;
 	unsigned size = 0;
 	void* out = decodeImaAdpcm(w, size);
 	if (!out)
@@ -842,6 +854,11 @@ S32 __stdcall AIL_set_3D_sample_file(H3DSAMPLE sample, const void* file_image)
 	if (!v || !parseWav(file_image, w))
 		return 0;
 	Lock l;
+	// Pooled 3D sample handles are reused without AIL_init_sample.
+	// Reset per-clip properties before the engine applies the next clip's pitch and occlusion.
+	v->rateOverride = 0;
+	v->occlusion = 0.0f;
+	v->loopCount = 1;
 	v->image = file_image;
 	return prepare(v, file_image, w.imageSize) ? 1 : 0;
 }
@@ -1000,8 +1017,8 @@ void __stdcall AIL_set_3D_sample_distances(H3DSAMPLE s, F32 max_dist, F32 min_di
 {
 	Voice* v = (Voice*)s; if (!v) return;
 	Lock l;
-	v->maxDist = max_dist;
-	v->minDist = min_dist;
+	v->maxDist = max_dist >= min_dist ? max_dist : min_dist;
+	v->minDist = max_dist >= min_dist ? min_dist : max_dist;
 }
 
 void __stdcall AIL_set_3D_sample_occlusion(H3DSAMPLE s, F32 occlusion)

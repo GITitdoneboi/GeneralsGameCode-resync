@@ -144,6 +144,8 @@ public:
 	virtual Bool	loadBigFilesFromDirectory(AsciiString dir, AsciiString fileMask, Bool overwrite = FALSE) = 0;
 
 	void loadMods();
+	/// Path of the archive that supplies the requested file (instance zero).
+	AsciiString getArchivePathForFile(const AsciiString& filename) const;
 
 	ArchivedDirectoryInfo* friend_getArchivedDirectoryInfo(const Char* directory);
 

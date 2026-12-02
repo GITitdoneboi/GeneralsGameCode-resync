@@ -315,6 +315,18 @@ Bool ArchiveFileSystem::getFileInfo(const AsciiString& filename, FileInfo *fileI
 	return archive->getFileInfo(filename, fileInfo);
 }
 
+AsciiString ArchiveFileSystem::getArchivePathForFile(const AsciiString& filename) const
+{
+    ArchiveFile *archive = getArchiveFile(filename,0);
+    if (!archive) return AsciiString::TheEmptyString;
+    // The BIG loader records the actual filename as the map key. Its
+    // getPath() can be empty even for a successfully mounted archive.
+    for (const auto &entry : m_archiveFileMap)
+        if (entry.second == archive) return entry.first;
+    AsciiString path=archive->getPath();
+    return path.isEmpty() ? archive->getName() : path;
+}
+
 ArchiveFile* ArchiveFileSystem::getArchiveFile(const AsciiString& filename, FileInstance instance) const
 {
 	ArchivedDirectoryInfoResult result = const_cast<ArchiveFileSystem*>(this)->getArchivedDirectoryInfo(filename.str());

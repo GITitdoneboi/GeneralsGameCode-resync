@@ -34,6 +34,9 @@
 #include "GameClient/Drawable.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/View.h"
+#include "GameClient/CameraHeight.h"
+#include "GameLogic/GameLogic.h"
+#include "GameNetwork/GameInfo.h"
 
 UnsignedInt View::m_idNext = 1;
 
@@ -84,6 +87,35 @@ View::~View()
 {
 }
 
+static Int s_localCameraHeight = 500;
+static Bool s_cameraHeightLoaded = FALSE;
+Int getLocalCameraHeight()
+{
+    if (!s_cameraHeightLoaded)
+    {
+        OptionPreferences prefs;
+        const auto it = prefs.find("MaxCameraHeight");
+        if (it != prefs.end()) setLocalCameraHeight(atoi(it->second.str()));
+        s_cameraHeightLoaded = TRUE;
+    }
+    return s_localCameraHeight;
+}
+void setLocalCameraHeight(Int value)
+{
+    if (value < 500) value = 500;
+    if (value > 800) value = 800;
+    s_localCameraHeight = 500 + ((value-500+25)/50)*50;
+    s_cameraHeightLoaded = TRUE;
+}
+Bool isCameraHeightHostLocked()
+{
+    return TheGameLogic && TheGameLogic->isInGame() && TheGameLogic->isInLanGame() && TheGameInfo;
+}
+Int getEffectiveCameraHeight()
+{
+    return isCameraHeightHostLocked() ? TheGameInfo->getCameraHeight() : getLocalCameraHeight();
+}
+
 Real g_originalMaxCameraHeight = 0.0f;		///< the game's own zoom-out limit, used by the main menu scene (it is composed for it)
 
 void View::init()
@@ -101,15 +133,7 @@ void View::init()
 	m_zoom = 1.0f;
 	if (g_originalMaxCameraHeight <= 0.0f)
 		g_originalMaxCameraHeight = TheGlobalData->m_maxCameraHeight;
-	{
-		// zoom-out limit: Options.ini key MaxCameraHeight (defaults to the game data value)
-		OptionPreferences prefs;
-		OptionPreferences::const_iterator it = prefs.find("MaxCameraHeight");
-		const Real maxHeight = it != prefs.end() ? (Real)atof(it->second.str()) : TheGlobalData->m_maxCameraHeight;
-		if (maxHeight > TheGlobalData->m_minCameraHeight)
-			TheWritableGlobalData->m_maxCameraHeight = maxHeight;
-	}
-	m_maxHeightAboveGround = TheGlobalData->m_maxCameraHeight;
+	m_maxHeightAboveGround = (Real)getEffectiveCameraHeight();
 	m_minHeightAboveGround = TheGlobalData->m_minCameraHeight;
 	m_okToAdjustHeight = FALSE;
 

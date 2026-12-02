@@ -78,6 +78,7 @@
 
 #include "WW3D2/ww3d.h"
 #include "WW3D2/texturefilter.h"
+#include "CameraHeightDropdown.h"
 
 // This is for non-RC builds only!!!
 #define VERBOSE_VERSION L"Release"
@@ -246,10 +247,12 @@ static Bool ignoreSelected = FALSE;
 WindowLayout *OptionsLayout = nullptr;
 
 static OptionPreferences *pref = nullptr;
+static GameWindow *cameraHeightDropdown = nullptr;
 
 static void setDefaults()
 {
 	constexpr const Bool ModifyDisplaySettings = FALSE;
+	if (cameraHeightDropdown && cameraHeightDropdown->winGetEnabled()) GadgetComboBoxSetSelectedPos(cameraHeightDropdown,0);
 
 	//-------------------------------------------------------------------------------------------------
 	// provider type
@@ -401,6 +404,18 @@ static void setDefaults()
 
 static void saveOptions()
 {
+    if (cameraHeightDropdown && cameraHeightDropdown->winGetEnabled())
+    {
+        Int selected=-1;
+        GadgetComboBoxGetSelectedPos(cameraHeightDropdown,&selected);
+        if (selected>=0 && selected<=6)
+        {
+            const Int height=500+50*selected;
+            AsciiString value; value.format("%d",height);
+            (*pref)["MaxCameraHeight"]=value;
+            setLocalCameraHeight(height);
+        }
+    }
 	if (checkUpdatedWater)
 		(*pref)["UpdatedWater"] = GadgetCheckBoxIsChecked( checkUpdatedWater ) ? "yes" : "no";		// read when the water is created: takes effect after a restart
 	if (checkShockwaves)
@@ -1496,6 +1511,23 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	NameKeyType parentID = TheNameKeyGenerator->nameToKey( "OptionsMenu.wnd:OptionsMenuParent" );
 	GameWindow *parent = TheWindowManager->winGetWindowFromId( nullptr, parentID );
 	TheWindowManager->winSetFocus( parent );
+    cameraHeightDropdown=nullptr;
+    if (comboBoxResolution)
+    {
+        // Right of the Resolution combo, within the Display Options panel.
+        Int x=0,y=0,w=0,h=0;
+        comboBoxResolution->winGetPosition(&x,&y);
+        comboBoxResolution->winGetSize(&w,&h);
+        cameraHeightDropdown=createCameraCombo(parent,comboBoxResolution->winGetParent(),comboBoxResolution,
+            TheNameKeyGenerator->nameToKey("OptionsMenu.wnd:CameraHeightDropdown"),x+w+w/30,y,w*52/100,h,TRUE);
+        if (cameraHeightDropdown)
+        {
+            const Bool locked=isCameraHeightHostLocked();
+            GadgetComboBoxSetSelectedPos(cameraHeightDropdown,(getEffectiveCameraHeight()-500)/50);
+            cameraHeightDropdown->winEnable(!locked);
+            cameraHeightDropdown->winSetTooltip(UnicodeString(locked ? L"Camera height is set by the LAN host." : L"Maximum camera height. Default 500; maximum 800."));
+        }
+    }
 
 	if( (TheGameLogic->isInGame() && TheGameLogic->getGameMode() != GAME_SHELL) || TheGameSpyInfo )
 	{

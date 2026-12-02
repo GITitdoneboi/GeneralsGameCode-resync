@@ -2777,20 +2777,17 @@ void *MilesAudioManager::playSample( AudioEventRTS *event, HSAMPLE sample )
 {
 	AIL_init_sample(sample);
 
-	// Prep any sort of filtering, etc, here
-	AIL_register_EOS_callback(sample, setSampleCompleted);
-	initFilters(sample, event);
-
-	// Load the file in
-	void *fileBuffer = nullptr;
-	fileBuffer = loadFileForRead(event);
+	// Set the pitch only after loading the new sample, so it uses that sample's native rate.
+	void *fileBuffer = loadFileForRead(event);
 	if (fileBuffer) {
-		AIL_set_sample_file(sample, fileBuffer, 0);
-
-		// Start playback
+		if (!AIL_set_sample_file(sample, fileBuffer, 0)) {
+			closeFile(fileBuffer);
+			return nullptr;
+		}
+		AIL_register_EOS_callback(sample, setSampleCompleted);
+		initFilters(sample, event);
 		AIL_start_sample(sample);
 	}
-
 	return fileBuffer;
 }
 
@@ -2802,7 +2799,10 @@ void *MilesAudioManager::playSample3D( AudioEventRTS *event, H3DSAMPLE sample3D 
 		// Load the file in
 		void *fileBuffer = loadFileForRead(event);
 		if (fileBuffer) {
-			AIL_set_3D_sample_file(sample3D, fileBuffer);
+			if (!AIL_set_3D_sample_file(sample3D, fileBuffer)) {
+				closeFile(fileBuffer);
+				return nullptr;
+			}
 
 			// Prep any sort of filtering, etc, here
 			AIL_register_3D_EOS_callback(sample3D, set3DSampleCompleted);
@@ -3149,7 +3149,10 @@ void *AudioFileCache::openFile( AudioEventRTS *eventToOpenFrom )
 	openedAudioFile.m_eventInfo = eventToOpenFrom->getAudioEventInfo();
 
 	AILSOUNDINFO soundInfo;
-	AIL_WAV_info(buffer, &soundInfo);
+	if (!AIL_WAV_info(buffer, &soundInfo)) {
+		delete [] buffer;
+		return nullptr;
+	}
 
 	if (eventToOpenFrom->isPositionalAudio()) {
 		if (soundInfo.channels > 1) {
@@ -3162,7 +3165,10 @@ void *AudioFileCache::openFile( AudioEventRTS *eventToOpenFrom )
 	if (soundInfo.format == WAVE_FORMAT_IMA_ADPCM) {
 		void *decompressFileBuffer;
 		U32 newFileSize;
-		AIL_decompress_ADPCM(&soundInfo, &decompressFileBuffer, &newFileSize);
+		if (!AIL_decompress_ADPCM(&soundInfo, &decompressFileBuffer, &newFileSize)) {
+			delete [] buffer;
+			return nullptr;
+		}
 		fileSize = newFileSize;
 		openedAudioFile.m_compressed = TRUE;
 		delete [] buffer;

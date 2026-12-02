@@ -3,9 +3,12 @@
  * Included by LANAPI.cpp: the stock LAN transport remains unchanged.
  * All state lives on the lobby/UI thread. A fresh key is unicast only to
  * accepted, opted-in LAN guests. The LAN transport is not encrypted.
- * Compatibility data contains only normalized virtual paths and SHA-256 digests.
+ * Compatibility data contains normalized virtual paths, SHA-256 digests and sanitized archive basenames.
+ * Full local paths are kept on the local machine.
  */
 #include "Common/FileSystem.h"
+#include "Common/ArchiveFileSystem.h"
+#include "Common/LocalFileSystem.h"
 #include "GameNetwork/LANAPICallbacks.h"
 #include "Common/file.h"
 #include <bcrypt.h>
@@ -21,7 +24,9 @@ extern bool applyPrivateLanSessionCode(const char *code);
 namespace {
 using CompatDigest=std::array<unsigned char,32>;
 using CompatManifest=std::map<std::string,CompatDigest>;
-constexpr unsigned COMPAT_VERSION=2, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
+struct CompatSource { std::string label, local; };
+using CompatSources=std::map<std::string,CompatSource>;
+constexpr unsigned COMPAT_VERSION=3, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
 constexpr unsigned COMPAT_ROOT=1, COMPAT_ROOT_REPLY=2, COMPAT_CHUNKS=3, COMPAT_CHUNK_REPLY=4, COMPAT_ERROR=5;
 constexpr unsigned COMPAT_KEY_REQUEST=6, COMPAT_KEY_RESPONSE=7, COMPAT_START=8, COMPAT_KEY_CHALLENGE=9, COMPAT_START_MAGIC=0x4c414e32u;
 #pragma pack(push,1)
@@ -60,8 +65,36 @@ static bool compatPath(const std::string &p) {
     for(unsigned char c:p) if(c<32||c>126) return false;
     return true;
 }
-static bool compatVirtualFile(const char *path,CompatDigest &hash) {
-    File *f=TheFileSystem->openFile(path,File::READ|File::BINARY);
+static std::string compatFullPath(const char *path) {
+    char full[32768]={}; DWORD n=GetFullPathNameA(path,sizeof(full),full,nullptr);
+    return n && n<sizeof(full)?std::string(full):std::string(path);
+}
+static std::string compatSourceLabel(std::string path) {
+    size_t sep=path.find_last_of("\\/");
+    if(sep!=std::string::npos)path.erase(0,sep+1);
+    if(path.empty())return "archive (unknown name)";
+    for(char &c:path)if((unsigned char)c<32 || (unsigned char)c>126)c='?';
+    if(path.size()>160)path.resize(160);
+    return "archive "+path;
+}
+static bool compatValidSource(const std::string &s) {
+    if(s.empty()||s.size()>180)return false;
+    for(unsigned char c:s)if(c<32||c>126||c=='\\'||c=='/')return false;
+    return true;
+}
+static bool compatVirtualFile(const char *path,CompatDigest &hash,CompatSource &source) {
+    // Follow FileSystem::openFile's normal precedence, recording which source
+    // actually opened successfully instead of assuming existence implies use.
+    File *f=TheLocalFileSystem?TheLocalFileSystem->openFile(path,File::READ|File::BINARY):nullptr;
+    if(f){source.label="loose file";source.local=compatFullPath(path);}
+    else if(TheArchiveFileSystem){
+        f=TheArchiveFileSystem->openFile(path,0,0);
+        if(f){
+            AsciiString archive=TheArchiveFileSystem->getArchivePathForFile(AsciiString(path));
+            source.label=compatSourceLabel(archive.str());
+            source.local=archive.isEmpty()?"archive (unknown path)":compatFullPath(archive.str());
+        }
+    }
     if(!f)return false;
     CompatHash h;
     unsigned char b[16384]; Int remaining=f->size(); bool ok=remaining>=0;
@@ -93,7 +126,7 @@ static bool compatMakePathKey(char *key, size_t size, const char *path) {
     key[n]=0;return true;
 }
 
-static bool compatAddDir(CompatManifest &m,const AsciiString &dir,const char *pattern,const char *prefix=nullptr) {
+static bool compatAddDir(CompatManifest &m,CompatSources &sources,const AsciiString &dir,const char *pattern,const char *prefix=nullptr) {
     FilenameList list;
     TheFileSystem->getFileListInDirectory(dir,pattern,list,TRUE);
     for(const auto &file:list){
@@ -103,49 +136,81 @@ static bool compatAddDir(CompatManifest &m,const AsciiString &dir,const char *pa
             size_t pos=name.find_last_of("\\/");name=std::string(prefix)+(pos==std::string::npos?name:name.substr(pos+1));
         }
         if(!compatPath(name)||m.size()>=8192)return false;
-        if(!compatVirtualFile(file.str(),m[name]))return false;
+        if(!compatVirtualFile(file.str(),m[name],sources[name]))return false;
     }
     return true;
 }
-static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,std::string &bytes,CompatDigest &root) {
+static std::string compatCanonicalManifest(const CompatManifest &m) {
+    static const char hex[]="0123456789abcdef";
+    std::string bytes;
+    for(const auto &entry:m){
+        for(unsigned char c:entry.second){bytes+=hex[c>>4];bytes+=hex[c&15];}
+        bytes+='\t';bytes+=entry.first;bytes+='\n';
+    }
+    return bytes;
+}
+static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatSources &sources,std::string &bytes,CompatDigest &root) {
     if(!TheFileSystem||map.isEmpty())return false;
     if(!compatDiskExe(m["@executable"]) ||
        !compatDigest(&TheGlobalData->m_iniCRC,sizeof(TheGlobalData->m_iniCRC),m["@loaded-ini-crc"])) return false;
     unsigned version=COMPAT_VERSION;
     if(!compatDigest(&version,sizeof(version),m["@compatibility-protocol"]))return false;
-    if(!compatAddDir(m,"Data\\INI\\","*.ini") || !compatAddDir(m,"Data\\Scripts\\","*") ||
-       !compatAddDir(m,"Data\\AI\\","*"))return false;
-    if(!compatVirtualFile(map.str(),m["@selected-map"]))return false;
+    if(!compatAddDir(m,sources,"Data\\INI\\","*.ini") || !compatAddDir(m,sources,"Data\\Scripts\\","*") ||
+       !compatAddDir(m,sources,"Data\\AI\\","*"))return false;
+    if(!compatVirtualFile(map.str(),m["@selected-map"],sources["@selected-map"]))return false;
+    sources["@executable"].label="executable";
+    char exe[32768]={}; if(GetModuleFileNameA(nullptr,exe,sizeof(exe)))sources["@executable"].local=exe;
+    sources["@loaded-ini-crc"].label="loaded rules checksum";
+    sources["@compatibility-protocol"].label="compatibility protocol";
     // Include map-specific rule/script overrides; names are relative to the map,
     // not to players' personal installation or Documents paths.
     std::string mapName=map.str(); size_t sep=mapName.find_last_of("\\/");
     if(sep!=std::string::npos){
         AsciiString dir(mapName.substr(0,sep+1).c_str());
         const char *patterns[]={"*.ini","*.scb","*.lua","*.xml"};
-        for(auto pattern:patterns)if(!compatAddDir(m,dir,pattern,"@map/"))return false;
+        for(auto pattern:patterns)if(!compatAddDir(m,sources,dir,pattern,"@map/"))return false;
     }
     if(m.size()<5)return false;
-    static const char hex[]="0123456789abcdef";
-    bytes.clear();
+    // Provenance is diagnostic only: different archives with identical effective
+    // file contents are still compatible. Chunks are authenticated as before.
+    const std::string canonical=compatCanonicalManifest(m);
+    if(canonical.size()>COMPAT_LIMIT)return false;
+    bytes.clear(); size_t pos=0;
     for(const auto &entry:m){
-        for(unsigned char c:entry.second){bytes+=hex[c>>4];bytes+=hex[c&15];}
-        bytes+='\t';bytes+=entry.first;bytes+='\n';
+        size_t end=canonical.find('\n',pos);
+        if(end==std::string::npos)return false;
+        bytes.append(canonical,pos,end-pos);pos=end+1;
+        const auto source=sources.find(entry.first);
+        if(source==sources.end()||!compatValidSource(source->second.label))return false;
+        bytes+='\t';bytes+=source->second.label;bytes+='\n';
         if(bytes.size()>COMPAT_LIMIT)return false;
+    }
+    // Local-only index gives users the full archive/loose filename. Do not
+    // transmit directory names or usernames to other players.
+    AsciiString index=TheGlobalData->getPath_UserData();index.concat("private-compatibility-sources.txt");
+    if(FILE *f=fopen(index.str(),"w")){
+        fprintf(f,"Effective game file sources (latest compatibility check)\n");
+        for(const auto &entry:sources)fprintf(f,"%s | %s | %s\n",entry.first.c_str(),entry.second.label.c_str(),entry.second.local.c_str());
+        fclose(f);
     }
     if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0)){
         AsciiString path=TheGlobalData->getPath_UserData();path.concat("compat-test-manifest.txt");
-        FILE *f=fopen(path.str(),"wb");if(f){fwrite(bytes.data(),1,bytes.size(),f);fclose(f);}
+        FILE *f=fopen(path.str(),"wb");if(f){fwrite(canonical.data(),1,canonical.size(),f);fclose(f);}
     }
-    return compatDigest(bytes.data(),(unsigned)bytes.size(),root);
+    return compatDigest(canonical.data(),(unsigned)canonical.size(),root);
 }
 static int compatHex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
-static bool compatParseManifest(const std::string &bytes,CompatManifest &m) {
+static bool compatParseManifest(const std::string &bytes,CompatManifest &m,CompatSources &sources) {
     if(bytes.empty()||bytes.size()>COMPAT_LIMIT)return false;
     size_t start=0;
     while(start<bytes.size()){
         size_t end=bytes.find('\n',start);if(end==std::string::npos||end-start<66||bytes[start+64]!='\t')return false;
-        std::string name=bytes.substr(start+65,end-start-65);
-        if(!compatPath(name)||m.count(name)||m.size()>=8192)return false;
+        size_t sep=bytes.find('\t',start+65);
+        if(sep==std::string::npos||sep>=end)return false;
+        std::string name=bytes.substr(start+65,sep-start-65);
+        std::string source=bytes.substr(sep+1,end-sep-1);
+        if(!compatPath(name)||!compatValidSource(source)||m.count(name)||m.size()>=8192)return false;
+        sources[name].label=source;
         CompatDigest hash={};
         for(unsigned i=0;i<32;++i){int a=compatHex(bytes[start+2*i]),b=compatHex(bytes[start+2*i+1]);if(a<0||b<0)return false;hash[i]=(unsigned char)((a<<4)|b);}
         m.emplace(name,hash);start=end+1;
@@ -170,7 +235,7 @@ struct CompatPeer {
 struct CompatHost {
     LANGameInfo *game=nullptr;AsciiString map;UnicodeString name;
     char token[33]={};unsigned char nonce[16]={};
-    CompatManifest manifest;std::string body;CompatDigest root={};
+    CompatManifest manifest;CompatSources sources;std::string body;CompatDigest root={};
     CompatPeer peers[MAX_SLOTS];DWORD started=0,completed=0,lastSend=0;
     int status=0; // 0 idle, 1 checking, 2 pass, 3 fail
 };
@@ -231,14 +296,33 @@ static bool compatRosterValid() {
     return true;
 }
 static void compatCompare(int slot,CompatPeer &p) {
-    CompatDigest root;CompatManifest remote;
-    if(!compatDigest(p.body.data(),(unsigned)p.body.size(),root)||root!=p.root||!compatParseManifest(p.body,remote)){
+    CompatDigest root;CompatManifest remote;CompatSources remoteSources;
+    if(!compatParseManifest(p.body,remote,remoteSources)){
+        p.status=4;compatSlotReport(slot,"manifest invalid or incomplete");return;
+    }
+    std::string canonical=compatCanonicalManifest(remote);
+    if(!compatDigest(canonical.data(),(unsigned)canonical.size(),root)||root!=p.root){
         p.status=4;compatSlotReport(slot,"manifest invalid or incomplete");return;
     }
     unsigned differences=0;
     // Concrete paths first, then aggregate metadata.
     std::vector<std::string> reasons;
-    auto add=[&](const std::string &name,const char *why){++differences;reasons.push_back(name+" ("+why+")");};
+    std::map<std::string,std::string> origins;
+    auto add=[&](const std::string &name,const char *why){
+        ++differences;
+        const auto host=compatHost.sources.find(name), guest=remoteSources.find(name);
+        const std::string hostLabel=host==compatHost.sources.end()?"not present":host->second.label;
+        const std::string guestLabel=guest==remoteSources.end()?"not present":guest->second.label;
+        const std::string reason=name+" ("+why+")";
+        reasons.push_back(reason);
+        origins[reason]="Source: host "+hostLabel+"; guest "+guestLabel;
+        // Full local host path belongs in the private report, not lobby chat.
+        AsciiString player;player.translate(compatHost.game->getSlot(slot)->getName());
+        std::string detail="PROBLEM FILE: "+name+" ("+why+") | player: "+player.str()+" | host: "+hostLabel;
+        if(host!=compatHost.sources.end()&&!host->second.local.empty())detail+=" ["+host->second.local+"]";
+        detail+=" | guest: "+guestLabel;
+        compatLog(detail.c_str());
+    };
     for(const auto &entry:compatHost.manifest){
         auto it=remote.find(entry.first);
         if(it==remote.end())add(entry.first,"missing on guest");
@@ -247,8 +331,12 @@ static void compatCompare(int slot,CompatPeer &p) {
     for(const auto &entry:remote)if(!compatHost.manifest.count(entry.first))add(entry.first,"extra on guest");
     std::stable_sort(reasons.begin(),reasons.end(),[](const std::string &a,const std::string &b){return (a[0]=='@')<(b[0]=='@');});
     for(unsigned i=0;i<reasons.size();++i){
-        if(i<3)compatSlotReport(slot,reasons[i].c_str());
-        else {char line[512];snprintf(line,sizeof(line),"slot %d: %s",slot,reasons[i].c_str());compatLog(line);}
+        if(i<3){
+            compatSlotReport(slot,reasons[i].c_str());
+            UnicodeString origin; origin.format(L"%hs",origins[reasons[i]].c_str());
+            compatReport(origin);
+        }
+        // Every difference already has a complete PROBLEM FILE line above.
     }
     char summary[128];snprintf(summary,sizeof(summary),"%u difference(s); game start blocked. See private-compatibility.txt.",differences);
     compatSlotReport(slot,summary);p.status=3;
@@ -341,8 +429,8 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
         if(w.kind==COMPAT_ROOT){
             if(compatGuest.game!=game||compatGuest.hostIP!=from||compatGuest.map!=game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)){
                 compatGuest=CompatGuest();compatGuest.game=game;compatGuest.hostIP=from;compatGuest.map=game->getMap();
-                memcpy(compatGuest.nonce,w.nonce,16);CompatManifest m;
-                compatGuest.ready=compatBuildManifest(compatGuest.map,m,compatGuest.body,compatGuest.root);
+                memcpy(compatGuest.nonce,w.nonce,16);CompatManifest m;CompatSources sources;
+                compatGuest.ready=compatBuildManifest(compatGuest.map,m,sources,compatGuest.body,compatGuest.root);
             }
             CompatWire r={};memcpy(r.nonce,w.nonce,16);
             r.kind=compatGuest.ready?COMPAT_ROOT_REPLY:COMPAT_ERROR;
@@ -521,7 +609,7 @@ bool privateLanLobbyStartCheck() {
         compatHost.peers[i].ip=ip;
     }
     compatReport(UnicodeString(L"Checking executable, effective game rules, scripts and selected map..."));
-    if(!compatBuildManifest(compatHost.map,compatHost.manifest,compatHost.body,compatHost.root) ||
+    if(!compatBuildManifest(compatHost.map,compatHost.manifest,compatHost.sources,compatHost.body,compatHost.root) ||
        BCryptGenRandom(nullptr,compatHost.nonce,16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0){
         compatHost.status=3;compatReport(UnicodeString(L"Compatibility check failed: host could not hash game files or map."));return false;
     }
@@ -565,7 +653,7 @@ void privateLanLobbyCompatibilityReset(){compatHost=CompatHost();compatGuest=Com
 void privateLanLogLobbyReport(const UnicodeString &message,UnsignedInt senderIP) {
     if(!TheLAN || TheLAN->AmIHost() || !TheLAN->GetMyGame() || senderIP!=TheLAN->GetMyGame()->getIP(0))return;
     AsciiString text;text.translate(message);const char *line=text.str();
-    if(!strncmp(line,"Compatibility:",14)||!strncmp(line,"Compatibility failed",20)||
+    if(!strncmp(line,"Source:",7)||!strncmp(line,"Compatibility:",14)||!strncmp(line,"Compatibility failed",20)||
        !strncmp(line,"All players compatible",22)||!strncmp(line,"Checking executable",19)||
        !strncmp(line,"Compatibility check",19))compatLog(line);
 }

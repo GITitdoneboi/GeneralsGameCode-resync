@@ -122,7 +122,7 @@ struct PipeKey
 	uint32_t cull = 0, colorMask = 0, pretransformed = 0;
 	uint32_t shadow = 0;		// depth only pass into the shadow map
 	uint32_t hdr = 0;		// 1 when drawing into the HDR scene image instead of an image of the swapchain format
-	uint32_t ps = 0;		// 0 fixed function, 1 updated river water, 2 updated sea water
+	uint32_t ps = 0;		// 0 fixed function; 1/2 updated river/sea; 3/4 classic river/sea
 	uint32_t stencilEnable = 0, stencilFunc = 0, stencilFail = 0, stencilZFail = 0, stencilPass = 0, stencilMask = 0, stencilWriteMask = 0;
 	bool operator<(const PipeKey& o) const { return memcmp(this, &o, sizeof(*this)) < 0; }
 };
@@ -232,7 +232,7 @@ struct Backend
 
 	VkDescriptorSetLayout dsLayout = VK_NULL_HANDLE;
 	VkPipelineLayout pipeLayout = VK_NULL_HANDLE;
-	VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE, fsWater[2] = {};
+	VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE, fsWater[4] = {};
 	std::map<PipeKey, VkPipeline> pipelines;
 	std::map<uint64_t, VkSampler> samplers;
 
@@ -1054,6 +1054,10 @@ bool CreateInstanceAndDevice(HWND window)
 	VKCHECK(vkCreateShaderModule(B.device, &smi, nullptr, &B.fsWater[0]));
 	smi.codeSize = sizeof(g_gfxWaterTrapezoidFrag); smi.pCode = g_gfxWaterTrapezoidFrag;
 	VKCHECK(vkCreateShaderModule(B.device, &smi, nullptr, &B.fsWater[1]));
+    smi.codeSize = sizeof(g_gfxClassicWaterRiverFrag); smi.pCode = g_gfxClassicWaterRiverFrag;
+    VKCHECK(vkCreateShaderModule(B.device, &smi, nullptr, &B.fsWater[2]));
+    smi.codeSize = sizeof(g_gfxClassicWaterTrapezoidFrag); smi.pCode = g_gfxClassicWaterTrapezoidFrag;
+    VKCHECK(vkCreateShaderModule(B.device, &smi, nullptr, &B.fsWater[3]));
 	CreatePostShaders();
 
 	// per frame ring buffer and the constant default vertex attributes
@@ -1606,7 +1610,7 @@ public:
 		: NullDevice(d3d, pp, focus, adapter, type, behavior)
 	{
 		for (int i = 0; i < 512; ++i) { memset(m_matrix[i], 0, sizeof(m_matrix[i])); m_matrix[i][0] = m_matrix[i][5] = m_matrix[i][10] = m_matrix[i][15] = 1.0f; }
-		m_renderStates[D3DRS_COLORWRITEENABLE] = 0xF;
+		SetDefaultRenderStates();
 		g_sh.on = g_cfg.softShadows; B.postOn = g_cfg.postProcessing; g_postCfg.fxaa = g_cfg.fxaa;
 		if (!g_cfg.bloom) g_postCfg.bloomIntensity = 0.0f;
 		if (!g_cfg.ambientOcclusion) g_postCfg.aoStrength = 0.0f;
@@ -1629,6 +1633,31 @@ public:
 				Log("native Vulkan backend could not start");
 		}
 	}
+
+    void SetDefaultRenderStates()
+    {
+        // The engine relies on the D3D8 device defaults, in particular ZENABLE;
+        // NullDevice starts everything at zero, so depth testing was silently off.
+        m_renderStates[D3DRS_ZENABLE] = D3DZB_TRUE;
+        m_renderStates[D3DRS_ZWRITEENABLE] = TRUE;
+        m_renderStates[D3DRS_ZFUNC] = D3DCMP_LESSEQUAL;
+        m_renderStates[D3DRS_SRCBLEND] = D3DBLEND_ONE;
+        m_renderStates[D3DRS_DESTBLEND] = D3DBLEND_ZERO;
+        m_renderStates[D3DRS_BLENDOP] = D3DBLENDOP_ADD;
+        m_renderStates[D3DRS_CULLMODE] = D3DCULL_CCW;
+        m_renderStates[D3DRS_ALPHAFUNC] = D3DCMP_ALWAYS;
+        m_renderStates[D3DRS_COLORWRITEENABLE] = 0xF;
+        m_renderStates[D3DRS_COLORVERTEX] = TRUE;
+        m_renderStates[D3DRS_DIFFUSEMATERIALSOURCE] = D3DMCS_COLOR1;
+        m_renderStates[D3DRS_SPECULARMATERIALSOURCE] = D3DMCS_COLOR2;
+        m_renderStates[D3DRS_STENCILFUNC] = D3DCMP_ALWAYS;
+        m_renderStates[D3DRS_STENCILMASK] = 0xFFFFFFFFu;
+        m_renderStates[D3DRS_STENCILWRITEMASK] = 0xFFFFFFFFu;
+        m_renderStates[D3DRS_STENCILFAIL] = D3DSTENCILOP_KEEP;
+        m_renderStates[D3DRS_STENCILZFAIL] = D3DSTENCILOP_KEEP;
+        m_renderStates[D3DRS_STENCILPASS] = D3DSTENCILOP_KEEP;
+        Log("native device defaults: depth test enabled");
+    }
 
 	// ---- transforms and bound objects
 	STDMETHOD(SetTransform)(THIS_ D3DTRANSFORMSTATETYPE s, CONST D3DMATRIX* m) override { if ((UINT)s < 512) memcpy(m_matrix[s], m, 64); return D3D_OK; }
@@ -1668,13 +1697,24 @@ public:
 	STDMETHOD(SetPixelShader)(THIS_ DWORD h) override { m_pixelShader = h; return D3D_OK; }
 	STDMETHOD(GetPixelShader)(THIS_ DWORD* h) override { *h = m_pixelShader; return D3D_OK; }
 
-	// The updated water shaders (ps_3_0) are the only pixel shaders this backend runs; they are recognised by their bytecode and
-	// replaced by the GLSL port in Shaders/gfx_water.frag. The first one the engine creates is the river shader, the second the sea shader.
+	// Native water uses shader modules implementing either the original or updated combiners.
 	int PixelShaderKind(DWORD h) const { auto it = m_psKind.find(h); return it == m_psKind.end() ? 0 : it->second; }
 	STDMETHOD(CreatePixelShader)(THIS_ CONST DWORD* fn, DWORD* h) override
 	{
-		HRESULT hr = NullDevice::CreatePixelShader(fn, h);
-		if (fn && *fn == 0xFFFF0300u)
+        if (!fn || !h) return D3DERR_INVALIDCALL;
+        *h = 0;
+        if (fn[0] == 0xFFFF0101u && fn[1] == 0x0001FFFEu &&
+            (fn[2] == VKGFX_CLASSIC_RIVER_TAG || fn[2] == VKGFX_CLASSIC_SEA_TAG))
+        {
+            HRESULT hr = NullDevice::CreatePixelShader(fn,h);
+            if (SUCCEEDED(hr))
+            {
+                m_psKind[*h] = fn[2] == VKGFX_CLASSIC_RIVER_TAG ? 3 : 4;
+                Log("classic water shader %08X kind %d", (unsigned)*h, m_psKind[*h]);
+            }
+            return hr;
+        }
+		if (*fn == 0xFFFF0300u)
 		{
 			uint64_t hash = 1469598103934665603ull;
 			for (const DWORD* p = fn; *p != 0x0000FFFFu; )
@@ -1686,11 +1726,18 @@ public:
 			auto it = known.find(hash);
 			if (it == known.end())
 				it = known.insert({ hash, (int)known.size() + 1 }).first;
-			if (it->second <= 2)
-				m_psKind[*h] = it->second;
-			Log("ps_3_0 shader %08X recognised as updated water kind %d", (unsigned)*h, it->second);
+            if (it->second <= 2)
+            {
+                HRESULT hr = NullDevice::CreatePixelShader(fn,h);
+                if (SUCCEEDED(hr)) m_psKind[*h] = it->second;
+                Log("ps_3_0 shader %08X recognised as updated water kind %d", (unsigned)*h, it->second);
+                return hr;
+            }
 		}
-		return hr;
+        // Don't advertise shader support that this backend cannot draw.
+        // Legacy callers can then use their fixed-function fallback.
+        Log("unsupported pixel shader version %08X rejected", (unsigned)*fn);
+        return D3DERR_INVALIDCALL;
 	}
 	STDMETHOD(DeletePixelShader)(THIS_ DWORD h) override { m_psKind.erase(h); return D3D_OK; }
 	STDMETHOD(SetPixelShaderConstant)(THIS_ DWORD reg, CONST void* data, DWORD count) override
@@ -1763,6 +1810,7 @@ public:
 	STDMETHOD(Reset)(THIS_ D3DPRESENT_PARAMETERS* pp) override
 	{
 		NullDevice::Reset(pp);
+        SetDefaultRenderStates();
 		if (B.ready) { DestroySwapchain(); B.acquired = false; }
 		return D3D_OK;
 	}
@@ -2152,7 +2200,7 @@ private:
 		VkDescriptorImageInfo imgs[8];
 		VkWriteDescriptorSet w[11] = {};
 		VkDescriptorImageInfo depthImg{ GetSampler(1, 1, 0, 3, 3, 1), soft ? B.depthCopy->view : B.white->view, soft ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		const int stageCount = waterKind ? 7 : 4;
+		const int stageCount = waterKind == 1 || waterKind == 2 ? 7 : 4;
 		w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[0].dstBinding = 0; w[0].descriptorCount = 1; w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; w[0].pBufferInfo = &ubo;
 		for (int s = 0; s < stageCount; ++s)
 		{
@@ -2210,7 +2258,7 @@ private:
 	UINT m_stride = 0, m_baseVertex = 0;
 	DWORD m_vertexShader = 0, m_pixelShader = 0;
 	float m_psConst[32][4] = {};
-	std::map<DWORD, int> m_psKind;		// pixel shader handle -> 1 updated river water, 2 updated sea water
+	std::map<DWORD, int> m_psKind;		// 1/2 updated river/sea, 3/4 classic river/sea
 };
 
 class VkD3D : public IDirect3D8NullBase

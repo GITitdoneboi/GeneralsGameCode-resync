@@ -439,7 +439,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 		{
 			Coord2D offset = {0, 0};
 
-			if (m_isScrolling && !TheInGameUI->isScrolling())
+			if (m_isScrolling && (!TheInGameUI->isScrolling() || (m_scrollType == SCROLL_SCREENEDGE && (!canScrollAtScreenEdge() || !TheInGameUI->getInputEnabled()))))
 			{
 				// If we've been forced to stop scrolling (script action?)
 				TheInGameUI->setScrollAmount(offset);

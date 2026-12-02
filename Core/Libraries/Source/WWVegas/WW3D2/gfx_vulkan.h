@@ -35,6 +35,10 @@ bool VkGfx_CloudShadowsReplaceGameClouds();		// the game's own cloud texture on 
 void VkGfx_Configure(const VkGfx_Settings& s);		// may also be called while the game runs: the effect settings are applied live
 bool VkGfx_NativeActive();				// true when the native renderer is the one in use
 bool VkGfx_Requested();
+// Private comment tokens used only with this native backend. They select the
+// original ps.1.1 water combiners without an assembler or DXVK dependency.
+constexpr DWORD VKGFX_CLASSIC_RIVER_TAG = 0x5254564Bu;
+constexpr DWORD VKGFX_CLASSIC_SEA_TAG = 0x5354564Bu;
 IDirect3D8* WINAPI VkGfx_Direct3DCreate8(UINT sdkVersion);
 void VkGfx_BeginScene3D(float sunX, float sunY, float sunZ);
 bool VkGfx_ShadowMapsActive();
