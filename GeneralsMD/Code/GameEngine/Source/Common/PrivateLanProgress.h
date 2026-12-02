@@ -123,6 +123,19 @@ public:
         if(!change && now-lastPaint<100) return;
         lastPaint=now; InvalidateRect(window,nullptr,FALSE); UpdateWindow(window);
     }
+    // A decision dialog must never compete with the non-activating progress popup.
+    bool suspendForDecision() {
+        if(!window || !IsWindowVisible(window)) return false;
+        ShowWindow(window,SW_HIDE);
+        return true;
+    }
+    void resumeAfterDecision() {
+        if(window) {
+            ShowWindow(window,SW_SHOWNOACTIVATE);
+            InvalidateRect(window,nullptr,FALSE);
+            UpdateWindow(window);
+        }
+    }
     void checkpoint() { historical=true; }
 };
 static PrivateRecoveryProgress *privateProgress=nullptr;

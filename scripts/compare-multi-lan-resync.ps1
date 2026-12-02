@@ -26,6 +26,7 @@ param(
   [switch]$TieFault,
   [ValidateRange(0,100000)][int]$HostExitFrame=0,
   [switch]$ExerciseHostDialog,
+  [switch]$FullscreenHost,
   [ValidateRange(-1,7)][int]$TieAuthority=-1,
   [switch]$ExerciseTieDialog,
   [ValidateRange(0,100000)][int]$CaptureFrame=0,
@@ -67,6 +68,7 @@ if($RepeatSlot -and !$RepeatDecision){throw 'RepeatSlot requires RepeatDecision.
 if($SecondFaultSlot -ge 0 -and $RepeatDecision -ne 'abort'){throw 'A different second outlier is an abort test.'}
 if($PostKickFaultSlot -and ($RepeatDecision -ne 'kick' -or $FollowFrames -lt 1100)){throw 'PostKickFaultSlot requires kick and at least 1100 follow frames.'}
 if($ExerciseHostDialog -and (!$Graphical -or !$RepeatDecision)){throw 'ExerciseHostDialog requires Graphical and RepeatDecision.'}
+if($FullscreenHost -and (!$Graphical -or !$ExerciseHostDialog)){throw 'FullscreenHost requires graphical host dialog testing.'}
 if(($TieAuthority -ge 0 -or $ExerciseTieDialog) -and !$TieFault){throw 'Tie authority and dialog require TieFault.'}
 if($ExerciseTieDialog -and !$Graphical){throw 'ExerciseTieDialog requires Graphical.'}
 if($ExerciseHostDialog -or $ExerciseTieDialog){
@@ -78,6 +80,21 @@ public static class RecoveryDialogTest {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h,uint command);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h,int index);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h,out RECT rect);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int left,top,right,bottom; }
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int x,y; }
+  public static bool ButtonExposed(IntPtr dialog,IntPtr button) {
+    RECT r;
+    if(!IsWindowVisible(dialog)||!IsWindowVisible(button)||!GetWindowRect(button,out r))return false;
+    POINT p=new POINT{x=(r.left+r.right)/2,y=(r.top+r.bottom)/2};
+    return GetAncestor(WindowFromPoint(p),2)==dialog;
+  }
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
 }
@@ -233,7 +250,8 @@ try{
         $peerToken=if($WrongToken -and $i -eq ($n-1)){[Guid]::NewGuid().ToString('N')}else{$token}
         $env:GENERALS_RESYNC_PRIVATE_TOKEN=if($LateToken){$null}else{$peerToken}
         $env:GENERALS_RESYNC_TEST_LATE_TOKEN=if($LateToken){$peerToken}else{$null}
-        $procs+=Start-Process $exe -WorkingDirectory $runtime -ArgumentList $argsList -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.txt') -RedirectStandardError (Join-Path $dir 'stderr.txt')
+        $peerArgs=if($FullscreenHost -and $i -eq 0){'-novideo -noshellmap -useCwd'}else{$argsList}
+        $procs+=Start-Process $exe -WorkingDirectory $runtime -ArgumentList $peerArgs -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.txt') -RedirectStandardError (Join-Path $dir 'stderr.txt')
       }
       $timer=[Diagnostics.Stopwatch]::StartNew()
       $keySent=$false
@@ -267,6 +285,14 @@ try{
                 if($kick -eq [IntPtr]::Zero -or [RecoveryDialogTest]::IsWindowEnabled($kick)){throw 'Kick must be disabled in two-player repeated mismatch dialog'}
                 Write-Host 'TWO_PLAYER_KICK_DISABLED'
               }
+              $visibilityTimer=[Diagnostics.Stopwatch]::StartNew()
+              while(![RecoveryDialogTest]::ButtonExposed($dialog,$button) -and $visibilityTimer.Elapsed.TotalSeconds -lt 3){Start-Sleep -Milliseconds 100}
+              if(![RecoveryDialogTest]::ButtonExposed($dialog,$button)){throw 'Host confirmation button is obscured by another window'}
+              $gameOwner=[RecoveryDialogTest]::GetWindow($dialog,4)
+              if($gameOwner -eq [IntPtr]::Zero){throw 'Host decision dialog has no game owner'}
+              if(([RecoveryDialogTest]::GetWindowLong($gameOwner,-20) -band 8) -ne 0){throw 'Game owner remains topmost while dialog awaits input'}
+              if(([RecoveryDialogTest]::GetWindowLong($dialog,-20) -band 8) -eq 0){throw 'Decision dialog is not topmost'}
+              Write-Host "HOST_CONFIRMATION_DIALOG_EXPOSED foreground=$([RecoveryDialogTest]::GetForegroundWindow() -eq $dialog) fullscreen_host=$FullscreenHost"
               if(![RecoveryDialogTest]::PostMessage($dialog,0x111,[IntPtr]::new($id),$button)){throw 'Dialog button command failed'}
               $dialogClicked=$true;Write-Host "HOST_CONFIRMATION_DIALOG_CLICKED action=$RepeatDecision"
             }

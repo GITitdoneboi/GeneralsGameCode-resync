@@ -1834,6 +1834,44 @@ static bool privateCheckRoster(UnsignedInt expected)
     PrivateLanRecoveryConfig current;
     return privateLanConfig(current) && privateRosterMask(current)==expected;
 }
+/** Keep the game paused while its native decision dialog is displayed, but
+ *  remove competing popups and the fullscreen window's topmost priority.
+ *  Do not minimize the game, change render mode, or pump game simulation. */
+class PrivateDecisionDialogScope
+{
+    HWND owner;
+    PrivateRecoveryProgress *progress;
+    bool restoreProgress;
+    bool restoreTopmost;
+public:
+    explicit PrivateDecisionDialogScope(HWND window) :
+        owner(window), progress(privateProgress),
+        restoreProgress(progress && progress->suspendForDecision()),
+        restoreTopmost(owner && IsWindow(owner) &&
+                       (GetWindowLongPtrW(owner,GWL_EXSTYLE)&WS_EX_TOPMOST)!=0)
+    {
+        if(restoreTopmost)
+            SetWindowPos(owner,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+    }
+    ~PrivateDecisionDialogScope()
+    {
+        if(restoreTopmost && IsWindow(owner))
+            SetWindowPos(owner,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+        if(restoreProgress && privateProgress==progress)
+            progress->resumeAfterDecision();
+    }
+};
+
+static void privateActivateDecisionDialog(HWND dialog,HWND focus)
+{
+    // DialogBox normally activates its popup. Explicitly raise it above the
+    // game and other topmost windows after the controls have been created.
+    ShowWindow(dialog,SW_SHOW);
+    SetWindowPos(dialog,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
+    SetForegroundWindow(dialog);
+    SetFocus(focus);
+}
+
 struct PrivateRepeatDialogData { const wchar_t *summary; const wchar_t *details; bool canKick; };
 static INT_PTR CALLBACK privateRepeatDialogProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
@@ -1859,7 +1897,7 @@ static INT_PTR CALLBACK privateRepeatDialogProc(HWND hwnd,UINT msg,WPARAM wp,LPA
         for(HWND control:controls)SendMessageW(control,WM_SETFONT,(WPARAM)font,TRUE);
         EnableWindow(kick,data->canKick?TRUE:FALSE);
         if(!SetTimer(hwnd,1,90000,nullptr)){EndDialog(hwnd,IDCANCEL);return TRUE;}
-        SetFocus(retry);return FALSE;
+        privateActivateDecisionDialog(hwnd,retry);return FALSE;
     }
     if(msg==WM_COMMAND){
         const WORD control=LOWORD(wp);
@@ -1897,6 +1935,7 @@ static PrivateRecoveryChoice privateHostChoice(int slot,int coordinatorSlot,cons
     dialog->dwExtendedStyle=WS_EX_TOPMOST;
     dialog->cx=340;dialog->cy=220;
     PrivateRepeatDialogData data={message.str(),details.c_str(),canKick};
+    PrivateDecisionDialogScope presentation(ApplicationHWnd);
     const INT_PTR answer=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),dialog,ApplicationHWnd,privateRepeatDialogProc,(LPARAM)&data);
     return answer==IDYES && canKick?PRIVATE_KICK:answer==IDNO?PRIVATE_RETRY:PRIVATE_ABORT;
 }
@@ -1947,7 +1986,7 @@ static INT_PTR CALLBACK privateTieDialogProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM
         }
         SendMessageW(list,LB_SETHORIZONTALEXTENT,2000,0);
         if(!SetTimer(hwnd,1,90000,nullptr)){EndDialog(hwnd,IDCANCEL);return TRUE;}
-        SetFocus(end);
+        privateActivateDecisionDialog(hwnd,end);
         return FALSE;
     }
     if(msg==WM_COMMAND){
@@ -1987,6 +2026,7 @@ static int privateChooseTieAuthority(const UnsignedInt *table)
     dialog->dwExtendedStyle=WS_EX_TOPMOST;
     dialog->cx=360;dialog->cy=190;
     PrivateTieDialogData data={table};
+    PrivateDecisionDialogScope presentation(ApplicationHWnd);
     const INT_PTR result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),dialog,ApplicationHWnd,privateTieDialogProc,(LPARAM)&data);
     if(result<100 || result>=100+MAX_SLOTS)return -1;
     return privateManualAuthority(table,(int)(result-100)).donor;
