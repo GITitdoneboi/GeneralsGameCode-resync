@@ -27,6 +27,7 @@ param(
   [ValidateRange(0,100000)][int]$HostExitFrame=0,
   [switch]$ExerciseHostDialog,
   [switch]$FullscreenHost,
+  [switch]$CaptureDecisionScreenshot,
   [ValidateRange(-1,7)][int]$TieAuthority=-1,
   [switch]$ExerciseTieDialog,
   [ValidateRange(0,100000)][int]$CaptureFrame=0,
@@ -89,6 +90,11 @@ public static class RecoveryDialogTest {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h,uint flags);
   [StructLayout(LayoutKind.Sequential)] struct RECT { public int left,top,right,bottom; }
   [StructLayout(LayoutKind.Sequential)] struct POINT { public int x,y; }
+  public static int[] Bounds(IntPtr dialog) {
+    RECT r;
+    if(!GetWindowRect(dialog,out r))return null;
+    return new int[]{r.left,r.top,r.right-r.left,r.bottom-r.top};
+  }
   public static bool ButtonExposed(IntPtr dialog,IntPtr button) {
     RECT r;
     if(!IsWindowVisible(dialog)||!IsWindowVisible(button)||!GetWindowRect(button,out r))return false;
@@ -293,6 +299,20 @@ try{
               if(([RecoveryDialogTest]::GetWindowLong($gameOwner,-20) -band 8) -ne 0){throw 'Game owner remains topmost while dialog awaits input'}
               if(([RecoveryDialogTest]::GetWindowLong($dialog,-20) -band 8) -eq 0){throw 'Decision dialog is not topmost'}
               Write-Host "HOST_CONFIRMATION_DIALOG_EXPOSED foreground=$([RecoveryDialogTest]::GetForegroundWindow() -eq $dialog) fullscreen_host=$FullscreenHost"
+              if($CaptureDecisionScreenshot){
+                Add-Type -AssemblyName System.Drawing
+                $bounds=[RecoveryDialogTest]::Bounds($dialog)
+                if(!$bounds){throw 'Could not determine decision screenshot bounds'}
+                Start-Sleep -Milliseconds 300
+                $bitmap=[Drawing.Bitmap]::new($bounds[2],$bounds[3])
+                $graphics=[Drawing.Graphics]::FromImage($bitmap)
+                try{
+                  $graphics.CopyFromScreen($bounds[0],$bounds[1],0,0,$bitmap.Size)
+                  $path=Join-Path $run 'host-decision.png'
+                  $bitmap.Save($path,[Drawing.Imaging.ImageFormat]::Png)
+                  Write-Host "DECISION_SCREENSHOT=$path"
+                }finally{$graphics.Dispose();$bitmap.Dispose()}
+              }
               if(![RecoveryDialogTest]::PostMessage($dialog,0x111,[IntPtr]::new($id),$button)){throw 'Dialog button command failed'}
               $dialogClicked=$true;Write-Host "HOST_CONFIRMATION_DIALOG_CLICKED action=$RepeatDecision"
             }

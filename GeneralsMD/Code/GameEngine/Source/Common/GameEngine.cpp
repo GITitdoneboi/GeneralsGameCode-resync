@@ -61,6 +61,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameNetwork/PrivateLanAddress.h"
 #include "GameClient/GadgetCheckBox.h"
 #include "PrivateLanProgress.h"
+#include "PrivateLanDecisionTheme.h"
 #include "Common/NameKeyGenerator.h"
 #include "Common/ModuleFactory.h"
 #include "Common/Debug.h"
@@ -1872,29 +1873,36 @@ static void privateActivateDecisionDialog(HWND dialog,HWND focus)
     SetFocus(focus);
 }
 
-struct PrivateRepeatDialogData { const wchar_t *summary; const wchar_t *details; bool canKick; };
+struct PrivateRepeatDialogData { const wchar_t *summary; const wchar_t *details; bool canKick; PrivateDecisionDialogTheme *theme; };
 static INT_PTR CALLBACK privateRepeatDialogProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    INT_PTR themed=0;
+    if(privateDecisionThemeMessage(hwnd,msg,wp,lp,themed))return themed;
     if(msg==WM_INITDIALOG){
         const auto *data=reinterpret_cast<const PrivateRepeatDialogData*>(lp);
+        data->theme->attach(hwnd);
         SetWindowTextW(hwnd,L"Re-sync: repeated mismatch");
         RECT r={};GetClientRect(hwnd,&r);
-        const int w=r.right,h=r.bottom;
-        const HFONT font=(HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        const int w=r.right,h=r.bottom,bw=(w-48)/3;
+        HWND title=CreateWindowExW(0,L"STATIC",L"RE-SYNC REQUIRED",
+            WS_CHILD|WS_VISIBLE|SS_LEFT,16,14,w-32,28,hwnd,(HMENU)(INT_PTR)DecisionTitleId,nullptr,nullptr);
         HWND heading=CreateWindowExW(0,L"STATIC",data->summary,
-            WS_CHILD|WS_VISIBLE|SS_LEFT,12,10,w-24,62,hwnd,nullptr,nullptr,nullptr);
-        HWND details=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",data->details,
-            WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY,
-            12,76,w-24,h-134,hwnd,nullptr,nullptr,nullptr);
-        HWND kick=CreateWindowExW(0,L"BUTTON",L"Kick player",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-            12,h-40,110,28,hwnd,(HMENU)(INT_PTR)IDYES,nullptr,nullptr);
-        HWND retry=CreateWindowExW(0,L"BUTTON",L"Retry re-sync",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
-            w/2-60,h-40,120,28,hwnd,(HMENU)(INT_PTR)IDNO,nullptr,nullptr);
-        HWND end=CreateWindowExW(0,L"BUTTON",L"End match",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-            w-122,h-40,110,28,hwnd,(HMENU)(INT_PTR)IDCANCEL,nullptr,nullptr);
-        if(!heading || !details || !kick || !retry || !end){EndDialog(hwnd,IDCANCEL);return TRUE;}
-        HWND controls[]={heading,details,kick,retry,end};
-        for(HWND control:controls)SendMessageW(control,WM_SETFONT,(WPARAM)font,TRUE);
+            WS_CHILD|WS_VISIBLE|SS_LEFT,16,47,w-32,68,hwnd,nullptr,nullptr,nullptr);
+        HWND label=CreateWindowExW(0,L"STATIC",L"SIMULATION DIAGNOSTICS",
+            WS_CHILD|WS_VISIBLE|SS_LEFT,16,119,w-32,22,hwnd,(HMENU)(INT_PTR)DecisionLabelId,nullptr,nullptr);
+        HWND details=CreateWindowExW(0,L"EDIT",data->details,
+            WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY,
+            16,144,w-32,h-208,hwnd,(HMENU)(INT_PTR)DecisionDetailId,nullptr,nullptr);
+        HWND kick=CreateWindowExW(0,L"BUTTON",L"Kick player",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
+            16,h-48,bw,36,hwnd,(HMENU)(INT_PTR)IDYES,nullptr,nullptr);
+        HWND retry=CreateWindowExW(0,L"BUTTON",L"Retry re-sync",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
+            24+bw,h-48,bw,36,hwnd,(HMENU)(INT_PTR)IDNO,nullptr,nullptr);
+        HWND end=CreateWindowExW(0,L"BUTTON",L"End match",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
+            w-16-bw,h-48,bw,36,hwnd,(HMENU)(INT_PTR)IDCANCEL,nullptr,nullptr);
+        if(!title || !heading || !label || !details || !kick || !retry || !end){EndDialog(hwnd,IDCANCEL);return TRUE;}
+        data->theme->font(title,true);data->theme->font(heading);
+        data->theme->font(label);data->theme->font(details);
+        data->theme->font(kick,false,true);data->theme->font(retry,false,true);data->theme->font(end,false,true);
         EnableWindow(kick,data->canKick?TRUE:FALSE);
         if(!SetTimer(hwnd,1,90000,nullptr)){EndDialog(hwnd,IDCANCEL);return TRUE;}
         privateActivateDecisionDialog(hwnd,retry);return FALSE;
@@ -1902,7 +1910,8 @@ static INT_PTR CALLBACK privateRepeatDialogProc(HWND hwnd,UINT msg,WPARAM wp,LPA
     if(msg==WM_COMMAND){
         const WORD control=LOWORD(wp);
         if(control==IDYES && IsWindowEnabled(GetDlgItem(hwnd,IDYES))){EndDialog(hwnd,IDYES);return TRUE;}
-        if(control==IDNO || control==IDCANCEL){EndDialog(hwnd,control);return TRUE;}
+        if(control==IDNO || control==IDOK){EndDialog(hwnd,IDNO);return TRUE;}
+        if(control==IDCANCEL){EndDialog(hwnd,IDCANCEL);return TRUE;}
     }
     if(msg==WM_CLOSE || msg==WM_TIMER){EndDialog(hwnd,IDCANCEL);return TRUE;}
     return FALSE;
@@ -1933,8 +1942,9 @@ static PrivateRecoveryChoice privateHostChoice(int slot,int coordinatorSlot,cons
     DLGTEMPLATE *dialog=reinterpret_cast<DLGTEMPLATE*>(bytes);
     dialog->style=DS_MODALFRAME|DS_CENTER|WS_POPUP|WS_CAPTION|WS_SYSMENU;
     dialog->dwExtendedStyle=WS_EX_TOPMOST;
-    dialog->cx=340;dialog->cy=220;
-    PrivateRepeatDialogData data={message.str(),details.c_str(),canKick};
+    dialog->cx=400;dialog->cy=252;
+    PrivateDecisionDialogTheme theme;
+    PrivateRepeatDialogData data={message.str(),details.c_str(),canKick,&theme};
     PrivateDecisionDialogScope presentation(ApplicationHWnd);
     const INT_PTR answer=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),dialog,ApplicationHWnd,privateRepeatDialogProc,(LPARAM)&data);
     return answer==IDYES && canKick?PRIVATE_KICK:answer==IDNO?PRIVATE_RETRY:PRIVATE_ABORT;
@@ -1942,28 +1952,35 @@ static PrivateRecoveryChoice privateHostChoice(int slot,int coordinatorSlot,cons
 
 // A tie does not establish which state is correct. Present each distinct
 // state as a group, without a default choice or any kick recommendation.
-struct PrivateTieDialogData { const UnsignedInt *table; };
+struct PrivateTieDialogData { const UnsignedInt *table; PrivateDecisionDialogTheme *theme; };
 static INT_PTR CALLBACK privateTieDialogProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    INT_PTR themed=0;
+    if(privateDecisionThemeMessage(hwnd,msg,wp,lp,themed))return themed;
     if(msg==WM_INITDIALOG){
         PrivateTieDialogData *data=reinterpret_cast<PrivateTieDialogData*>(lp);
+        data->theme->attach(hwnd);
         SetWindowTextW(hwnd,L"Re-sync: choose game state");
         RECT r={};GetClientRect(hwnd,&r);
-        const int width=r.right, height=r.bottom;
-        const HFONT font=(HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        const int width=r.right,height=r.bottom;
+        HWND title=CreateWindowExW(0,L"STATIC",L"STATE SELECTION REQUIRED",
+            WS_CHILD|WS_VISIBLE|SS_LEFT,16,14,width-32,28,hwnd,(HMENU)(INT_PTR)DecisionTitleId,nullptr,nullptr);
         HWND warning=CreateWindowExW(0,L"STATIC",
             L"No majority agrees on the current game state. Choose a group only if you trust its state. Other players will adopt it; correctness is not guaranteed. This does not establish fault.",
-            WS_CHILD|WS_VISIBLE|SS_LEFT,12,8,width-24,62,hwnd,nullptr,nullptr,nullptr);
-        HWND list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",L"",
-            WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|WS_HSCROLL|LBS_NOTIFY,
-            12,74,width-24,height-126,hwnd,(HMENU)(INT_PTR)1001,nullptr,nullptr);
-        HWND use=CreateWindowExW(0,L"BUTTON",L"Use selected state",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
-            12,height-38,156,28,hwnd,(HMENU)(INT_PTR)IDOK,nullptr,nullptr);
-        HWND end=CreateWindowExW(0,L"BUTTON",L"End match",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
-            width-116,height-38,104,28,hwnd,(HMENU)(INT_PTR)IDCANCEL,nullptr,nullptr);
-        if(!warning || !list || !use || !end){EndDialog(hwnd,IDCANCEL);return TRUE;}
-        HWND controls[]={warning,list,use,end};
-        for(HWND control:controls)SendMessageW(control,WM_SETFONT,(WPARAM)font,TRUE);
+            WS_CHILD|WS_VISIBLE|SS_LEFT,16,47,width-32,68,hwnd,nullptr,nullptr,nullptr);
+        HWND label=CreateWindowExW(0,L"STATIC",L"AVAILABLE GAME STATES",
+            WS_CHILD|WS_VISIBLE|SS_LEFT,16,119,width-32,22,hwnd,(HMENU)(INT_PTR)DecisionLabelId,nullptr,nullptr);
+        HWND list=CreateWindowExW(0,L"LISTBOX",L"",
+            WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_BORDER|WS_VSCROLL|WS_HSCROLL|LBS_NOTIFY,
+            16,144,width-32,height-208,hwnd,(HMENU)(INT_PTR)1001,nullptr,nullptr);
+        HWND use=CreateWindowExW(0,L"BUTTON",L"Use selected state",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
+            16,height-48,(width-40)/2,36,hwnd,(HMENU)(INT_PTR)IDOK,nullptr,nullptr);
+        HWND end=CreateWindowExW(0,L"BUTTON",L"End match",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,
+            width-16-(width-40)/2,height-48,(width-40)/2,36,hwnd,(HMENU)(INT_PTR)IDCANCEL,nullptr,nullptr);
+        if(!title || !warning || !label || !list || !use || !end){EndDialog(hwnd,IDCANCEL);return TRUE;}
+        data->theme->font(title,true);data->theme->font(warning);
+        data->theme->font(label);data->theme->font(list);
+        data->theme->font(use,false,true);data->theme->font(end,false,true);
         EnableWindow(use,FALSE);
         const UnsignedInt *table=data->table;
         for(int donor=0;donor<MAX_SLOTS;++donor){
@@ -2024,8 +2041,9 @@ static int privateChooseTieAuthority(const UnsignedInt *table)
     DLGTEMPLATE *dialog=reinterpret_cast<DLGTEMPLATE*>(bytes);
     dialog->style=DS_MODALFRAME|DS_CENTER|WS_POPUP|WS_CAPTION|WS_SYSMENU;
     dialog->dwExtendedStyle=WS_EX_TOPMOST;
-    dialog->cx=360;dialog->cy=190;
-    PrivateTieDialogData data={table};
+    dialog->cx=400;dialog->cy=236;
+    PrivateDecisionDialogTheme theme;
+    PrivateTieDialogData data={table,&theme};
     PrivateDecisionDialogScope presentation(ApplicationHWnd);
     const INT_PTR result=DialogBoxIndirectParamW(GetModuleHandleW(nullptr),dialog,ApplicationHWnd,privateTieDialogProc,(LPARAM)&data);
     if(result<100 || result>=100+MAX_SLOTS)return -1;
