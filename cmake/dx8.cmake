@@ -33,7 +33,7 @@ else()
         set(_d3d8_libdir "${CMAKE_BINARY_DIR}/d3d8_x64")
         file(MAKE_DIRECTORY "${_d3d8_libdir}")
         file(WRITE "${_d3d8_libdir}/d3d8.def" "LIBRARY d3d8\nEXPORTS\n    Direct3DCreate8\n")
-        if(NOT EXISTS "${_d3d8_libdir}/d3d8.lib")
+        if(MSVC AND NOT EXISTS "${_d3d8_libdir}/d3d8.lib")
             execute_process(
                 COMMAND "${CMAKE_AR}" /nologo /machine:x64 "/def:${_d3d8_libdir}/d3d8.def" "/out:${_d3d8_libdir}/d3d8.lib"
                 RESULT_VARIABLE _lib_result
@@ -50,7 +50,10 @@ else()
     target_include_directories(d3d8lib INTERFACE ${dx8_SOURCE_DIR})
     target_compile_definitions(d3d8lib INTERFACE BUILD_WITH_D3D8)
     target_link_directories(d3d8lib BEFORE INTERFACE ${_d3d8_libdir})
-    target_link_libraries(d3d8lib INTERFACE d3d8 dinput8 dxguid deps_d3dx8compat legacy_stdio_definitions)
+    target_link_libraries(d3d8lib INTERFACE d3d8 dinput8 dxguid deps_d3dx8compat)
+    if(MSVC)
+        target_link_libraries(d3d8lib INTERFACE legacy_stdio_definitions)
+    endif()
 
     # Headers of the experimental native Vulkan backend (src gfx_vulkan.cpp). Header-only: the loader (vulkan-1.dll) is
     # opened at run time, and the backend is only used when the environment variable GENERALS_GFX=vulkan is set.
@@ -63,7 +66,7 @@ else()
     FetchContent_MakeAvailable(vulkan_headers)
     target_include_directories(d3d8lib INTERFACE ${vulkan_headers_SOURCE_DIR}/include)
     target_compile_definitions(d3d8lib INTERFACE VK_NO_PROTOTYPES VK_USE_PLATFORM_WIN32_KHR)
-    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
         target_link_options(d3d8lib INTERFACE /NODEFAULTLIB:libci.lib /SAFESEH:NO)
     endif()
 endif()

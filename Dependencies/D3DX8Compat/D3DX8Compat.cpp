@@ -4,6 +4,7 @@
 #include <d3dx8.h>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <algorithm>
 
 extern "C" {
@@ -140,7 +141,7 @@ HRESULT WINAPI D3DXCreateFont(LPDIRECT3DDEVICE8, HFONT, LPD3DXFONT*) { return E_
 HRESULT WINAPI D3DXGetErrorStringA(HRESULT hr, LPSTR buf, UINT len)
 {
 	if (!buf || !len) return D3DERR_INVALIDCALL;
-	_snprintf_s(buf, len, _TRUNCATE, "HRESULT 0x%08lX", (unsigned long)hr);
+	std::snprintf(buf, len, "HRESULT 0x%08lX", (unsigned long)hr);
 	return D3D_OK;
 }
 

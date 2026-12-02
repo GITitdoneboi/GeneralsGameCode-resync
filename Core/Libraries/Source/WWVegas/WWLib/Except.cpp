@@ -1069,6 +1069,16 @@ unsigned long Get_Main_Thread_ID()
  * HISTORY:                                                                                    *
  *   6/12/2001 4:27PM ST : Created                                                             *
  *=============================================================================================*/
+#ifdef _WIN64
+// The legacy ImageHlp symbol APIs store addresses in 32-bit integers.
+void Load_Image_Helper() {}
+bool Lookup_Symbol(void *, char *symbol, int &displacement)
+{
+    displacement = 0;
+    if (symbol) *symbol = 0;
+    return false;
+}
+#else
 void Load_Image_Helper()
 {
 	/*
@@ -1202,6 +1212,8 @@ bool Lookup_Symbol(void *code_ptr, char *symbol, int &displacement)
 
 
 
+
+#endif // _WIN64
 
 /***********************************************************************************************
  * Stack_Walk -- Walk the stack and get the last n return addresses                            *
