@@ -271,3 +271,64 @@ The fixture finish signal is now polled independently of logic advancement
 so a completed peer cannot strand another at teardown.
 
 Separate fullscreen-host repeated-mismatch regression: two recoveries, actual Retry button clicked by the harness, 502 matching post-decision frames 308-809 across three rendered peers. The dialog was exposed but did not acquire foreground in this multi-window automated run; this is not proof of real fullscreen foreground focus.
+
+## Authenticated real-lobby checkpoint preflight (QA stage)
+
+Private LAN compatibility protocol v4 includes an additional canonical
+setup digest: human names and occupied slot type/faction/team/color/start
+position, starting money, superweapon restriction, camera height, and
+old-factions-only flag. Unoccupied slots are normalized; IP addresses,
+acceptance flags, the room name, and a newly generated seed are not part
+of the identity. The original checkpoint contains the authoritative RNG.
+All participants must agree on this digest; the authenticated Start
+packet also commits the exact manifest root. A lobby setup change
+invalidates a successful preflight. Ordinary non-opted-in LAN starts
+retain the existing path.
+
+Manual checkpoint export from such a match appends rules_sha256 and
+setup_sha256 to the LOCAL_PEER_CHECKPOINT_ONLY sidecar if the connected
+human roster still matches the authenticated original roster. The former
+covers executable, rule/script files, selected map and map-specific
+overrides; the latter covers the original setup before random faction,
+position and color selection. The snapshot and sidecar are still local,
+and old exports without these bindings cannot pass this preflight.
+
+The real-lobby fixture accepts a local save selection per process through
+an isolated-test environment variable. Each peer verifies the bounded
+sidecar, original rules/setup and roster, exact size and SHA-256 of its
+local save, and adds the save and sidecar hashes to its authenticated
+compatibility manifest. Directory names are kept local. A checkpoint
+selection explicitly cannot start a match yet (including bypassing the
+Start button); a successful compatibility check alone does not load it.
+
+This verifies shared match configuration and file identity, not the
+historical identity of someone using the same display name. Production
+resume still requires a safe UI/file distribution workflow, persistent
+per-participant cryptographic identity proof and a coordinated
+authenticated load-and-ready barrier. The prior independent QA
+fresh-session resume probe remains separate and disabled in normal play.
+
+To test in a staged runtime, first run:
+
+    .\scripts\test-private-lan-resume-preflight.ps1 -Binary <candidate> -Runtime <isolated-runtime> -Mode Export -Players 3
+
+Then supply the emitted checkpoint path:
+
+    .\scripts\test-private-lan-resume-preflight.ps1 -Binary <candidate> -Runtime <isolated-runtime> -Mode Verify -Players 3 -Checkpoint <exported-save>
+
+Repeat with MissingGuest, TamperedGuest, MetadataConflict (3 players) and
+WrongRoster (2 players) and WrongSetup (3 players, host starts with a different cash amount). Verify requires all peers to validate their
+independent local copies and the host's second Start action to be
+blocked. Negative fixtures require a compatibility failure and specific
+diagnostic. Each fixture launches real independent graphical lobby peers;
+it never stops an unrelated game process or alters installed game files.
+
+Regression results 2026-12-03: the real three-peer automatic-key graphical
+lobby started a normal match and exported a 5,266,855-byte checkpoint at
+frame 90 (CRC 6C688993, RNG BC5EA264, object counter 218, human mask 07).
+Verify accepted three separate copies and blocked the second Start action.
+MissingGuest, TamperedGuest, MetadataConflict, WrongRoster, and WrongSetup
+all blocked start, with the expected local or host diagnostic. No resume
+from the real lobby was attempted; the tests intentionally stop at the
+preflight boundary.
+Existing rendered three-peer repeated-mismatch regression also passed, with two recoveries and 502 matching post-decision frames 307-808.

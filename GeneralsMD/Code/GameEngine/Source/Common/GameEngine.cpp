@@ -1589,6 +1589,7 @@ struct PrivatePendingCheckpoint {
     ~PrivatePendingCheckpoint(){if(thread){WaitForSingleObject(thread,INFINITE);CloseHandle(thread);}}
     std::vector<unsigned char> bytes;
     std::string path,logPath,tempPath;
+    char matchRules[65]={},matchSetup[65]={};
     UnsignedInt metadata[5]={},digest[8]={};
     DWORD started=0,captureMs=0,workerMs=0;
     bool success=false,corrupt=false;
@@ -2885,6 +2886,8 @@ static void privateLanDiagnostics()
 
 // Export a verified local peer checkpoint without substituting it into the
 // live re-sync consensus. It is NOT a cross-session multiplayer save.
+extern bool privateLanGetCheckpointBinding(unsigned roster,char rules[65],char setup[65]);
+static bool privateGuiLiveTrial();
 static PrivatePendingCheckpoint privateManualExport;
 static void privateCompleteManualExport()
 {
@@ -2901,6 +2904,7 @@ static void privateCompleteManualExport()
                 job.metadata[0],job.metadata[1],job.metadata[2],job.metadata[3],job.metadata[4],job.bytes.size())>=0;
             for(int i=0;i<32;++i)if(fprintf(out,"%02x",hash[i])<0)written=false;
             if(fputc('\n',out)==EOF)written=false;
+            if(job.matchRules[0] && job.matchSetup[0] && fprintf(out,"rules_sha256=%s\nsetup_sha256=%s\n",job.matchRules,job.matchSetup)<0)written=false;
             if(fclose(out)!=0)written=false;
             ok=written && MoveFileExA(pending.c_str(),manifest.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
         }else ok=false;
@@ -2918,7 +2922,7 @@ static void privateExportCheckpointAtBoundary()
 {
     // Isolated regression trigger; it cannot schedule an export in retail play.
     static bool tested=false;
-    if(!tested && privateDiagnosticsMatch() && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0)){
+    if(!tested && privateDiagnosticsMatch() && (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) || privateGuiLiveTrial())){
         char target[16]={};
         if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_EXPORT_FRAME",target,sizeof(target)) &&
             TheGameLogic->getFrame()>=(UnsignedInt)atoi(target)){
@@ -2961,6 +2965,7 @@ static void privateExportCheckpointAtBoundary()
         if(ok){
             const UnsignedInt meta[5]={frame,crc,rng,counter,privateRosterMask(cfg)};
             memcpy(job.metadata,meta,sizeof(meta));job.started=GetTickCount();
+            privateLanGetCheckpointBinding(meta[4],job.matchRules,job.matchSetup);
             job.thread=CreateThread(nullptr,0,privateCheckpointWorker,&job,0,nullptr);
             ok=job.thread!=nullptr;
         }

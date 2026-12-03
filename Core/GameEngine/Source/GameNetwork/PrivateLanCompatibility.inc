@@ -26,7 +26,7 @@ using CompatDigest=std::array<unsigned char,32>;
 using CompatManifest=std::map<std::string,CompatDigest>;
 struct CompatSource { std::string label, local; };
 using CompatSources=std::map<std::string,CompatSource>;
-constexpr unsigned COMPAT_VERSION=3, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
+constexpr unsigned COMPAT_VERSION=4, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
 constexpr unsigned COMPAT_ROOT=1, COMPAT_ROOT_REPLY=2, COMPAT_CHUNKS=3, COMPAT_CHUNK_REPLY=4, COMPAT_ERROR=5;
 constexpr unsigned COMPAT_KEY_REQUEST=6, COMPAT_KEY_RESPONSE=7, COMPAT_START=8, COMPAT_KEY_CHALLENGE=9, COMPAT_START_MAGIC=0x4c414e32u;
 #pragma pack(push,1)
@@ -149,7 +149,101 @@ static std::string compatCanonicalManifest(const CompatManifest &m) {
     }
     return bytes;
 }
-static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatSources &sources,std::string &bytes,CompatDigest &root) {
+struct CompatMatchBinding {
+    CompatDigest rules={},setup={};
+    unsigned roster=0;
+    bool valid=false,resume=false;
+};
+static CompatMatchBinding activeMatchBinding;
+static std::string compatDigestHex(const CompatDigest &digest) {
+    static const char hex[]="0123456789abcdef";
+    std::string result;result.reserve(64);
+    for(unsigned char c:digest){result+=hex[c>>4];result+=hex[c&15];}
+    return result;
+}
+// IPs, transient acceptance state, title and new seed are deliberately not
+// included. The checkpoint itself carries the authoritative RNG state.
+static bool compatSetupDigest(const LANGameInfo *game,CompatDigest &out,unsigned &roster) {
+    if(!game)return false;
+    CompatHash h;
+    const unsigned options[]={1u,(unsigned)game->getStartingCash().countMoney(),
+        (unsigned)game->getSuperweaponRestriction(),(unsigned)game->getCameraHeight(),
+        (unsigned)game->oldFactionsOnly()};
+    if(!h.add(options,sizeof(options)))return false;
+    roster=0;
+    for(int i=0;i<MAX_SLOTS;++i){
+        const auto slot=game->getConstSlot(i);
+        if(!slot)return false;
+        const bool occupied=slot->isOccupied();
+        UnicodeString name=occupied && slot->isHuman()?slot->getName():UnicodeString::TheEmptyString;
+        const unsigned fields[]={(unsigned)i,occupied?(unsigned)slot->getState():0xffffffffu,
+            occupied?(unsigned)slot->getPlayerTemplate():0u,occupied?(unsigned)slot->getTeamNumber():0u,
+            occupied?(unsigned)slot->getColor():0u,occupied?(unsigned)slot->getStartPos():0u,
+            (unsigned)name.getLength()};
+        if(slot->isHuman())roster|=1u<<i;
+        if(name.getLength()>256 || !h.add(fields,sizeof(fields)) ||
+            (name.getLength() && !h.add(name.str(),(unsigned)name.getLength()*sizeof(*name.str()))))return false;
+    }
+    return roster && h.finish(out);
+}
+static bool compatResumeFileHash(const std::string &path,CompatDigest &digest,unsigned &bytes) {
+    FILE *f=fopen(path.c_str(),"rb");if(!f)return false;
+    CompatHash h;unsigned char buf[32768];size_t n;bytes=0;bool ok=true;
+    while((n=fread(buf,1,sizeof(buf),f))!=0){
+        if(n>64u*1024u*1024u-bytes || !h.add(buf,(unsigned)n)){ok=false;break;}
+        bytes+=(unsigned)n;
+    }
+    ok=ok && bytes>=16 && !ferror(f);fclose(f);
+    return ok && h.finish(digest);
+}
+static void compatLog(const char *line);
+static bool compatResumeReject(const char *reason) {
+    std::string line="RESUME_PREFLIGHT_REJECTED ";line+=reason;compatLog(line.c_str());return false;
+}
+// Isolated real-lobby regression only: production selection and per-player
+// identity proofs are not yet implemented. Never load a save from preflight.
+static bool compatAddResumeSelection(CompatManifest &m,CompatSources &sources,CompatMatchBinding &binding) {
+    char path[32768]={};
+    const DWORD length=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",path,sizeof(path));
+    if(!length)return true;
+    binding.resume=true;
+    if(length>=sizeof(path) || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0) ||
+        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0))
+        return compatResumeReject("invalid isolated test selection");
+    const std::string metaPath=std::string(path)+".txt";
+    FILE *file=fopen(metaPath.c_str(),"rb");
+    if(!file)return compatResumeReject("checkpoint sidecar missing");
+    char raw[2048]={};
+    const size_t n=fread(raw,1,sizeof(raw),file);
+    const bool readOK=n>0 && n<sizeof(raw) && feof(file) && !ferror(file);
+    fclose(file);
+    if(!readOK || memchr(raw,0,n))return compatResumeReject("checkpoint sidecar invalid");
+    std::string parsed;parsed.reserve(n);
+    for(size_t i=0;i<n;++i)if(raw[i]!='\r')parsed+=raw[i];
+    unsigned frame=0,crc=0,rng=0,counter=0,roster=0,bytes=0;
+    char digestHex[65]={},rulesHex[65]={},setupHex[65]={};
+    int consumed=0;
+    const int fields=sscanf(parsed.c_str(),
+        "type=LOCAL_PEER_CHECKPOINT_ONLY\nframe=%u\ncrc=%x\nrng=%x\nobject_counter=%u\nroster_mask=%x\nbytes=%u\nsha256=%64[0-9a-f]\nrules_sha256=%64[0-9a-f]\nsetup_sha256=%64[0-9a-f]\n%n",
+        &frame,&crc,&rng,&counter,&roster,&bytes,digestHex,rulesHex,setupHex,&consumed);
+    if(fields!=9 || consumed!=(int)parsed.size() || frame<=1 || frame>=0x7fff0000u ||
+        !counter || !bytes || bytes>64u*1024u*1024u || strlen(digestHex)!=64 ||
+        strlen(rulesHex)!=64 || strlen(setupHex)!=64)
+        return compatResumeReject("checkpoint metadata incomplete or invalid");
+    if(compatDigestHex(binding.rules)!=rulesHex)return compatResumeReject("original executable, game rules or map differ");
+    if(binding.roster!=roster || compatDigestHex(binding.setup)!=setupHex)
+        return compatResumeReject("original player slots or gameplay options differ");
+    CompatDigest save={},meta={};unsigned actualBytes=0;
+    if(!compatResumeFileHash(path,save,actualBytes) || actualBytes!=bytes || compatDigestHex(save)!=digestHex)
+        return compatResumeReject("checkpoint size or SHA-256 differs");
+    if(!compatDigest(raw,(unsigned)n,meta))return compatResumeReject("checkpoint sidecar hash failed");
+    m["@resume-checkpoint"]=save;m["@resume-metadata"]=meta;
+    sources["@resume-checkpoint"]={"local checkpoint",compatFullPath(path)};
+    sources["@resume-metadata"]={"local checkpoint metadata",compatFullPath(metaPath.c_str())};
+    compatLog("RESUME_PREFLIGHT_LOCAL_PASS");
+    return true;
+}
+static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatSources &sources,std::string &bytes,CompatDigest &root,CompatMatchBinding &binding) {
     if(!TheFileSystem||map.isEmpty())return false;
     if(!compatDiskExe(m["@executable"]) ||
        !compatDigest(&TheGlobalData->m_iniCRC,sizeof(TheGlobalData->m_iniCRC),m["@loaded-ini-crc"])) return false;
@@ -171,6 +265,12 @@ static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatS
         for(auto pattern:patterns)if(!compatAddDir(m,sources,dir,pattern,"@map/"))return false;
     }
     if(m.size()<5)return false;
+    const std::string rulesCanonical=compatCanonicalManifest(m);
+    if(!compatDigest(rulesCanonical.data(),(unsigned)rulesCanonical.size(),binding.rules) ||
+        !compatSetupDigest(TheLAN?TheLAN->GetMyGame():nullptr,binding.setup,binding.roster))return false;
+    m["@lobby-setup"]=binding.setup;sources["@lobby-setup"].label="occupied slots and gameplay options";
+    if(!compatAddResumeSelection(m,sources,binding))return false;
+    binding.valid=true;
     // Provenance is diagnostic only: different archives with identical effective
     // file contents are still compatible. Chunks are authenticated as before.
     const std::string canonical=compatCanonicalManifest(m);
@@ -235,13 +335,13 @@ struct CompatPeer {
 struct CompatHost {
     LANGameInfo *game=nullptr;AsciiString map;UnicodeString name;
     char token[33]={};unsigned char nonce[16]={};
-    CompatManifest manifest;CompatSources sources;std::string body;CompatDigest root={};
+    CompatManifest manifest;CompatSources sources;std::string body;CompatDigest root={};CompatMatchBinding binding;
     CompatPeer peers[MAX_SLOTS];DWORD started=0,completed=0,lastSend=0;
     int status=0; // 0 idle, 1 checking, 2 pass, 3 fail
 };
 struct CompatGuest {
     LANGameInfo *game=nullptr;unsigned hostIP=0;AsciiString map;unsigned char nonce[16]={};
-    std::string body;CompatDigest root={};bool ready=false;
+    std::string body;CompatDigest root={};CompatMatchBinding binding;bool ready=false;
 };
 static CompatHost compatHost;
 static CompatGuest compatGuest;
@@ -289,6 +389,8 @@ static bool compatRosterValid() {
     if(!TheLAN||!TheLAN->AmIHost()||!compatToken(token)||memcmp(token,compatHost.token,33))return false;
     auto game=TheLAN->GetMyGame();
     if(!game||game!=compatHost.game||game->isGameInProgress()||game->getMap()!=compatHost.map||game->getName()!=compatHost.name)return false;
+    CompatDigest setup={};unsigned roster=0;
+    if(!compatHost.binding.valid || !compatSetupDigest(game,setup,roster) || setup!=compatHost.binding.setup || roster!=compatHost.binding.roster)return false;
     for(int i=1;i<MAX_SLOTS;++i){
         auto slot=game->getSlot(i);unsigned ip=slot&&slot->isHuman()?slot->getIP():0;
         if(ip!=compatHost.peers[i].ip || (ip&&!slot->isAccepted()))return false;
@@ -430,7 +532,7 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
             if(compatGuest.game!=game||compatGuest.hostIP!=from||compatGuest.map!=game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)){
                 compatGuest=CompatGuest();compatGuest.game=game;compatGuest.hostIP=from;compatGuest.map=game->getMap();
                 memcpy(compatGuest.nonce,w.nonce,16);CompatManifest m;CompatSources sources;
-                compatGuest.ready=compatBuildManifest(compatGuest.map,m,sources,compatGuest.body,compatGuest.root);
+                compatGuest.ready=compatBuildManifest(compatGuest.map,m,sources,compatGuest.body,compatGuest.root,compatGuest.binding);
             }
             CompatWire r={};memcpy(r.nonce,w.nonce,16);
             r.kind=compatGuest.ready?COMPAT_ROOT_REPLY:COMPAT_ERROR;
@@ -494,6 +596,7 @@ bool privateLanLobbyBegin() {
     lobbySession=LobbySession();compatHost=CompatHost();compatGuest=CompatGuest();
     auto game=TheLAN?TheLAN->GetMyGame():nullptr;
     if(!game||game->isGameInProgress())return false;
+    activeMatchBinding=CompatMatchBinding();
     if(!applyPrivateLanSessionCode(nullptr))return false;
     lobbySession.game=game;lobbySession.name=game->getName();lobbySession.hostIP=game->getIP(0);
     lobbySession.localIP=TheLAN->GetLocalIP();
@@ -582,8 +685,14 @@ void privateLanLobbyRecordAccept(){
 bool privateLanLobbyStartCheck() {
     if(lobbySession.enabled && !lobbyMatches())return false;
     privateLanLobbyBegin();
-    if(!privateLanLobbyOptedIn())return true;
-    if(compatHost.status==2 && compatRosterValid() && GetTickCount()-compatHost.completed<60000)return true;
+    if(!privateLanLobbyOptedIn()){
+        if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",nullptr,0)){compatReport(UnicodeString(L"Checkpoint selection requires re-sync."));return false;}
+        return true;
+    }
+    if(compatHost.status==2 && compatRosterValid() && GetTickCount()-compatHost.completed<60000){
+        if(compatHost.binding.resume){compatReport(UnicodeString(L"Checkpoint verified; resume start is not enabled in this test build."));return false;}
+        return true;
+    }
     if(compatHost.status==1 && compatRosterValid())return false;
     compatHost=CompatHost();
     if(!TheLAN||!TheLAN->AmIHost()||!TheLAN->GetMyGame())return false;
@@ -609,7 +718,7 @@ bool privateLanLobbyStartCheck() {
         compatHost.peers[i].ip=ip;
     }
     compatReport(UnicodeString(L"Checking executable, effective game rules, scripts and selected map..."));
-    if(!compatBuildManifest(compatHost.map,compatHost.manifest,compatHost.sources,compatHost.body,compatHost.root) ||
+    if(!compatBuildManifest(compatHost.map,compatHost.manifest,compatHost.sources,compatHost.body,compatHost.root,compatHost.binding) ||
        BCryptGenRandom(nullptr,compatHost.nonce,16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0){
         compatHost.status=3;compatReport(UnicodeString(L"Compatibility check failed: host could not hash game files or map."));return false;
     }
@@ -623,32 +732,43 @@ bool privateLanLobbyFinalCheck() {
 // Only commit a key to the live recovery engine at the authenticated game start.
 bool privateLanPrepareStartMessage(LANMessage &msg) {
     memset(msg.GameOptions.options,0,sizeof(msg.GameOptions.options));
-    if(!lobbySession.enabled)return applyPrivateLanSessionCode(nullptr);
+    activeMatchBinding=CompatMatchBinding();
+    if(!lobbySession.enabled)return !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",nullptr,0) && applyPrivateLanSessionCode(nullptr);
     char token[33]={};
-    if(!privateLanLobbyFinalCheck()||!compatToken(token))return false;
+    if(!privateLanLobbyFinalCheck()||!compatToken(token)||compatHost.binding.resume)return false;
     CompatWire w={};w.version=COMPAT_VERSION;w.kind=COMPAT_START;w.offset=COMPAT_START_MAGIC;
-    memcpy(w.nonce,compatHost.nonce,16);
+    memcpy(w.nonce,compatHost.nonce,16);w.count=32;memcpy(w.data,compatHost.root.data(),32);
     if(!compatSign(w,token)||!applyPrivateLanSessionCode(token))return false;
+    activeMatchBinding=compatHost.binding;
     memcpy(msg.GameOptions.options,&w,sizeof(w));compatLog("AUTO_KEY_START_COMMITTED");return true;
 }
 bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
     CompatWire w={};memcpy(&w,msg.GameOptions.options,sizeof(w));
-    if(w.kind!=COMPAT_START||w.offset!=COMPAT_START_MAGIC)return applyPrivateLanSessionCode(nullptr);
+    activeMatchBinding=CompatMatchBinding();
+    if(w.kind!=COMPAT_START||w.offset!=COMPAT_START_MAGIC)return !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",nullptr,0) && applyPrivateLanSessionCode(nullptr);
+    CompatDigest setup={};unsigned roster=0;
     char token[33]={};
     if(w.version!=COMPAT_VERSION||!compatEndpoint(from)||(!lobbySession.preset&&!lobbySession.acceptedIntent)||
        !compatToken(token)||from!=lobbySession.hostIP||!compatGuest.ready||
        compatGuest.game!=lobbySession.game||compatGuest.hostIP!=from||
        compatGuest.map!=lobbySession.game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)||
+       !compatGuest.binding.valid||compatGuest.binding.resume||w.count!=32||memcmp(w.data,compatGuest.root.data(),32)||
+       !compatSetupDigest(lobbySession.game,setup,roster)||setup!=compatGuest.binding.setup||roster!=compatGuest.binding.roster||
        !compatVerify(w,token)||!applyPrivateLanSessionCode(token)){
         compatLog("AUTO_KEY_START_REJECTED");
         TheLAN->OnChat(UnicodeString(L"SYSTEM"),TheLAN->GetLocalIP(),
             UnicodeString(L"Re-sync start rejected: lobby verification or session key missing."),LANAPIInterface::LANCHAT_SYSTEM);
         return false;
     }
-    compatLog("AUTO_KEY_START_AUTHENTICATED");return true;
+    activeMatchBinding=compatGuest.binding;compatLog("AUTO_KEY_START_AUTHENTICATED");return true;
+}
+bool privateLanGetCheckpointBinding(unsigned roster,char rules[65],char setup[65]) {
+    if(!activeMatchBinding.valid || activeMatchBinding.resume || activeMatchBinding.roster!=roster)return false;
+    memcpy(rules,compatDigestHex(activeMatchBinding.rules).c_str(),65);
+    memcpy(setup,compatDigestHex(activeMatchBinding.setup).c_str(),65);return true;
 }
 int privateLanLobbyCompatibilityStatus(){return compatHost.status;}
-void privateLanLobbyCompatibilityReset(){compatHost=CompatHost();compatGuest=CompatGuest();lobbySession=LobbySession();}
+void privateLanLobbyCompatibilityReset(){compatHost=CompatHost();compatGuest=CompatGuest();lobbySession=LobbySession();activeMatchBinding=CompatMatchBinding();}
 
 void privateLanLogLobbyReport(const UnicodeString &message,UnsignedInt senderIP) {
     if(!TheLAN || TheLAN->AmIHost() || !TheLAN->GetMyGame() || senderIP!=TheLAN->GetMyGame()->getIP(0))return;
