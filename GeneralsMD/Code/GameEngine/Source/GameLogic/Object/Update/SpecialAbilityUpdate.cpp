@@ -242,6 +242,16 @@ UpdateSleepTime SpecialAbilityUpdate::update()
   }
 
 
+    // Native Lotus captures use the same exposure rule as right-click
+    // neutral captures. Refresh a short detection window while working.
+    if(operationSalvageOpeningEnabled() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
+       getObject()->isKindOf(KINDOF_HERO) && m_withinStartAbilityRange &&
+       (getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING || getSpecialPowerType()==SPECIAL_INFANTRY_CAPTURE_BUILDING))
+    {
+        if(StealthUpdate *stealth=getObject()->getStealth())
+            stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND);
+    }
+
   //STEP 2 & 5(6) -- Handles packing and unpacking in progress. If packing
   //then ends the special ability once complete. Things that don't pack
   //will never be handled, nor do things that aren't in a packing state.
@@ -598,6 +608,14 @@ Bool SpecialAbilityUpdate::isPowerCurrentlyInUse( const CommandButton *command )
 }
 
 //-------------------------------------------------------------------------------------------------
+void SpecialAbilityUpdate::interruptSalvageCapture()
+{
+    if(!m_active || (getSpecialPowerType()!=SPECIAL_BLACKLOTUS_CAPTURE_BUILDING &&
+       getSpecialPowerType()!=SPECIAL_INFANTRY_CAPTURE_BUILDING))return;
+    if(AIUpdateInterface *ai=getObject()->getAIUpdateInterface())ai->aiIdle(CMD_FROM_SCRIPT);
+    onExit(FALSE);
+}
+
 void SpecialAbilityUpdate::onExit( Bool cleanup )
 {
   const SpecialAbilityUpdateModuleData* data = getSpecialAbilityUpdateModuleData();

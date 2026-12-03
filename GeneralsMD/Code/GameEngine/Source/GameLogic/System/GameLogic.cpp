@@ -882,6 +882,61 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 	return false;
 }
 
+// Radar objectives need a usable surrounding clearing, not merely a
+// legal building footprint. Prefer the northwest of the installed terrain
+// (the minimap inverts world Y). Search deterministically and retain native
+// collision, water, terrain and infantry-connectivity checks.
+static bool salvagePreviewRadarSite(const Region3D &extent, Object *anchor,
+    Player *neutral, Player *enemy, const Coord3D &enemyBase, Coord3D &site)
+{
+    const ThingTemplate *tower=TheThingFactory->findTemplate("SovietRadioBuilding");
+    const ThingTemplate *guard=TheThingFactory->findTemplate("AmericaInfantryRanger");
+    if(!tower || !guard || !anchor || !anchor->getAI())return false;
+    const Real w=extent.hi.x-extent.lo.x,h=extent.hi.y-extent.lo.y;
+    const Coord3D desired={extent.lo.x+w*0.23f,extent.lo.y+h*0.82f,0};
+    auto legal=[&](Coord3D &p,const ThingTemplate *t,Player *owner)
+    {
+        if(TheTerrainLogic->isUnderwater(p.x,p.y))return false;
+        p.z=TheTerrainLogic->getGroundHeight(p.x,p.y);
+        const LegalBuildCode result=TheBuildAssistant->isLocationLegalToBuild(&p,t,
+            t->getPlacementViewAngle(),BuildAssistant::TERRAIN_RESTRICTIONS |
+            BuildAssistant::NO_OBJECT_OVERLAP,nullptr,owner);
+        if(TheTerrainVisual)TheTerrainVisual->removeAllBibs();
+        return result==LBC_OK;
+    };
+    // Eight points guarantee the four perimeter posts and room to approach
+    // on the diagonals. The second pass tolerates moderately sloped terrain.
+    static const Real offsets[][2]={{125,0},{-125,0},{0,125},{0,-125},
+                                    {140,140},{140,-140},{-140,140},{-140,-140}};
+    for(Int pass=0;pass<2;++pass)
+    {
+        const Real separation=pass?350.0f:500.0f;
+        const Real elevation=pass?24.0f:12.0f;
+        for(Int ring=0;ring<=16;++ring)
+            for(Int x=-ring;x<=ring;++x)
+                for(Int y=-ring;y<=ring;++y)
+                {
+                    if(ring && x!=-ring && x!=ring && y!=-ring && y!=ring)continue;
+                    Coord3D p={desired.x+65.0f*x,desired.y+65.0f*y,0};
+                    if(p.x<extent.lo.x+205 || p.x>extent.lo.x+w*0.42f ||
+                       p.y<extent.lo.y+h*0.58f || p.y>extent.hi.y-205 ||
+                       salvageRoadDistance(p,*anchor->getPosition())<separation*separation ||
+                       salvageRoadDistance(p,enemyBase)<420.0f*420.0f || !legal(p,tower,neutral))continue;
+                    if(!TheAI->pathfinder()->clientSafeQuickDoesPathExist(anchor->getAI()->getLocomotorSet(),anchor->getPosition(),&p))continue;
+                    bool open=true;
+                    for(const auto &offset:offsets)
+                    {
+                        Coord3D post={p.x+offset[0],p.y+offset[1],0};
+                        if(!legal(post,guard,enemy) || std::fabs(post.z-p.z)>elevation ||
+                           !TheAI->pathfinder()->clientSafeQuickDoesPathExist(anchor->getAI()->getLocomotorSet(),anchor->getPosition(),&post))
+                        {open=false;break;}
+                    }
+                    if(open){site=p;return true;}
+                }
+    }
+    return false;
+}
+
 static void operationSalvagePopulateCampaignPreview()
 {
 	salvagePreviewPoints.clear();
@@ -981,13 +1036,33 @@ static void operationSalvagePopulateCampaignPreview()
     // detachment. The native placement search guarantees reachable ground.
     if(hard)
     {
-        Coord3D radarPos={start.x+(end.x-start.x)*0.34f-160.0f,start.y+(end.y-start.y)*0.34f,0};
+        Coord3D radarPos={extent.lo.x+w*0.23f,extent.lo.y+h*0.82f,0};
+        const bool openSite=salvagePreviewRadarSite(extent,burton,neutral,enemy,end,radarPos);
         Object *station=salvagePreviewSpawn("SovietRadioBuilding","salvage_radar_station",neutral,radarPos,burton);
+        if(!station)
+        {
+            // Preserve the objective on unexpected altered terrain.
+            radarPos={start.x+(end.x-start.x)*0.34f-160.0f,start.y+(end.y-start.y)*0.34f,0};
+            station=salvagePreviewSpawn("SovietRadioBuilding","salvage_radar_station",neutral,radarPos,burton);
+        }
+#if defined(_WIN32)
+        if(std::getenv("GENERALS_SALVAGE_RADAR_LAYOUT_QA") && station)
+        {
+            AsciiString path=TheGlobalData->getPath_UserData();path.concat("radar-layout.tsv");
+            if(FILE *f=fopen(path.str(),"w"))
+            {
+                const Coord3D *p=station->getPosition();
+                fprintf(f,"northwest=%d x=%.1f y=%.1f map_width=%.1f map_height=%.1f spawn_x=%.1f spawn_y=%.1f\n",
+                    openSite?1:0,(double)p->x,(double)p->y,(double)w,(double)h,(double)start.x,(double)start.y);
+                fclose(f);
+            }
+        }
+#endif
         if(station)
         {
             radarPos=*station->getPosition();
             static const char *types[]={"AmericaInfantryRanger","AmericaInfantryRanger","AmericaInfantryMissileDefender","AmericaInfantryPathfinder"};
-            static const Real offsets[][2]={{-105,0},{105,0},{0,105},{0,-105}};
+            static const Real offsets[][2]={{-125,0},{125,0},{0,125},{0,-125}};
             for(Int i=0;i<4;++i)
             {
                 Coord3D post=radarPos;post.x+=offsets[i][0];post.y+=offsets[i][1];
@@ -4831,6 +4906,40 @@ bool operationSalvageCanRevive(const Object *actor, const Object *target)
 		(owner == target->getControllingPlayer() || owner->getRelationship(target->getTeam()) == ALLIES);
 }
 
+// Remember the active interaction before body damage can knock the actor
+// down or cause its native AI to abandon the goal.
+ObjectID operationSalvageDamagedActionTarget(Object *actor)
+{
+    if(!actor || !actor->isKindOf(KINDOF_HERO) ||
+       !operationSalvageOpeningEnabled() || !operationSalvageParticipant(actor->getControllingPlayer()))
+        return INVALID_ID;
+    AIUpdateInterface *ai=actor->getAI();
+    if(!ai || ai->getCurrentStateID()!=AI_ENTER)return INVALID_ID;
+    Object *goal=ai->getGoalObject();
+    if(goal && ((operationSalvageCaptureTarget(goal) && goal->getDisabledUntil(DISABLED_SCRIPT_DISABLED)) ||
+        (operationSalvageHeroDowned(goal) && goal->getDisabledUntil(DISABLED_PARALYZED))))
+        return goal->getID();
+    return INVALID_ID;
+}
+
+void operationSalvageCancelDamagedAction(ObjectID targetID)
+{
+    Object *target=TheGameLogic->findObjectByID(targetID);
+    if(!target)return;
+    if(operationSalvageHeroDowned(target))target->clearDisabled(DISABLED_PARALYZED);
+    else if(operationSalvageCaptureTarget(target))target->clearDisabled(DISABLED_SCRIPT_DISABLED);
+    else return;
+    // A shared timer must not silently resume via another pending helper.
+    // All actors working on this target must explicitly issue the order again.
+    for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
+    {
+        AIUpdateInterface *ai=hero->getAI();
+        if(hero->isKindOf(KINDOF_HERO) && operationSalvageParticipant(hero->getControllingPlayer()) &&
+           ai && ai->getCurrentStateID()==AI_ENTER && ai->getGoalObject()==target)
+            ai->aiIdle(CMD_FROM_SCRIPT);
+    }
+}
+
 static void operationSalvageDownedVisual(Object *hero)
 {
 	// DYING is a render condition only: never invoke a real death state,
@@ -4870,9 +4979,8 @@ static void operationSalvageReviveTick()
 			AIUpdateInterface *ai = hero->getAI();
 			if (!ai || ai->isMoving() || ai->getCurrentStateID() != AI_ENTER || ai->getGoalObject() != down)
 				continue;
-			const UnsignedInt *damage = hero->getBodyModule()->getLastDamageTimestamp();
-			if (damage && *damage <= frame && frame - *damage <= 1)
-				continue;
+            // Hostile hits cancel the order at the actual damage event,
+            // not through a timestamp that can automatically restart it.
 			const Real dx = hero->getPosition()->x - down->getPosition()->x;
 			const Real dy = hero->getPosition()->y - down->getPosition()->y;
 			if (dx*dx + dy*dy <= 40.0f*40.0f && (!helper || hero->getID() < helper->getID()))
@@ -4888,14 +4996,14 @@ static void operationSalvageReviveTick()
 				down->clearDisabled(DISABLED_PARALYZED);
 			continue;
 		}
+        // Refresh a short serialized detection deadline, so cancellation
+        // doesn't leave either hero exposed for the entire unused revive time.
+        if (StealthUpdate *stealth = helper->getStealth())
+            stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND + stealth->getStealthDelay());
+        if (StealthUpdate *stealth = down->getStealth())
+            stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND + stealth->getStealthDelay());
 		if (!deadline)
 		{
-			// Native detection deadlines are serialized, so both rescuer and
-			// casualty stay exposed through the full revive and normal stealth delay.
-			if (StealthUpdate *stealth = helper->getStealth())
-				stealth->markAsDetected(10*LOGICFRAMES_PER_SECOND + stealth->getStealthDelay());
-			if (StealthUpdate *stealth = down->getStealth())
-				stealth->markAsDetected(10*LOGICFRAMES_PER_SECOND + stealth->getStealthDelay());
 			down->setDisabledUntil(DISABLED_PARALYZED, frame + 10*LOGICFRAMES_PER_SECOND + 1);
 			continue;
 		}

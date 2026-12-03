@@ -40,6 +40,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameLogic/Module/ContainModule.h"
 #include "GameLogic/Module/OpenContain.h"
 #include "GameLogic/Module/SpecialPowerModule.h"
+#include "GameLogic/Module/SpecialAbilityUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/PartitionManager.h"
 #include <cmath>
@@ -3591,6 +3592,90 @@ static void privateSalvageRadarProof()
         checkpointTrace(allRadar(false)?"SALVAGE_RADAR_DESTROYED_PASS":"SALVAGE_RADAR_FAIL destruction");
 }
 
+static void privateSalvageInterruptProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_CREW_TEST",nullptr,0) ||
+       !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
+    const unsigned frame=TheGameLogic->getFrame();
+    if(frame!=52 && frame!=1055 && frame!=1515)return;
+    static unsigned lastFrame=0;
+    if(frame==lastFrame)return;
+    lastFrame=frame;
+
+    Object *heroes[3]={};int count=0;
+    Object *station=nullptr,*enemy=nullptr,*lotus=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(o->isDestroyed() || o->isEffectivelyDead())continue;
+        if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()) && count<3)
+        {
+            heroes[count++]=o;
+            if(o->getName().startsWithNoCase("salvage_hero_lotus"))lotus=o;
+        }
+        if(o->getName().compareNoCase("salvage_radar_station")==0)station=o;
+        if(!enemy && o->isKindOf(KINDOF_INFANTRY) && !o->isKindOf(KINDOF_HERO) &&
+           !o->isKindOf(KINDOF_IMMUNE_TO_CAPTURE) && o->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER)enemy=o;
+    }
+    if(count<2 || !enemy){checkpointTrace("SALVAGE_INTERRUPT_FAIL fixture");return;}
+    auto hit=[](Object *actor,Object *source)
+    {
+        DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
+        dmg.in.m_sourceID=source->getID();dmg.in.m_sourcePlayerMask=source->getControllingPlayer()->getPlayerMask();
+        dmg.in.m_amount=1.0f;actor->attemptDamage(&dmg);
+        return dmg.out.m_actualDamageDealt>0;
+    };
+    auto pending=[](Object *hero,Object *target)
+    {
+        return hero->getAI()->getCurrentStateID()==AI_ENTER && hero->getAI()->getGoalObject()==target;
+    };
+    if(frame==52)
+    {
+        if(!station || !operationSalvageCaptureTarget(station)){checkpointTrace("SALVAGE_INTERRUPT_FAIL station");return;}
+        Object *hero=heroes[0];Coord3D original=*hero->getPosition(),pos=*station->getPosition();
+        pos.x+=75;hero->setPosition(&pos);
+        hero->getAI()->aiEnter(station,CMD_FROM_SCRIPT);
+        station->setDisabledUntil(DISABLED_SCRIPT_DISABLED,frame+301);
+        const bool started=pending(hero,station);
+        const bool allyHit=hit(hero,heroes[1]);
+        const bool allyKept=pending(hero,station) && station->getDisabledUntil(DISABLED_SCRIPT_DISABLED);
+        const bool hostile=hit(hero,enemy);
+        const bool cancelled=!pending(hero,station) && !station->getDisabledUntil(DISABLED_SCRIPT_DISABLED);
+        hero->getAI()->aiIdle(CMD_FROM_SCRIPT);station->clearDisabled(DISABLED_SCRIPT_DISABLED);hero->setPosition(&original);
+        hero->attemptHealing(2.0f,hero);
+        checkpointTrace(started && allyHit && allyKept && hostile && cancelled?"SALVAGE_INTERRUPT_CAPTURE_PASS":"SALVAGE_INTERRUPT_FAIL capture");
+    }
+    else if(frame==1055)
+    {
+        if(!lotus)return; // two-player rosters need not include Lotus
+        auto *power=lotus->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+        auto *ability=lotus->findSpecialAbilityUpdate(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+        Coord3D original=*enemy->getPosition(),pos=*lotus->getPosition();pos.x+=25;
+        enemy->setPosition(&pos);enemy->getAI()->aiIdle(CMD_FROM_SCRIPT);
+        if(power && ability && TheActionManager->canCaptureBuilding(lotus,enemy,CMD_FROM_SCRIPT))
+            lotus->doSpecialPowerAtObject(power->getSpecialPowerTemplate(),enemy,0);
+        const bool started=ability && ability->isActive();
+        const bool hostile=hit(lotus,enemy);
+        const bool cancelled=ability && !ability->isActive() && enemy->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER;
+        enemy->setPosition(&original);lotus->attemptHealing(1.0f,lotus);
+        checkpointTrace(started && hostile && cancelled?"SALVAGE_INTERRUPT_LOTUS_PASS":"SALVAGE_INTERRUPT_FAIL lotus");
+    }
+    else
+    {
+        Object *down=heroes[0],*hero=heroes[1];
+        DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
+        dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000;dmg.in.m_kill=TRUE;down->attemptDamage(&dmg);
+        Coord3D pos=*down->getPosition();pos.x+=15;hero->setPosition(&pos);
+        hero->getAI()->aiEnter(down,CMD_FROM_SCRIPT);
+        down->setDisabledUntil(DISABLED_PARALYZED,frame+301);
+        const bool started=pending(hero,down);
+        const bool hostile=hit(hero,enemy);
+        const bool cancelled=!pending(hero,down) && !down->getDisabledUntil(DISABLED_PARALYZED) &&
+            down->isDisabledByType(DISABLED_SCRIPT_DISABLED);
+        checkpointTrace(started && hostile && cancelled?"SALVAGE_INTERRUPT_REVIVE_PASS":"SALVAGE_INTERRUPT_FAIL revive");
+    }
+}
+
 static void privateSalvageCrewProof()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
@@ -5590,14 +5675,31 @@ static void runPrivateLanGuiSmoke()
                 testWrite("gui-auto-key-opt-in.txt",optOut?"OPTED_OUT":"OPTED_IN_NO_KEY");
             }
             if(testSlot==0){
+                if(GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)){
+                    extern bool privateLanLobbyOptedIn();
+                    auto *ai=game->getLANSlot(3);
+                    int factionIndex=ai->getPlayerTemplate();
+                    const PlayerTemplate *pt=factionIndex>=0?ThePlayerTemplateStore->getNthPlayerTemplate(factionIndex):nullptr;
+                    bool valid=game->getMap().endsWithNoCase("MD_USA05.map") &&
+                        game->getStartingCash().countMoney()==0 &&
+                        game->getSuperweaponRestriction()==SUPERWEAPON_RESTRICTION_NONE &&
+                        game->getCameraHeight()==700 && privateLanLobbyOptedIn() &&
+                        ai->getState()==SLOT_BRUTAL_AI && ai->getTeamNumber()==1 &&
+                        pt && pt->getName().compareNoCase("FactionAmerica")==0;
+                    for(int n=0;n<3;++n){
+                        auto *slot=game->getLANSlot(n);
+                        valid=valid && (slot->isHuman()?slot->getTeamNumber()==0:slot->getState()==SLOT_OPEN);
+                    }
+                    for(int n=4;n<MAX_SLOTS;++n)valid=valid && game->getLANSlot(n)->getState()==SLOT_CLOSED;
+                    if(!valid){testWrite("gui-live-setup-error.txt","SALVAGE_FIXED_LOBBY_INVALID");stage=7;return;}
+                    testWrite("salvage-fixed-lobby.txt","SALVAGE_FIXED_LOBBY_PASS");
+                }else{
                 for(int n=1;n<testCount;++n)if(!game->getLANSlot(n)->isHuman())game->getLANSlot(n)->setState(SLOT_OPEN);
                 char aiText[16]={};GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS",aiText,sizeof(aiText));
                 const int aiCount=atoi(aiText);
                 if(aiCount<0 || testCount+aiCount>MAX_SLOTS){testWrite("gui-live-setup-error.txt","INVALID_TEST_AI_COUNT");stage=7;return;}
                 for(int n=testCount;n<testCount+aiCount;++n)game->getLANSlot(n)->setState(SLOT_BRUTAL_AI);
-                if(GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0))
-                    game->setMap(AsciiString("Maps\\MD_USA05\\MD_USA05.map"));
-                else if (GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0))
+                if (GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0))
                 {
                     AsciiString path=TheMapCache->getUserMapDir();
                     path.concat("\\operation_salvage\\operation_salvage.map");
@@ -5608,6 +5710,7 @@ static void runPrivateLanGuiSmoke()
                 {
                     for (int n=0; n<testCount; ++n) game->getLANSlot(n)->setTeamNumber(0);
                     for (int n=testCount; n<testCount+aiCount; ++n) game->getLANSlot(n)->setTeamNumber(1);
+                }
                 }
                 if(guiPlay){
                     AsciiString mapKey=game->getMap();
@@ -5714,7 +5817,12 @@ static void runPrivateLanGuiSmoke()
                     auto *slot=game->getLANSlot(n);
                     if (!slot->isOccupied()) continue;
                     const int team=slot->isHuman()?0:1;
-                    if(slot->getTeamNumber()!=team){slot->setTeamNumber(team);changed=true;}
+                    if(slot->getTeamNumber()!=team){
+                        if(GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)){
+                            testWrite("gui-live-setup-error.txt","SALVAGE_TEAM_ASSIGNMENT_FAILED");stage=7;return;
+                        }
+                        slot->setTeamNumber(team);changed=true;
+                    }
                     if ((GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0) || GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)) && slot->getStartPos()!=n)
                     {slot->setStartPos(n);changed=true;}
                     const char *faction = slot->isHuman()
@@ -5834,7 +5942,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageRadarProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

@@ -8,15 +8,16 @@ Use the same test ZIP and matching game version/data on every PC.
 
 1. Extract the entire ZIP to a permanent folder.
 2. Double-click Play-Operation-Salvage.cmd. Choose your installed Zero Hour
-   folder if not automatically found. It launches fullscreen and makes a
+   folder if not automatically found. It launches borderless fullscreen and makes a
    separate settings profile; the original installation is not modified.
 3. Connect all computers to the same LAN (or a suitable LAN VPN).
-4. Choose Multiplayer > Network. One player creates the game and chooses
-   Operation Salvage - USA 5 (1-3 heroes).
+4. Choose Multiplayer > Network. One player creates the game; USA 5,
+   three human slots (including the host), and a Brutal USA enemy
+   are configured automatically.
 5. Each of 1-3 human players selects ONE different hero: Burton, Lotus,
-   or Jarmen Kell. Put all humans on the same team (e.g. Team 1).
-6. Add exactly ONE Brutal AI, select Enemy USA, put it on a different
-   team (e.g. Team 2). Close any unused slots. Accept and start.
+   or Jarmen Kell. Human and enemy teams are assigned automatically.
+6. Accept and start. Starting cash is zero, superweapons are disabled,
+   mismatch re-sync is enabled and the view height is 700 automatically.
    The host rejects duplicate heroes or an invalid roster.
 7. WASD pans the camera; legacy WASD hotkeys use Ctrl+Alt+WASD.
    Right-click a neutral capturable tech building to claim it with any
@@ -34,8 +35,10 @@ Use the same test ZIP and matching game version/data on every PC.
    countdown; the explosives retain their usual fuse.
    Revive a downed teammate with the existing 10-second action (progress bar,
    no numerical counter). Both heroes are exposed during the revive.
+   Enemy damage cancels reviving, capturing and Lotus recruitment; progress
+   resets, and a player must give a fresh order.
    Garrison alerts, escorts, and base snipers make this a tougher test.
-   Your minimap starts offline. Locate the guarded Radar Station,
+   Your minimap starts offline. Locate the guarded Radar Station in the northwest,
    clear its USA detachment and right-click the station with any hero.
    All players gain radar together; defending the station keeps it online.
    Losing or destroying it switches radar off. Other radar producers do

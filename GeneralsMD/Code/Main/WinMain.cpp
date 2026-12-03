@@ -711,6 +711,9 @@ LRESULT CALLBACK WndProc( HWND hWnd, UINT message,
 static Bool initializeAppWindows( HINSTANCE hInstance, Int nCmdShow, Bool runWindowed )
 {
 	DWORD windowStyle;
+    // A local presentation option: use the windowed graphics device, but
+    // without decorations at the full desktop resolution. No display mode switch.
+    const bool borderless = runWindowed && GetEnvironmentVariableA("GENERALS_SALVAGE_BORDERLESS",nullptr,0);
 	Int startWidth = DEFAULT_DISPLAY_WIDTH,
 			startHeight = DEFAULT_DISPLAY_HEIGHT;
 
@@ -725,10 +728,16 @@ static Bool initializeAppWindows( HINSTANCE hInstance, Int nCmdShow, Bool runWin
 
    // Create our main window
 	windowStyle =  WS_POPUP|WS_VISIBLE;
-	if (runWindowed)
+	if (runWindowed && !borderless)
 		windowStyle |= WS_MINIMIZEBOX | WS_SYSMENU | WS_DLGFRAME | WS_CAPTION;
-	else
+	else if (!runWindowed)
 		windowStyle |= WS_EX_TOPMOST | WS_SYSMENU;
+
+    if (borderless)
+    {
+        startWidth = GetSystemMetrics(SM_CXSCREEN);
+        startHeight = GetSystemMetrics(SM_CYSCREEN);
+    }
 
 	RECT rect;
 	rect.left = 0;
@@ -736,7 +745,7 @@ static Bool initializeAppWindows( HINSTANCE hInstance, Int nCmdShow, Bool runWin
 	rect.right = startWidth;
 	rect.bottom = startHeight;
 	AdjustWindowRect (&rect, windowStyle, FALSE);
-	if (runWindowed) {
+	if (runWindowed && !borderless) {
 		// Makes the normal debug 800x600 window center in the screen.
 		startWidth = DEFAULT_DISPLAY_WIDTH;
 		startHeight= DEFAULT_DISPLAY_HEIGHT;

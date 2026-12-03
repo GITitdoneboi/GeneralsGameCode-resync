@@ -78,7 +78,11 @@ Get-ChildItem Env:|Where-Object {$_.Name -like 'GENERALS_RESYNC_TEST_*' -or $_.N
 $env:GENERALS_GFX='vulkan'
 $env:GENERALS_SALVAGE_LAN_PREVIEW='1'
 $env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
-$mode=if($Windowed){'-win'}else{'-fullscreen'}
+# The windowed graphics device avoids exclusive fullscreen mode changes.
+# WinMain removes the decorations for the default launch, but -Windowed
+# remains available for a conventional desktop window.
+if(!$Windowed){$env:GENERALS_SALVAGE_BORDERLESS='1'}
+$mode='-win'
 $exe=Join-Path $PSScriptRoot 'generalszh-salvage-lan.exe'
 $arguments="$mode -nologo -noshellmap -useCwd"
 # Keep the launcher alive while the match runs. An unverified partial restore

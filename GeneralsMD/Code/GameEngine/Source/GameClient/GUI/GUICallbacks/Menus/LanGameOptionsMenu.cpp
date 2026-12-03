@@ -154,6 +154,15 @@ extern bool privateLanLobbyHostRequiresOptIn();
 extern bool applyPrivateLanSessionCode(const char *code);
 extern void privateLanLobbyCompatibilityReset();
 
+static bool fixedSalvageLobby()
+{
+    const LANGameInfo *game=TheLAN?TheLAN->GetMyGame():nullptr;
+    return GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0) &&
+        game && game->getMap().endsWithNoCase("MD_USA05.map");
+}
+static bool salvageLobbyStarting=false;
+static bool applyingSalvageLobby=false;
+
 static void updateCheckpointControl(){
     if(!buttonCheckpoint || !TheLAN)return;
     const bool host=TheLAN->AmIHost();
@@ -333,6 +342,7 @@ static void createCameraHeightDropdown()
 static void toggleResyncControls()
 {
     if(!checkboxResync||!TheLAN||updatingResyncCheckbox)return;
+    if(fixedSalvageLobby()){updateResyncControls();return;}
     const bool before=privateLanLobbyOptedIn();
     const bool enabled=GadgetCheckBoxIsChecked(checkboxResync)!=FALSE;
     if(!privateLanLobbySetOptIn(enabled)){
@@ -378,6 +388,7 @@ static void selectCheckpointControl(){
 }
 static bool commitResyncControls()
 {
+    if(fixedSalvageLobby() && !privateLanLobbyOptedIn())return false;
     return (!resyncEnabled || privateLanLobbyOptedIn()) && privateLanLobbyCanAccept();
 }
 
@@ -425,6 +436,86 @@ static GameWindow *comboBoxTeam[MAX_SLOTS] = {0};
 //static GameWindow *buttonStartPosition[MAX_SLOTS] = {0};
 //
 static GameWindow *buttonMapStartPosition[MAX_SLOTS] = {0};
+
+// Host owns all of the fixed rules; guests choose only a hero and colour.
+static bool configureSalvageLobby()
+{
+    if(!fixedSalvageLobby() || salvageLobbyStarting || applyingSalvageLobby)return false;
+    LANGameInfo *game=TheLAN->GetMyGame();
+    if(!game || game->isGameInProgress())return false;
+    applyingSalvageLobby=true;
+    bool changed=false;
+    if(!privateLanLobbyOptedIn() && privateLanLobbySetOptIn(true))
+        changed=game->amIHost();
+    if(game->amIHost())
+    {
+        Int usa=-1;
+        for(Int i=0;i<ThePlayerTemplateStore->getPlayerTemplateCount();++i)
+        {
+            const PlayerTemplate *pt=ThePlayerTemplateStore->getNthPlayerTemplate(i);
+            if(pt && pt->getName().compareNoCase("FactionAmerica")==0){usa=i;break;}
+        }
+        for(Int n=0;n<MAX_SLOTS;++n)
+        {
+            LANGameSlot *slot=game->getLANSlot(n);
+            if(!slot)continue;
+            if(slot->isHuman())
+            {
+                if(n<3 && slot->getTeamNumber()!=0){slot->setTeamNumber(0);changed=true;}
+                if(n<3 && slot->getStartPos()!=n){slot->setStartPos(n);changed=true;}
+                continue;
+            }
+            const SlotState desired=n<3?SLOT_OPEN:n==3?SLOT_BRUTAL_AI:SLOT_CLOSED;
+            if(slot->getState()!=desired){slot->setState(desired);changed=true;}
+            if(n==3)
+            {
+                if(usa>=0 && slot->getPlayerTemplate()!=usa){slot->setPlayerTemplate(usa);changed=true;}
+                if(slot->getTeamNumber()!=1){slot->setTeamNumber(1);changed=true;}
+                if(slot->getStartPos()!=n){slot->setStartPos(n);changed=true;}
+            }
+        }
+        if(game->getStartingCash().countMoney()!=0)
+        {
+            Money cash;cash.setStartingCash(0);game->setStartingCash(cash);changed=true;
+        }
+        if(game->getSuperweaponRestriction()!=SUPERWEAPON_RESTRICTION_NONE)
+        {game->setSuperweaponRestriction(SUPERWEAPON_RESTRICTION_NONE);changed=true;}
+        if(game->getCameraHeight()!=700){game->setCameraHeight(700);changed=true;}
+        if(changed)game->resetAccepted();
+    }
+    updateResyncControls();
+    applyingSalvageLobby=false;
+    return changed;
+}
+
+static void lockSalvageLobbyControls()
+{
+    if(!fixedSalvageLobby())return;
+    if(comboBoxStartingCash){comboBoxStartingCash->winHide(TRUE);comboBoxStartingCash->winEnable(FALSE);}
+    if(checkboxLimitSuperweapons){checkboxLimitSuperweapons->winHide(TRUE);checkboxLimitSuperweapons->winEnable(FALSE);}
+    if(superweaponDropdown)superweaponDropdown->winEnable(FALSE);
+    if(cameraHeightDropdown)cameraHeightDropdown->winEnable(FALSE);
+    if(checkboxResync)checkboxResync->winEnable(FALSE);
+    if(buttonSelectMap)buttonSelectMap->winEnable(FALSE);
+    for(Int n=0;n<MAX_SLOTS;++n)
+    {
+        if(comboBoxTeam[n]){comboBoxTeam[n]->winHide(TRUE);comboBoxTeam[n]->winEnable(FALSE);}
+        if(comboBoxPlayer[n])comboBoxPlayer[n]->winEnable(FALSE);
+        if(buttonMapStartPosition[n])buttonMapStartPosition[n]->winEnable(FALSE);
+        if(n>=3)
+        {
+            if(comboBoxPlayerTemplate[n])comboBoxPlayerTemplate[n]->winEnable(FALSE);
+            if(comboBoxColor[n])comboBoxColor[n]->winEnable(FALSE);
+        }
+        if(n>=4)
+        {
+            if(comboBoxPlayer[n])comboBoxPlayer[n]->winHide(TRUE);
+            if(comboBoxPlayerTemplate[n])comboBoxPlayerTemplate[n]->winHide(TRUE);
+            if(comboBoxColor[n])comboBoxColor[n]->winHide(TRUE);
+            if(buttonAccept[n])buttonAccept[n]->winHide(TRUE);
+        }
+    }
+}
 
 //external declarations of the Gadgets the callbacks can use
 GameWindow *listboxChatWindowLanGame = nullptr;
@@ -515,6 +606,15 @@ void StartPressed()
 	{
 		return;
 	}
+    if(fixedSalvageLobby())
+    {
+        if(configureSalvageLobby())
+        {
+            TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+            lanUpdateSlotList();return;
+        }
+        if(!privateLanLobbyOptedIn())return;
+    }
 	myGame->getLANSlot(0)->setAccept(); // cause we are, of course!
 
 	int i;
@@ -655,20 +755,23 @@ void StartPressed()
 				if(slot->isHuman())
 				{
 					++humans;if(humanTeam==-2)humanTeam=slot->getTeamNumber();
-					if(hero<0 || heroes[hero] || humanTeam<0 || slot->getTeamNumber()!=humanTeam)valid=false;
+					if(hero<0 || heroes[hero] || humanTeam<0 || slot->getTeamNumber()!=humanTeam ||
+                        (fixedSalvageLobby() && (n>=3 || slot->getTeamNumber()!=0)))valid=false;
 					if(hero>=0)heroes[hero]=true;
 				}
 				else if(slot->isAI())
-				{++ais;aiTeam=slot->getTeamNumber();if(hero!=0 || slot->getState()!=SLOT_BRUTAL_AI)valid=false;}
+				{++ais;aiTeam=slot->getTeamNumber();if(hero!=0 || slot->getState()!=SLOT_BRUTAL_AI ||
+                    (fixedSalvageLobby() && (n!=3 || aiTeam!=1)))valid=false;}
 			}
 			if(!valid || humans<1 || humans>3 || ais!=1 || aiTeam<0 || humanTeam==aiTeam)
 			{
-				GadgetListBoxAddEntryText(listboxChatWindowLanGame,UnicodeString(L"Salvage: choose 1-3 DIFFERENT heroes on one team, and one Brutal Enemy USA on another team."),chatSystemColor,-1,0);
+				GadgetListBoxAddEntryText(listboxChatWindowLanGame,UnicodeString(L"Salvage: each player must choose a DIFFERENT hero. Teams and the opponent are automatic."),chatSystemColor,-1,0);
 				return;
 			}
 		}
         extern bool privateLanLobbyStartCheck();
         if(!privateLanLobbyStartCheck())return;
+        if(fixedSalvageLobby())salvageLobbyStarting=true;
 		for( i = 0; i < MAX_SLOTS; i++ )
 		{
 			LANGameSlot *slot = myGame->getLANSlot(i);
@@ -700,7 +803,8 @@ void StartPressed()
 void LANEnableStartButton(Bool enabled)
 {
 	buttonStart->winEnable(enabled);
-	buttonSelectMap->winEnable(enabled);
+	buttonSelectMap->winEnable(enabled && !fixedSalvageLobby());
+    if(enabled)salvageLobbyStarting=false;
 }
 
 static void handleColorSelection(int index)
@@ -763,6 +867,7 @@ static void handleColorSelection(int index)
 
 static void handlePlayerTemplateSelection(int index)
 {
+    if(fixedSalvageLobby() && index>=3)return;
 	GameWindow *combo = comboBoxPlayerTemplate[index];
 	Int playerTemplate, selIndex;
 	GadgetComboBoxGetSelectedPos(combo, &selIndex);
@@ -887,6 +992,7 @@ static void handleStartPositionSelection(Int player, int startPos)
 
 static void handleTeamSelection(int index)
 {
+    if(fixedSalvageLobby())return;
 	GameWindow *combo = comboBoxTeam[index];
 	Int team, selIndex;
 	GadgetComboBoxGetSelectedPos(combo, &selIndex);
@@ -927,6 +1033,7 @@ static void handleTeamSelection(int index)
 
 static void handleStartingCashSelection()
 {
+    if(fixedSalvageLobby())return;
   LANGameInfo *myGame = TheLAN->GetMyGame();
 
   if (myGame)
@@ -953,6 +1060,7 @@ static void handleStartingCashSelection()
 
 static void handleLimitSuperweaponsClick()
 {
+    if(fixedSalvageLobby())return;
   LANGameInfo *myGame = TheLAN->GetMyGame();
 
   if (myGame)
@@ -983,13 +1091,21 @@ static void handleLimitSuperweaponsClick()
 
 void lanUpdateSlotList()
 {
-	if(!AreSlotListUpdatesEnabled() || s_isIniting)
+	if(!AreSlotListUpdatesEnabled() || s_isIniting || applyingSalvageLobby)
 		return;
+    const bool fixedChanged=configureSalvageLobby();
+    if(fixedSalvageLobby() && TheLAN->GetMyGame()->getSlot(3)->isAI() && comboBoxPlayerTemplate[3])
+    {
+        if(GadgetComboBoxGetLength(comboBoxPlayerTemplate[3])!=2)
+            PopulatePlayerTemplateComboBox(3,comboBoxPlayerTemplate,TheLAN->GetMyGame(),FALSE);
+    }
 	UpdateSlotList( TheLAN->GetMyGame(), comboBoxPlayer, comboBoxColor,
 		comboBoxPlayerTemplate, comboBoxTeam, buttonAccept, buttonStart, buttonMapStartPosition);
 
 	updateMapStartSpots(TheLAN->GetMyGame(), buttonMapStartPosition);
-    if(buttonStart && !privateLanLobbyCanAccept())buttonStart->winEnable(FALSE);
+    lockSalvageLobbyControls();
+    if(buttonStart && (!privateLanLobbyCanAccept() || (fixedSalvageLobby() && !privateLanLobbyOptedIn())))buttonStart->winEnable(FALSE);
+    if(fixedChanged)TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1161,6 +1277,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		return;
 	}
 	s_isIniting = TRUE;
+    salvageLobbyStarting=false;applyingSalvageLobby=false;
 
 	LANbuttonPushed = false;
 	LANisShuttingDown = false;
@@ -1189,11 +1306,12 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		slot->setColor( pref.getPreferredColor() );
 		slot->setPlayerTemplate( pref.getPreferredFaction() );
 		slot->setNATBehavior(FirewallHelperClass::FIREWALL_TYPE_SIMPLE);
-		game->setMap( pref.getPreferredMap() );
+		game->setMap( GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0) ?
+            AsciiString("Maps\\MD_USA05\\MD_USA05.map") : pref.getPreferredMap() );
     game->setStartingCash( pref.getStartingCash() );
     game->setSuperweaponRestriction( pref.getSuperweaponLimit() );
     game->setCameraHeight(getLocalCameraHeight());
-		AsciiString lowerMap = pref.getPreferredMap();
+		AsciiString lowerMap = game->getMap();
 		lowerMap.toLower();
 		std::map<AsciiString, MapMetaData>::iterator it = TheMapCache->find(lowerMap);
 		if (it != TheMapCache->end())
@@ -1252,6 +1370,8 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	TheWindowManager->winSetFocus( parentLanGameOptions );
 
 	s_isIniting = FALSE;
+    configureSalvageLobby();
+    updateGameOptions();
 
 	if (TheLAN->AmIHost())
 	{
@@ -1330,7 +1450,8 @@ void updateGameOptions()
       }
     }
 
-    DEBUG_ASSERTCRASH( index < itemCount, ("Could not find new starting cash amount %d in list", theGame->getStartingCash().countMoney() ) );
+    DEBUG_ASSERTCRASH( fixedSalvageLobby() || index < itemCount, ("Could not find new starting cash amount %d in list", theGame->getStartingCash().countMoney() ) );
+    lockSalvageLobbyControls();
 	}
 }
 
@@ -1513,7 +1634,7 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 
         if (controlID == cameraHeightDropdownID && cameraHeightDropdown)
         {
-          if (!updatingCameraHeightDropdown && !s_isIniting && myGame && myGame->amIHost())
+          if (!fixedSalvageLobby() && !updatingCameraHeightDropdown && !s_isIniting && myGame && myGame->amIHost())
           {
             Int choice=-1;
             GadgetComboBoxGetSelectedPos(cameraHeightDropdown,&choice);
@@ -1528,7 +1649,7 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
         }
         else if (controlID == superweaponDropdownID && superweaponDropdown)
         {
-          if (!updatingSuperweaponDropdown && !s_isIniting && myGame && myGame->amIHost())
+          if (!fixedSalvageLobby() && !updatingSuperweaponDropdown && !s_isIniting && myGame && myGame->amIHost())
           {
             Int choice=-1;
             GadgetComboBoxGetSelectedPos(superweaponDropdown,&choice);
@@ -1568,7 +1689,7 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 					  else if( controlID == comboBoxPlayerID[i] && myGame->amIHost() )
 					  {
 						  // We don't have anything that'll happen if we click on ourselves
-						  if(i == myGame->getLocalSlotNum())
+						  if(fixedSalvageLobby() || i == myGame->getLocalSlotNum())
 						   break;
 						  // Get
 						  Int pos = -1;
@@ -1648,6 +1769,7 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				else if(controlID==buttonCheckpointID){selectCheckpointControl();return MSG_HANDLED;}
                 else if ( controlID == buttonSelectMapID )
 				{
+                    if(fixedSalvageLobby())return MSG_HANDLED;
 					//buttonBack->winEnable( false );
 
 					mapSelectLayout = TheWindowManager->winCreateLayout( "Menus/LanMapSelectMenu.wnd" );
@@ -1685,6 +1807,7 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 					{
 						if (controlID == buttonMapStartPositionID[i])
 						{
+                            if(fixedSalvageLobby())return MSG_HANDLED;
 							LANGameInfo *game = TheLAN->GetMyGame();
 							Int playerIdxInPos = -1;
 							for (Int j=0; j<MAX_SLOTS; ++j)

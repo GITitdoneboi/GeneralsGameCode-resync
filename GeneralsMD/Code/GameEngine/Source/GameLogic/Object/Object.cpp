@@ -1895,11 +1895,42 @@ ObjectShroudStatus Object::getShroudedStatus(Int playerIndex) const
 //-------------------------------------------------------------------------------------------------
 /** Something is attempting to damage this object */
 //-------------------------------------------------------------------------------------------------
+extern ObjectID operationSalvageDamagedActionTarget(Object *actor);
+extern void operationSalvageCancelDamagedAction(ObjectID targetID);
 void Object::attemptDamage( DamageInfo *damageInfo )
 {
+    // Use actual inflicted damage and the source relationship, including
+    // projectile sources whose original unit may already be gone.
+    const bool salvageHero=isKindOf(KINDOF_HERO) && operationSalvageOpeningEnabled() &&
+        operationSalvageParticipant(getControllingPlayer());
+    const ObjectID actionTarget=salvageHero?operationSalvageDamagedActionTarget(this):INVALID_ID;
 	BodyModuleInterface* body = getBodyModule();
 	if (body)
 		body->attemptDamage( damageInfo );
+
+    if(salvageHero && damageInfo->out.m_actualDamageDealt>0.0f &&
+       damageInfo->in.m_damageType!=DAMAGE_HEALING && damageInfo->in.m_damageType!=DAMAGE_PENALTY)
+    {
+        bool hostile=false;
+        const Player *owner=getControllingPlayer();
+        Object *source=TheGameLogic->findObjectByID(damageInfo->in.m_sourceID);
+        if(source && owner && owner->getRelationship(source->getTeam())==ENEMIES)hostile=true;
+        if(!hostile && owner && ThePlayerList)
+            for(Int i=0;i<ThePlayerList->getPlayerCount();++i)
+            {
+                const Player *p=ThePlayerList->getNthPlayer(i);
+                if(p && (damageInfo->in.m_sourcePlayerMask & p->getPlayerMask()) &&
+                   owner->getRelationship(p->getDefaultTeam())==ENEMIES){hostile=true;break;}
+            }
+        if(hostile)
+        {
+            if(actionTarget!=INVALID_ID)operationSalvageCancelDamagedAction(actionTarget);
+            if(SpecialAbilityUpdate *capture=findSpecialAbilityUpdate(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING))
+                capture->interruptSalvageCapture();
+            if(SpecialAbilityUpdate *capture=findSpecialAbilityUpdate(SPECIAL_INFANTRY_CAPTURE_BUILDING))
+                capture->interruptSalvageCapture();
+        }
+    }
 
 	// Process any shockwave forces that might affect this object due to the incurred damage
 	if (damageInfo->in.m_shockWaveAmount > 0.0f && damageInfo->in.m_shockWaveRadius > 0.0f)

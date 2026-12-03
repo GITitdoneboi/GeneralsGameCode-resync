@@ -199,6 +199,9 @@ public:
 	UnsignedInt getSpecialObjectMax() const;
 	Object* findSpecialObjectWithProducerID( const Object *target );
 	SpecialPowerType getSpecialPowerType() const;
+    // Operation Salvage: abandon a pending capture, rather than allowing
+    // the ability to complete after a hostile hit.
+    void interruptSalvageCapture();
 
 protected:
 	void onExit( Bool cleanup );
