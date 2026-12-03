@@ -584,3 +584,68 @@ run-ahead orders are discarded (not replayed); this prototype is not
 yet a production reconnect protocol. In the 3-player test, rebase
 at frame 300 retained 301 identical continuation samples and 60
 distinct state signatures including movement issued after rebase.
+
+### Direct crash-rejoin prototype: stage 4 (autonomous authenticated rejoin)
+
+An original host and all original guests create authenticated TCP control
+channels after an opted-in real LAN lobby start. Mutual ECDSA P-256 proof
+binds original identities, match, rules, setup, roster, executable, slot,
+nonces and ephemeral ECDH exchange. The host rejects replacement of a
+still-connected slot and unverified identities. When one original control
+connection closes, a restarted original guest can request recovery.
+The original host waits for the old UDP simulation to stall and captures
+the live snapshot on the engine thread. It signs the snapshot digest,
+state and fresh epoch parameters; ECDH-derived per-channel masks protect
+the new random session key. All peers must independently verify state
+and complete the existing fresh-network prepare/ready/release barrier.
+No fixture control file, injected key, host restart, or replay is involved.
+The snapshot payload is integrity-checked, not fully encrypted; this is
+still an isolated trusted-LAN QA protocol, not an Internet service.
+
+Graphical Windows/Vulkan regression results (one PC, independent profile
+and loopback endpoint per peer; no installed-game replacement):
+- 20261203-133828-RejoinProof-bbec49d8: 3 peers, rejoin frame 403,
+  301/301 continuation samples, 47 distinct state signatures.
+- 20261203-134101-RejoinProof-81df9566: 4 peers, rejoin frame 499,
+  301/301 continuation samples, 74 distinct state signatures,
+  valid credential clone denied while original slot active.
+- 20261203-135036-RejoinProof-121950b1: 8 peers, rejoin frame 554,
+  301/301 continuation samples, 111 distinct state signatures,
+  valid live duplicate and bad identity proof denied.
+  Snapshot SHA256 EECE5334AECE9555421831B420926F7CF11051CDB4D793639E103CA9CD9BAFEF.
+  Continued gameplay included a normal unit move sent by the returned player.
+  All seven original watchers authenticated; host PID 20928 remained alive
+  and guest PID 22204 was replaced by PID 3624. Exit code 0.
+- The first two eight-player attempts failed preflight, before gameplay:
+  legacy LAN options shortened Compat0..Compat7 on guest peers. Actual
+  settings and slot occupancy matched. Setup digest domain v2 excludes
+  cosmetic names but retains cash, rules options and each occupied slot's
+  type, faction, team, color and start position. The signed identity roster
+  continues to bind slot ownership. Diagnostic setup fields are written
+  in isolated test profiles. The successful 8-player run retains the same
+  long-name fixture. Old setup-digest receipts are deliberately incompatible
+  with the new executable/domain.
+
+Reproduce with the same isolated binary/runtime arguments using
+scripts/test-private-lan-resume-preflight.ps1 -Mode RejoinProof -Players 8
+-ExerciseRejoinRelease -ExerciseRejoinMove -ExerciseAutoRejoin
+-TimeoutSeconds 180.
+
+Remaining production gates: user-driven ticket selection/reconnect menu,
+nonblocking connection and progress/cancel UI, network-drop detection
+beyond process close, authenticated reconnect grace/abort/kick handling,
+rearming after a successful rejoin, handling multiple missing guests,
+cross-machine testing, and a host-crash fallback. The current listener
+is QA-gated and permits one recovery per match. No release or installed
+game has been changed.
+
+Late-match regression: the automatic host listener no longer expires at
+180 seconds. It is cancelled with the match/lobby. Run
+20261203-135335-RejoinProof-efb139e1 (3 peers, -RejoinDelaySeconds 190)
+passed after the old listener expiry: crash/rejoin frame 6018,
+301/301 identical continuation frames, 68 distinct signatures and
+replacement unit movement. Snapshot SHA256
+AB47BCE7FAED460D4C790930EEB42689080F84066231EBBE1D90BB487416EA6B.
+The host retained PID 3576; replacement PID 21812. Exit code 0.
+The wall-clock wait takes place after the initial source-state comparison,
+rather than altering process clocks or the simulated frame counter.

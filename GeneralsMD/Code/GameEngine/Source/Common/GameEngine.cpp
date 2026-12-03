@@ -947,6 +947,8 @@ void GameEngine::reset()
 
 	if (deleteNetwork)
 	{
+		extern void privateLanCancelAutoRejoin();
+		privateLanCancelAutoRejoin();
 		DEBUG_ASSERTCRASH(TheNetwork, ("Deleting null TheNetwork!"));
 		delete TheNetwork;
 		TheNetwork = nullptr;

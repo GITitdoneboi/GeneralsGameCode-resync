@@ -8,12 +8,14 @@ param(
  [ValidateRange(60,300)][int]$TimeoutSeconds=120,
  [ValidateRange(1,18000)][int]$ExportFrame=90,
  [ValidateRange(0,6)][int]$AIPlayers=0,
+ [ValidateRange(0,600)][int]$RejoinDelaySeconds=0,
  [switch]$NativePicker,
  [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove, [switch]$ExerciseAutoRejoin
 )
 $ErrorActionPreference='Stop'
 if($ExerciseAutoRejoin -and !$ExerciseRejoinRelease){throw 'Automatic rejoin requires release verification'};if($ExerciseRejoinMove -and !$ExerciseRejoinRelease){throw 'Movement requires release fixture'};if($ExerciseRejoinRelease -and $Mode -ne 'RejoinProof'){throw 'Release fixture requires RejoinProof'}
 if($Players+$AIPlayers -gt 8){throw 'Maximum eight total armies'}
+if($RejoinDelaySeconds -and !$ExerciseAutoRejoin){throw 'Late reconnect delay requires automatic mode'}
 if($NativePicker -and $Mode -ne 'Picker'){throw 'NativePicker is only valid for Picker'}
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
 $Runtime=(Resolve-Path -LiteralPath $Runtime).Path
@@ -264,6 +266,14 @@ public static class ResumePickerNativeWindows {
       }
      }
      Write-Host "REJOIN_WATCHERS_PASS count=$($Players-1)"
+    }
+    if($RejoinDelaySeconds){
+     $delayTimer=[Diagnostics.Stopwatch]::StartNew()
+     while($delayTimer.Elapsed.TotalSeconds -lt $RejoinDelaySeconds){
+      if(@($procs|Where-Object {$_.HasExited}).Count){throw "Peer exited before delayed crash: $run"}
+      Start-Sleep -Seconds 1
+     }
+     Write-Host "REJOIN_LATE_MATCH_WAIT_PASS seconds=$RejoinDelaySeconds"
     }
     $last=$Players-1;$guest=$procs[$last];$oldPid=$guest.Id;$hostPid=$procs[0].Id
 

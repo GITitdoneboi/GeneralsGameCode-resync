@@ -218,8 +218,9 @@ struct AutoRejoinJob {
             listen(listener.value,MAX_SLOTS)){rejoinLog(log,"REJOIN_LISTENER_FAILED",0);status=-1;return;}
         rejoinLog(log,"REJOIN_PROBE_LISTENING",0);
         std::unique_ptr<AutoRejoinChannel> watchers[MAX_SLOTS];bool seen[MAX_SLOTS]={};
-        const DWORD started=GetTickCount();
-        while(!cancelled.load() && GetTickCount()-started<180000u){
+        // A crash may occur hours into a match. The listener is owned by the
+        // active match, and is cancelled on match/lobby teardown, not a clock.
+        while(!cancelled.load()){
             fd_set reads;FD_ZERO(&reads);FD_SET(listener.value,&reads);
             for(unsigned i=1;i<MAX_SLOTS;++i)if(watchers[i])FD_SET(watchers[i]->socket.value,&reads);
             timeval wait={0,100000};int selected=select(0,&reads,nullptr,nullptr,&wait);if(selected<0)break;if(!selected)continue;

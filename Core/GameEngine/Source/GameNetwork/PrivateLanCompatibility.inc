@@ -182,7 +182,10 @@ static std::string compatDigestHex(const CompatDigest &digest) {
 static bool compatSetupDigest(const LANGameInfo *game,CompatDigest &out,unsigned &roster) {
     if(!game)return false;
     CompatHash h;
-    const unsigned options[]={1u,(unsigned)game->getStartingCash().countMoney(),
+    // Setup v2 hashes gameplay choices, not display names. In full LAN rooms
+    // legacy options packets truncate UTF-8 names; the host retains the full
+    // names. Human membership is separately authenticated by slot identities.
+    const unsigned options[]={2u,(unsigned)game->getStartingCash().countMoney(),
         (unsigned)game->getSuperweaponRestriction(),(unsigned)game->getCameraHeight(),
         (unsigned)game->oldFactionsOnly()};
     if(!h.add(options,sizeof(options)))return false;
@@ -191,14 +194,11 @@ static bool compatSetupDigest(const LANGameInfo *game,CompatDigest &out,unsigned
         const auto slot=game->getConstSlot(i);
         if(!slot)return false;
         const bool occupied=slot->isOccupied();
-        UnicodeString name=occupied && slot->isHuman()?slot->getName():UnicodeString::TheEmptyString;
         const unsigned fields[]={(unsigned)i,occupied?(unsigned)slot->getState():0xffffffffu,
             occupied?(unsigned)slot->getPlayerTemplate():0u,occupied?(unsigned)slot->getTeamNumber():0u,
-            occupied?(unsigned)slot->getColor():0u,occupied?(unsigned)slot->getStartPos():0u,
-            (unsigned)name.getLength()};
+            occupied?(unsigned)slot->getColor():0u,occupied?(unsigned)slot->getStartPos():0u};
         if(slot->isHuman())roster|=1u<<i;
-        if(name.getLength()>256 || !h.add(fields,sizeof(fields)) ||
-            (name.getLength() && !h.add(name.str(),(unsigned)name.getLength()*sizeof(*name.str()))))return false;
+        if(!h.add(fields,sizeof(fields)))return false;
     }
     return roster && h.finish(out);
 }
@@ -317,6 +317,24 @@ static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatS
     if(!compatBuildRulesManifest(map,m,sources,binding.rules) ||
         !compatSetupDigest(TheLAN?TheLAN->GetMyGame():nullptr,binding.setup,binding.roster))return false;
     m["@lobby-setup"]=binding.setup;sources["@lobby-setup"].label="occupied slots and gameplay options";
+    // Record gameplay fields and diagnostic display names for isolated lobby regressions.
+    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0)){
+        const auto game=TheLAN->GetMyGame();
+        const std::string path=std::string(TheGlobalData->getPath_UserData().str())+"compat-lobby-setup.txt";
+        if(FILE *f=fopen(path.c_str(),"w")){
+            fprintf(f,"setup=%s cash=%u superweapons=%u camera=%u oldfactions=%u roster=%X\n",
+                compatDigestHex(binding.setup).c_str(),(unsigned)game->getStartingCash().countMoney(),
+                (unsigned)game->getSuperweaponRestriction(),(unsigned)game->getCameraHeight(),(unsigned)game->oldFactionsOnly(),binding.roster);
+            for(int i=0;i<MAX_SLOTS;++i){
+                const auto slot=game->getConstSlot(i);
+                if(slot && slot->isOccupied())fprintf(f,"slot=%d state=%u faction=%d team=%d color=%d start=%d name=%ls\n",i,
+                    (unsigned)slot->getState(),(int)slot->getPlayerTemplate(),(int)slot->getTeamNumber(),(int)slot->getColor(),
+                    (int)slot->getStartPos(),slot->isHuman()?slot->getName().str():L"");
+                else fprintf(f,"slot=%d unoccupied\n",i);
+            }
+            fclose(f);
+        }
+    }
     binding.seed=TheLAN->GetMyGame()->getSeed();
     if(!compatAddResumeSelection(m,sources,binding))return false;
     binding.valid=true;
@@ -1011,3 +1029,4 @@ bool privateLanGetAutoRejoinEpoch(unsigned state[6],unsigned digest[8],unsigned 
 }
 bool privateLanAutoRejoinHold(){return autoRejoinHold();}
 void privateLanAutoRejoinComplete(){autoRejoinComplete();}
+void privateLanCancelAutoRejoin(){autoRejoinCancel();}
