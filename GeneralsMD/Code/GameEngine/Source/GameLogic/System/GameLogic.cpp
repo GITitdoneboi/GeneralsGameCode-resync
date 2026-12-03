@@ -977,6 +977,31 @@ static void operationSalvagePopulateCampaignPreview()
 		AsciiString name;name.format("salvage_capture_%s",item.name);
 		salvagePreviewSpawn(item.type,name.str(),neutral,pos,burton);
 	}
+    // A neutral communications station is contested by a dedicated USA
+    // detachment. The native placement search guarantees reachable ground.
+    if(hard)
+    {
+        Coord3D radarPos={start.x+(end.x-start.x)*0.34f-160.0f,start.y+(end.y-start.y)*0.34f,0};
+        Object *station=salvagePreviewSpawn("SovietRadioBuilding","salvage_radar_station",neutral,radarPos,burton);
+        if(station)
+        {
+            radarPos=*station->getPosition();
+            static const char *types[]={"AmericaInfantryRanger","AmericaInfantryRanger","AmericaInfantryMissileDefender","AmericaInfantryPathfinder"};
+            static const Real offsets[][2]={{-105,0},{105,0},{0,105},{0,-105}};
+            for(Int i=0;i<4;++i)
+            {
+                Coord3D post=radarPos;post.x+=offsets[i][0];post.y+=offsets[i][1];
+                AsciiString name;name.format("salvage_guard_radar_%d",i);
+                Object *defender=salvagePreviewSpawn(types[i],name.str(),enemy,post,burton);
+                if(defender)
+                {
+                    name.format("salvage_guard_home_radar_%d",i);
+                    salvagePreviewRemember(name.str(),*defender->getPosition());
+                }
+            }
+        }
+    }
+
 	// Scouts patrol three lanes; guards defend three caches and the enemy HQ.
 	static const char *lanes[]={"west","east","road"};
 	if (hard)
@@ -4579,7 +4604,8 @@ bool operationSalvageCaptureTarget(const Object *target)
 		// Only neutral tech buildings that ordinary infantry can capture;
 		// never scenery, occupied garrisons, or structures under construction.
 		const ContainModuleInterface *contain = target->getContain();
-		return target->isKindOf(KINDOF_CAPTURABLE) &&
+        const bool radar=operationSalvageHardPreview() && target->getName().compareNoCase("salvage_radar_station")==0;
+		return (radar || target->isKindOf(KINDOF_CAPTURABLE)) &&
 			!target->isKindOf(KINDOF_IMMUNE_TO_CAPTURE) &&
 			!target->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
 			!target->testStatus(OBJECT_STATUS_SOLD) &&
@@ -4672,6 +4698,9 @@ static void operationSalvageCaptureTick()
 		const bool building=target->isKindOf(KINDOF_STRUCTURE);
 		const Real radius=operationSalvageCaptureRadius(target);
 		const Real captureRadiusSquared=radius*radius;
+        // The station's perimeter must be cleared, not just its doorway.
+        const bool radar=target->getName().compareNoCase("salvage_radar_station")==0;
+        const Real contestedRadiusSquared=radar ? (std::max)(captureRadiusSquared,190.0f*190.0f) : captureRadiusSquared;
 		Object *best = nullptr;
 		Real bestDistance = captureRadiusSquared;
 		const Coord3D position = *target->getPosition();
@@ -4720,7 +4749,7 @@ static void operationSalvageCaptureTick()
 					continue;
 				const Real dx = enemy->getPosition()->x - position.x;
 				const Real dy = enemy->getPosition()->y - position.y;
-				if (dx*dx + dy*dy < captureRadiusSquared)
+				if (dx*dx + dy*dy < contestedRadiusSquared)
 				{
 					contested = true;
 					break;
@@ -5536,6 +5565,7 @@ static void operationSalvageGarrisonAlertTick()
 			if(enemy->getControllingPlayer()!=reporter || !ai || enemy->isEffectivelyDead() || enemy->isDestroyed() ||
 				enemy->isContained() || enemy->isDisabled() || !enemy->isAbleToAttack() ||
 				enemy->getName().startsWithNoCase("salvage_guard_sniper_") ||
+                enemy->getName().startsWithNoCase("salvage_guard_radar_") ||
 				!(enemy->isKindOf(KINDOF_INFANTRY)||enemy->isKindOf(KINDOF_VEHICLE)) ||
 				!(enemy->getName().startsWithNoCase("salvage_scout_") || enemy->getName().startsWithNoCase("salvage_guard_")) ||
 				(ai->isAttacking() && ai->getCurrentVictim()))continue;

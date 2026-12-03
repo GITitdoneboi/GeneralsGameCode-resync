@@ -32,6 +32,10 @@
 #include "GameLogic/GhostObject.h"
 #include "GameLogic/PartitionManager.h"
 
+#if RTS_ZEROHOUR
+extern bool operationSalvageRadarRequired(const Player *player);
+#endif
+
 namespace rts
 {
 
@@ -55,6 +59,12 @@ bool localPlayerHasRadar()
 	// the radar to be turned on when observing a player that has no radar.
 	const Player* player = ThePlayerList->getLocalPlayer();
 	const PlayerIndex index = player->getPlayerIndex();
+#if RTS_ZEROHOUR
+    // The USA05 objective is authoritative even when a preview or script
+    // would normally force the radar display on or off.
+    if(operationSalvageRadarRequired(player))
+        return player->hasRadar();
+#endif
 
 	if (TheRadar->isRadarForced(index))
 		return true;

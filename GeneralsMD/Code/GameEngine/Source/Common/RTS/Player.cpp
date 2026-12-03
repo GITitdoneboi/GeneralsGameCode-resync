@@ -3281,8 +3281,27 @@ void Player::enableRadar()
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
+extern bool operationSalvageCampaignPreview();
+bool operationSalvageRadarRequired(const Player *player)
+{
+    return operationSalvageParticipant(player) && operationSalvageCampaignPreview() &&
+        (TheGameLogic->isInLanGame() || TheGlobalData->m_mapName.endsWithNoCase("MD_USA05.map"));
+}
+
 Bool Player::hasRadar() const
 {
+    // Ownership of the unique, living objective is the shared radar source.
+    // Derive it from synchronized objects, including after checkpoint recovery,
+    // rather than from a local timer or the usual faction radar producers.
+    if(operationSalvageRadarRequired(this))
+    {
+        for(const Object *station=TheGameLogic->getFirstObject();station;station=station->getNextObject())
+            if(station->getName().compareNoCase("salvage_radar_station")==0)
+                return !station->isDestroyed() && !station->isEffectivelyDead() &&
+                    !station->testStatus(OBJECT_STATUS_SOLD) &&
+                    operationSalvageParticipant(station->getControllingPlayer());
+        return FALSE;
+    }
 	if( m_radarDisabled  && (m_disableProofRadarCount == 0) )
 		return FALSE;// Nope, no matter how many you have, if I say no, you don't have it
 

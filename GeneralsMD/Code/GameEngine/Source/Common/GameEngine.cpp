@@ -3529,6 +3529,68 @@ static void privateSalvageSharedProductionProof()
     }
 }
 
+extern bool operationSalvageCaptureTarget(const Object *target);
+static void privateSalvageRadarProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_CREW_TEST",nullptr,0) ||
+       !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
+    const unsigned frame=TheGameLogic->getFrame();
+    if(frame!=50 && frame!=500 && frame!=750 && frame!=900 && frame!=910 && frame!=920 && frame!=930)return;
+    Object *station=nullptr;int guards=0;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(o->getName().compareNoCase("salvage_radar_station")==0)station=o;
+        if(o->getName().startsWithNoCase("salvage_guard_radar_") &&
+           !o->isEffectivelyDead() && !o->isDestroyed())++guards;
+    }
+    auto *owner=ThePlayerList->getPlayerFromSlotIndex(0);
+    auto allRadar=[](bool expected)
+    {
+        int count=0;
+        for(Int slot=0;slot<MAX_SLOTS;++slot)
+        {
+            auto *p=ThePlayerList->getPlayerFromSlotIndex(slot);
+            if(!operationSalvageParticipant(p))continue;
+            ++count;if(bool(p->hasRadar())!=expected)return false;
+        }
+        return count>0;
+    };
+    if(frame==50)
+    {
+        if(!station || guards!=4 || !operationSalvageCaptureTarget(station) || !owner)
+        {checkpointTrace("SALVAGE_RADAR_FAIL objective");return;}
+        owner->addRadar(TRUE);
+        const bool offline=allRadar(false);
+        owner->removeRadar(TRUE);
+        checkpointTrace(offline?"SALVAGE_RADAR_START_PASS":"SALVAGE_RADAR_FAIL bypass");
+    }
+    else if(frame==500 || frame==910)
+    {
+        if(!station || !owner){checkpointTrace("SALVAGE_RADAR_FAIL missing");return;}
+        station->setTeam(owner->getDefaultTeam());
+        station->setCaptured(true);
+        checkpointTrace(allRadar(true)?(frame==500?"SALVAGE_RADAR_CAPTURE_PASS":"SALVAGE_RADAR_RECAPTURE_PASS"):"SALVAGE_RADAR_FAIL shared");
+    }
+    else if(frame==750)
+        checkpointTrace(allRadar(true)?"SALVAGE_RADAR_RESTORE_PASS":"SALVAGE_RADAR_FAIL restore");
+    else if(frame==900)
+    {
+        if(!station){checkpointTrace("SALVAGE_RADAR_FAIL missing");return;}
+        station->setTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
+        checkpointTrace(allRadar(false) && operationSalvageCaptureTarget(station)?"SALVAGE_RADAR_LOST_PASS":"SALVAGE_RADAR_FAIL loss");
+    }
+    else if(frame==920)
+    {
+        if(!station){checkpointTrace("SALVAGE_RADAR_FAIL missing");return;}
+        DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
+        dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000.0f;dmg.in.m_kill=TRUE;
+        station->attemptDamage(&dmg);
+    }
+    else if(frame==930)
+        checkpointTrace(allRadar(false)?"SALVAGE_RADAR_DESTROYED_PASS":"SALVAGE_RADAR_FAIL destruction");
+}
+
 static void privateSalvageCrewProof()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
@@ -5772,7 +5834,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageRadarProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

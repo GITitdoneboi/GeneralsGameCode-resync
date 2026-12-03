@@ -35,6 +35,11 @@ Use the same test ZIP and matching game version/data on every PC.
    Revive a downed teammate with the existing 10-second action (progress bar,
    no numerical counter). Both heroes are exposed during the revive.
    Garrison alerts, escorts, and base snipers make this a tougher test.
+   Your minimap starts offline. Locate the guarded Radar Station,
+   clear its USA detachment and right-click the station with any hero.
+   All players gain radar together; defending the station keeps it online.
+   Losing or destroying it switches radar off. Other radar producers do
+   not bypass the objective.
    Fog is disabled for human commanders during this preview only.
 
 Start fresh matches with this version; earlier USA 5 checkpoints do not

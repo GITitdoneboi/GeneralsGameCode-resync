@@ -2695,6 +2695,11 @@ void InGameUI::createMouseoverHint( const GameMessage *msg )
 
 			UnicodeString str = thingTemplate->getDisplayName();
 			UnicodeString displayName = thingTemplate->getDisplayName();
+            if(obj->getName().compareNoCase("salvage_radar_station")==0)
+            {
+                str.set(ThePlayerList->getLocalPlayer()->hasRadar() ? L"Radar Station - Online" : L"Radar Station - Capture to enable minimap");
+                displayName=str;
+            }
 			if( str.isEmpty() )
 			{
 				AsciiString txtTemp;

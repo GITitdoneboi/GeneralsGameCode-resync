@@ -266,7 +266,7 @@ public static class ResumePickerNativeWindows {
      $trace="$run\slot$i\startup-trace.txt"
      if(Test-Path $trace){
       $data=Get-Content $trace -Raw
-      if($data -match 'SALVAGE_CREW_FAIL|SALVAGE_GARRISON_FAIL|SALVAGE_TEAM_DOWNED_FAIL|SALVAGE_LOTUS_RECRUIT_FAIL'){throw "Crew regression failed: $trace"}
+      if($data -match 'SALVAGE_CREW_FAIL|SALVAGE_GARRISON_FAIL|SALVAGE_TEAM_DOWNED_FAIL|SALVAGE_LOTUS_RECRUIT_FAIL|SALVAGE_RADAR_FAIL'){throw "Crew regression failed: $trace"}
       if($data -match 'SALVAGE_TEAM_DOWNED_PASS'){$ready++}
      }
     }
@@ -278,11 +278,14 @@ public static class ResumePickerNativeWindows {
     foreach($marker in 'SALVAGE_SHARED_BARRACKS_QUEUE_PASS','SALVAGE_SHARED_BARRACKS_CANCEL_PASS','SALVAGE_CREW_BOARD_PASS','SALVAGE_CREW_RESTORE_PASS','SALVAGE_CREW_EXIT_PASS','SALVAGE_CREW_REBOARD_PASS','SALVAGE_CREW_DRIVE_PASS','SALVAGE_CREW_EVACUATE_PASS','SALVAGE_GARRISON_PASS','SALVAGE_LOTUS_RECRUIT_PASS','SALVAGE_TEAM_DOWNED_PASS'){
      if($data -notmatch $marker){throw "Missing $marker slot=$i"}
     }
+    foreach($marker in 'SALVAGE_RADAR_START_PASS','SALVAGE_RADAR_CAPTURE_PASS','SALVAGE_RADAR_RESTORE_PASS','SALVAGE_RADAR_LOST_PASS','SALVAGE_RADAR_RECAPTURE_PASS','SALVAGE_RADAR_DESTROYED_PASS'){
+     if($data -notmatch $marker){throw "Missing $marker slot=$i"}
+    }
     if($Players -eq 3){
      foreach($marker in 'SALVAGE_BURTON_GARRISON_RANGE_PASS','SALVAGE_BURTON_EXIT_RANGE_PASS'){if($data -notmatch $marker){throw "Missing $marker slot=$i"}}
     }
     if($data -notmatch 'SALVAGE_OIL_CAPTURE before=(\d+) after=(\d+)' -or [int]$Matches[2] -le [int]$Matches[1]){throw "Oil capture did not deposit money slot=$i"}
-    Select-String -Path "$run\slot$i\startup-trace.txt" -Pattern 'SALVAGE_CREW_|SALVAGE_GARRISON_|SALVAGE_BURTON_|SALVAGE_OIL_CAPTURE|SALVAGE_TEAM_DOWNED|SALVAGE_LOTUS_' | ForEach-Object {$_.Line}
+    Select-String -Path "$run\slot$i\startup-trace.txt" -Pattern 'SALVAGE_CREW_|SALVAGE_GARRISON_|SALVAGE_BURTON_|SALVAGE_OIL_CAPTURE|SALVAGE_TEAM_DOWNED|SALVAGE_LOTUS_|SALVAGE_RADAR_' | ForEach-Object {$_.Line}
    }
   }
   Write-Host "USA05_RECOVERY_PASS players=$Players matching_frames=301 digest=$hash"
