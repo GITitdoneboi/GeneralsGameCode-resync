@@ -3542,12 +3542,13 @@ static void privateSalvageCrewProof()
     static Coord3D reboardStart={};
     Object *heroes[3]={};int count=0;
     Object *tank=TheGameLogic->findObjectByID(tankID),*building=TheGameLogic->findObjectByID(buildingID);
-    Object *lotus=nullptr,*oil=nullptr,*troop=nullptr;
+    Object *lotus=nullptr,*oil=nullptr,*troop=nullptr,*burton=nullptr;
     for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject()){
         if(o->isDestroyed() || o->isEffectivelyDead())continue;
         if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()) && count<3){
             heroes[count++]=o;
             if(o->getName().startsWithNoCase("salvage_hero_lotus"))lotus=o;
+            if(o->getTemplate()->getName().compareNoCase("AmericaInfantryColonelBurton")==0)burton=o;
         }
         if(frame==180 && !tank && o->getTemplate()->getName().compareNoCase("AmericaVehicleHumvee")==0 &&
            o->getContain() && o->getAI())tank=o;
@@ -3617,9 +3618,26 @@ static void privateSalvageCrewProof()
         bool pass=building && building->getContain() && building->getContain()->getContainCount()==count;
         for(int i=0;i<count;++i)pass=pass && heroes[i]->getContainedBy()==building;
         checkpointTrace(pass?"SALVAGE_GARRISON_PASS":"SALVAGE_GARRISON_FAIL shared");
+        if(burton)
+        {
+            Weapon *rifle=burton->getWeaponInWeaponSlot(PRIMARY_WEAPON);
+            Coord3D targetNear=*burton->getPosition(),targetFar=targetNear; targetNear.x+=190;targetFar.x+=400;
+            const bool rangeOK=burton->getContainedBy()==building && rifle &&
+                rifle->getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
+                rifle->getAttackRange(burton)>=200.0f &&
+                rifle->isWithinAttackRange(burton,&targetNear) && !rifle->isWithinAttackRange(burton,&targetFar);
+            checkpointTrace(rangeOK?"SALVAGE_BURTON_GARRISON_RANGE_PASS":"SALVAGE_GARRISON_FAIL burton_range");
+        }
     }else if(frame==1040){
         if(building && building->getContain())building->getContain()->removeAllContained();
     }else if(frame==1060){
+        if(burton)
+        {
+            Weapon *rifle=burton->getWeaponInWeaponSlot(PRIMARY_WEAPON);
+            Coord3D targetNear=*burton->getPosition();targetNear.x+=190;
+            checkpointTrace(!burton->isContained() && rifle && rifle->getAttackRange(burton)<200.0f &&
+                !rifle->isWithinAttackRange(burton,&targetNear)?"SALVAGE_BURTON_EXIT_RANGE_PASS":"SALVAGE_GARRISON_FAIL burton_exit_range");
+        }
         if(lotus && troop && tank){
             Coord3D pos=*tank->getPosition();pos.x+=15;lotus->setPosition(&pos);
             pos.x+=25;troop->setPosition(&pos);troop->getAI()->aiIdle(CMD_FROM_SCRIPT);

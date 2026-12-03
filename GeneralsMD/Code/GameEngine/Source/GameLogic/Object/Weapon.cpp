@@ -2453,7 +2453,22 @@ Real Weapon::getAttackRange(const Object *source) const
 {
 	WeaponBonus bonus;
 	computeBonus(source, 0, bonus);
-	return m_template->getAttackRange(bonus);
+	Real range = m_template->getAttackRange(bonus);
+	// In Salvage, Burton's 125-unit rifle (166 with the native garrison bonus)
+	// cannot retaliate against even ordinary missile infantry firing at the
+	// building's footprint. Use a bounded defensive range only for his rifle
+	// inside a garrisonable structure, not vehicles, knife or explosives.
+	if (source && range < 200.0f &&
+		m_template->getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
+		source->getTemplate()->getName().compareNoCase("AmericaInfantryColonelBurton")==0 &&
+		operationSalvageParticipant(source->getControllingPlayer()))
+	{
+		const Object *container=source->getContainedBy();
+		const ContainModuleInterface *contain=container?container->getContain():nullptr;
+		if (container && container->isKindOf(KINDOF_STRUCTURE) && contain && contain->isGarrisonable())
+			range=200.0f;
+	}
+	return range;
 
 	//Contained objects have longer ranges.
 	//const Object *container = source->getContainedBy();
