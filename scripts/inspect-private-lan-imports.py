@@ -6,10 +6,12 @@ def imports(data):
     def u32(off): return struct.unpack_from("<I",data,off)[0]
     if data[:2]!=b"MZ": raise ValueError("not a PE image")
     pe=u32(0x3c)
-    if data[pe:pe+4]!=b"PE\0\0" or u16(pe+4)!=0x14c: raise ValueError("not x86 PE")
+    if data[pe:pe+4]!=b"PE\0\0" or u16(pe+4) not in (0x14c,0x8664): raise ValueError("not x86/x64 PE")
     count=u16(pe+6); opt=pe+24; optsize=u16(pe+20)
-    if u16(opt)!=0x10b:raise ValueError("not PE32")
-    imagebase=u32(opt+28); hdrsize=u32(opt+60); directories=u32(opt+92)
+    is64=u16(pe+4)==0x8664
+    if u16(opt)!=(0x20b if is64 else 0x10b):raise ValueError("PE header architecture mismatch")
+    imagebase=struct.unpack_from("<Q",data,opt+24)[0] if is64 else u32(opt+28)
+    hdrsize=u32(opt+60); dd=112 if is64 else 96; directories=u32(opt+dd-4)
     sections=[]
     for s in range(opt+optsize,opt+optsize+count*40,40):
         sections.append((u32(s+12),u32(s+16),u32(s+20)))
@@ -23,8 +25,8 @@ def imports(data):
         return data[start:end].decode("ascii").lower()
     ret=set()
     for i,stride,nameoffset in [(1,20,12),(13,32,4)]:
-        if i>=directories or opt+96+8*(i+1)>opt+optsize:continue
-        rva,size=struct.unpack_from("<II",data,opt+96+8*i)
+        if i>=directories or opt+dd+8*(i+1)>opt+optsize:continue
+        rva,size=struct.unpack_from("<II",data,opt+dd+8*i)
         if not rva:continue
         if not size or size>1<<20:raise ValueError("invalid import directory size")
         for j in range(size//stride):

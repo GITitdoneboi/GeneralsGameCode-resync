@@ -7,6 +7,9 @@ $commit=(& git -C $root rev-parse HEAD).Trim()
 if($LASTEXITCODE -ne 0){throw 'Cannot identify source revision'}
 & git -C $root diff --quiet HEAD -- .
 if($LASTEXITCODE -ne 0){throw 'Commit modifications before packaging'}
+$bytes=[IO.File]::ReadAllBytes($Binary)
+$pe=[BitConverter]::ToInt32($bytes,60)
+if([BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x8664){throw 'Expected Windows x64 executable'}
 & python (Join-Path $root 'scripts\inspect-private-lan-imports.py') $Binary --sdk-free
 if($LASTEXITCODE -ne 0){throw 'PE import audit failed'}
 $version=$commit.Substring(0,9)
