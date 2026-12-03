@@ -1741,6 +1741,11 @@ Bool Object::isLocallyControlled() const
 	return getControllingPlayer() == ThePlayerList->getLocalPlayer();
 }
 
+Bool Object::isLocallyCommandable() const
+{
+	return operationSalvageCanSelect(this, ThePlayerList->getLocalPlayer());
+}
+
 //=============================================================================
 // Object::isLocallyViewed
 //=============================================================================

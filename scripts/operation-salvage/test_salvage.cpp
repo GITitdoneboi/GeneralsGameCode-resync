@@ -1,0 +1,85 @@
+#include "SalvageRules.h"
+#include <cassert>
+#include <iostream>
+#include <random>
+using namespace salvage;
+
+static void setup(Rules& r) {
+    for (Player p = 0; p < playerCount; ++p)
+        assert(r.registerUnit(p+1, Faction::Shared, true, p));
+    assert(r.registerUnit(10, Faction::Unclaimed));
+    assert(r.registerUnit(11, Faction::Shared));
+    for (UnitId id = 20; id <= 25; ++id) assert(r.registerUnit(id, Faction::Enemy));
+}
+int main() {
+    Rules r; setup(r);
+    assert(r.treasury() == 0);
+    assert(!r.spend(0, 1));
+    assert(!r.canSelect(1, 1));
+    assert(r.displayColour(1) == 0);
+    assert(!r.canSelect(0, 10));
+    assert(r.capture(0 + 10, 0));
+    assert(!r.capture(10, 1));
+    assert(r.select(0, {10, 10}, true) == std::vector<UnitId>{10});
+    assert(r.displayColour(10) == 0 && r.canOrder(0, 10));
+    assert(r.select(1, {10, 20, 1}, true).empty());
+    assert(!r.canOrder(1, 10) && r.displayColour(10) == 0);
+    r.deselect(1, 10); assert(r.canOrder(0, 10));
+    r.deselect(0, 10); assert(r.displayColour(10) == neutral);
+    assert(r.select(1, {10}, false).size() == 1);
+    assert(r.displayColour(10) == 1);
+    r.setConnected(1, false);
+    assert(r.displayColour(10) == neutral && !r.canOrder(1, 10));
+    assert(r.select(2, {10}, true).size() == 1);
+    assert(r.displayColour(10) == 2);
+    r.select(2, {11}, true);
+    assert(r.displayColour(10) == neutral && r.displayColour(11) == 2);
+    r.setConnected(1, true);
+    assert(!r.canOrder(1, 10));
+    assert(r.destroy(20, 1, 150));
+    assert(!r.destroy(20, 1, 150));
+    assert(r.treasury() == 150);
+    assert(r.destroy(11, 1, 900)); // friendly kill gives no reward
+    assert(r.treasury() == 150);
+    assert(r.spend(1, 100) && !r.spend(2, 100) && r.treasury() == 50);
+    assert(r.observe(21, {4, 5}, true, 100, 10));
+    assert(r.alert() == Alert::Unaware && !r.intelligence());
+    r.advance(109); assert(!r.intelligence());
+    assert(r.destroy(21, 1, 20)); r.advance(110);
+    assert(r.alert() == Alert::Suspicious && !r.intelligence());
+    assert(r.observe(22, {8, 9}, false, 120, 5));
+    r.advance(125); assert(r.alert() == Alert::Detected);
+    const Point expectedPosition{8, 9};
+    assert(r.intelligence()->lastKnownPosition == expectedPosition);
+    assert(r.observe(23, {9, 10}, true, 130, 5));
+    r.advance(135); assert(r.alert() == Alert::Confirmed);
+    assert(r.observe(24, {9, 10}, true, 140, 5));
+    r.advance(145); assert(r.alert() == Alert::Mobilised);
+    assert(!r.observe(1, {0, 0}, true, 150, 5));
+    std::cout << "PASS: exclusive selection, recolour, release, hero control, bounty, treasury, scout interception and alerts\n";
+
+    // Three simulated peers apply identical ordered events. Compare every digest.
+    Rules a,b,c; setup(a);setup(b);setup(c);
+    std::mt19937 rng(123456);
+    for (unsigned tick = 1; tick <= 10000; ++tick) {
+        const unsigned kind=rng()%8; const Player p=rng()%3;
+        const UnitId id = 10+rng()%2; const UnitId enemy=20+rng()%6;
+        const Cash reward=rng()%500; const bool flag=rng()%2;
+        auto replay=[&](Rules& rules) {
+            switch(kind) {
+            case 0: rules.capture(id,p); break;
+            case 1: rules.select(p,{id,1+static_cast<UnitId>(p)},flag); break;
+            case 2: rules.deselect(p,id); break;
+            case 3: rules.setConnected(p,flag); break;
+            case 4: rules.destroy(enemy,id,reward); break;
+            case 5: rules.spend(p,reward); break;
+            case 6: rules.observe(enemy,{static_cast<int>(tick),3},flag,tick,5); break;
+            case 7: rules.releaseAll(p); break;
+            }
+            rules.advance(tick);
+        };
+        replay(a); replay(b); replay(c);
+        assert(a.digest()==b.digest() && b.digest()==c.digest());
+    }
+    std::cout << "PASS: 10,000 ordered events, identical state on three simulated peers\n";
+}

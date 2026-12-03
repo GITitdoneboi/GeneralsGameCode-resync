@@ -1558,7 +1558,7 @@ void CommandTranslator::resolveContextTarget( Drawable *&draw, Object *&obj, Dra
 	}
 
 	// If the thing is a mine, and is locally controlled, then we should issue a moveto to its location.
-	if (obj && obj->isLocallyControlled() && obj->isKindOf(KINDOF_MINE))
+	if (obj && obj->isLocallyCommandable() && obj->isKindOf(KINDOF_MINE))
 	{
 		draw = nullptr;
 		obj = nullptr;
@@ -2381,7 +2381,7 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 
 	// Then we should determine if the game currently prefers selection events. If it does, then return
 	// the invalid message.
-	if( obj && obj->isLocallyControlled() && TheInGameUI->isInPreferSelectionMode() )
+	if( obj && obj->isLocallyCommandable() && TheInGameUI->isInPreferSelectionMode() )
 	{
 		return GameMessage::MSG_INVALID;
 	}
@@ -2589,7 +2589,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 					{
 						break;
 					}
-					else if( object && object->isMobile() && object->isLocallyControlled() && !object->isContained() && !object->isKindOf( KINDOF_NO_SELECT ) )
+					else if( object && object->isMobile() && object->isLocallyCommandable() && !object->isContained() && !object->isKindOf( KINDOF_NO_SELECT ) )
 					{
 						// create a new group.
 						GameMessage *teamMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP );
@@ -2613,7 +2613,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 				Bool hack = FALSE;
 				Drawable *selectedDrawable = TheInGameUI->getFirstSelectedDrawable();
 				Object *selectedObject = selectedDrawable->getObject();
-				if( selectedObject->isLocallyControlled() )
+				if( selectedObject->isLocallyCommandable() )
 				{
 					// find the previous selectable drawable
 					temp = selectedDrawable->getPrevDrawable();
@@ -2637,7 +2637,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 						else
 						{
 							const Object *tempObject = temp->getObject();
-							if( tempObject && tempObject->isMobile() && tempObject->isLocallyControlled() && !tempObject->isContained() && !tempObject->isKindOf( KINDOF_NO_SELECT ) )
+							if( tempObject && tempObject->isMobile() && tempObject->isLocallyCommandable() && !tempObject->isContained() && !tempObject->isKindOf( KINDOF_NO_SELECT ) )
 							{
 								newDrawable = temp;
 								break;
@@ -2694,7 +2694,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 					{
 						break;
 					}
-					else if( object && object->isMobile() && object->isLocallyControlled() && !object->isContained() && !object->isKindOf( KINDOF_NO_SELECT ) )
+					else if( object && object->isMobile() && object->isLocallyCommandable() && !object->isContained() && !object->isKindOf( KINDOF_NO_SELECT ) )
 					{
 						// create a new group.
 						GameMessage *teamMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP );
@@ -2719,7 +2719,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 				Bool hack = FALSE; // takes care of when for loop skips firstdrawable
 				Drawable *selectedDrawable = TheInGameUI->getFirstSelectedDrawable();
 				Object *selectedObject = selectedDrawable->getObject();
-				if( selectedObject->isLocallyControlled() )
+				if( selectedObject->isLocallyCommandable() )
 				{
 					// find the next selectable drawable
 					temp = selectedDrawable->getNextDrawable();
@@ -2743,7 +2743,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 							const Object *tempObject = temp->getObject();
 							// must take case of this case here or else the loop will break without getting newDrawable
 							if( tempObject && temp->getNextDrawable() == selectedDrawable && !temp->isSelected() &&
-								tempObject->isMobile() && tempObject->isLocallyControlled() && !tempObject->isContained() && !tempObject->isKindOf( KINDOF_NO_SELECT ) )
+								tempObject->isMobile() && tempObject->isLocallyCommandable() && !tempObject->isContained() && !tempObject->isKindOf( KINDOF_NO_SELECT ) )
 							{
 								newDrawable = temp;
 								break;
@@ -2753,7 +2753,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 						else
 						{
 							const Object *tempObject = temp->getObject();
-							if( tempObject && !temp->isSelected() && tempObject->isMobile() && tempObject->isLocallyControlled() && !tempObject->isContained() )
+							if( tempObject && !temp->isSelected() && tempObject->isMobile() && tempObject->isLocallyCommandable() && !tempObject->isContained() )
 							{
 								newDrawable = temp;
 								break;
@@ -2814,7 +2814,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 						break;
 					}
 					// make sure you select only workers
-					else if( object && object->isLocallyControlled() && !object->isContained() && object->isKindOf(KINDOF_DOZER) )
+					else if( object && object->isLocallyCommandable() && !object->isContained() && object->isKindOf(KINDOF_DOZER) )
 					{
 						// create a new group.
 						GameMessage *teamMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP );
@@ -2840,7 +2840,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 				Bool hack = FALSE;
 				Drawable *selectedDrawable = TheInGameUI->getFirstSelectedDrawable();
 				Object *selectedObject = selectedDrawable->getObject();
-				if( selectedObject->isLocallyControlled() )
+				if( selectedObject->isLocallyCommandable() )
 				{
 					// find the previous selectable drawable
 					temp = selectedDrawable->getPrevDrawable();
@@ -2864,7 +2864,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 						else
 						{
 							const Object *tempObject = temp->getObject();
-							if( tempObject && tempObject->isLocallyControlled() && !tempObject->isContained() && tempObject->isKindOf( KINDOF_DOZER ) )
+							if( tempObject && tempObject->isLocallyCommandable() && !tempObject->isContained() && tempObject->isKindOf( KINDOF_DOZER ) )
 							{
 								newDrawable = temp;
 								break;
@@ -2921,7 +2921,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 					{
 						break;
 					}
-					else if( object && object->isMobile() && object->isLocallyControlled() && !object->isContained() && object->isKindOf( KINDOF_DOZER ))
+					else if( object && object->isMobile() && object->isLocallyCommandable() && !object->isContained() && object->isKindOf( KINDOF_DOZER ))
 					{
 						// create a new group.
 						GameMessage *teamMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP );
@@ -2946,7 +2946,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 				Bool hack = FALSE; // takes care of when for loop skips firstdrawable
 				Drawable *selectedDrawable = TheInGameUI->getFirstSelectedDrawable();
 				Object *selectedObject = selectedDrawable->getObject();
-				if( selectedObject->isLocallyControlled() )
+				if( selectedObject->isLocallyCommandable() )
 				{
 					// find the next selectable drawable
 					temp = selectedDrawable->getNextDrawable();
@@ -2970,7 +2970,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 							const Object *tempObject = temp->getObject();
 							// must take case of this case here or else the loop will break without getting newDrawable
 							if( tempObject && temp->getNextDrawable() == selectedDrawable && !temp->isSelected() &&
-								tempObject->isMobile() && tempObject->isLocallyControlled() && !tempObject->isContained() )
+								tempObject->isMobile() && tempObject->isLocallyCommandable() && !tempObject->isContained() )
 							{
 								newDrawable = temp;
 								break;
@@ -2981,7 +2981,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 						{
 							const Object *tempObject = temp->getObject();
 							if( tempObject && !temp->isSelected() && tempObject->isMobile() &&
-								  tempObject->isLocallyControlled() && !tempObject->isContained() && tempObject->isKindOf( KINDOF_DOZER ) )
+								  tempObject->isLocallyCommandable() && !tempObject->isContained() && tempObject->isKindOf( KINDOF_DOZER ) )
 							{
 								newDrawable = temp;
 								break;
@@ -3152,7 +3152,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 				disqualifyingKindofs.set(KINDOF_IGNORES_SELECT_ALL);
 				if( object &&
 					object->isMobile() &&
-					object->isLocallyControlled() &&
+					object->isLocallyCommandable() &&
 					!object->isContained() &&
 					!object->isAnyKindOf( disqualifyingKindofs ) &&
 					!object->isEffectivelyDead() &&
@@ -3833,7 +3833,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 			DrawableList listOfUnits = *TheInGameUI->getAllSelectedDrawables();
 			for (DrawableListIt it = listOfUnits.begin(); it != listOfUnits.end(); /* empty */) {
 				Drawable *draw = *it;
-				if (draw->getObject() && draw->getObject()->isLocallyControlled()) {
+				if (draw->getObject() && draw->getObject()->isLocallyCommandable()) {
 					// This thing can emit a unit response.
 					++it;
 					continue;

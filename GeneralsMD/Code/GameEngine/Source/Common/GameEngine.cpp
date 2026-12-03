@@ -3328,6 +3328,98 @@ void privateRejoinCRCTrace(int slot,int type,unsigned sample,unsigned crc,bool t
         fprintf(out,"frame=%u slot=%d type=%d sample=%u crc=%08X tagged=%d\n",TheGameLogic->getFrame(),slot,type,sample,crc,tagged);fclose(out);
     }
 }
+static void privateSalvageProof()
+{
+    if (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) ||
+        !GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0) ||
+        !operationSalvageActive() || !TheNetwork || !ThePlayerList)
+        return;
+    static int step = 0;
+    static ObjectID unitID = INVALID_ID;
+    static Coord3D origin = {};
+    const unsigned frame = TheGameLogic->getFrame();
+    const auto local = ThePlayerList->getLocalPlayer();
+    if (!local) return;
+    const int slot = ThePlayerList->getSlotIndex(local->getPlayerIndex());
+    auto select = [](ObjectID id){
+        GameMessage *m = TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+        m->appendBooleanArgument(TRUE);
+        m->appendObjectIDArgument(id);
+    };
+    auto verify = [&](const char *phase, int expected) {
+        Object *unit = TheGameLogic->findObjectByID(unitID);
+        const Player *controller = unit ? operationSalvageReservation(unit) : nullptr;
+        const int actual = controller ? ThePlayerList->getSlotIndex(controller->getPlayerIndex()) : -1;
+        char trace[160];
+        snprintf(trace, sizeof(trace), "SALVAGE_%s_%s frame=%u unit=%u controller=%d expected=%d",
+            phase, actual == expected && unit ? "PASS" : "FAIL", frame, (unsigned)unitID, actual, expected);
+        checkpointTrace(trace);
+        if (unit)
+        {
+            const Player *owner=unit->getControllingPlayer();
+            for(Int i=0;i<ThePlayerList->getPlayerCount();++i)
+            {
+                const Player *p=ThePlayerList->getNthPlayer(i);
+                if(!p || p->getPlayerType()!=PLAYER_HUMAN)continue;
+                snprintf(trace,sizeof(trace),"SALVAGE_DIAG slot=%d active=%d rel=%d reverse=%d canSelect=%d selected=%d",
+                    ThePlayerList->getSlotIndex(p->getPlayerIndex()),p->isPlayerActive(),
+                    (int)p->getRelationship(owner->getDefaultTeam()),(int)owner->getRelationship(p->getDefaultTeam()),
+                    operationSalvageCanSelect(unit,p),p->operationSalvageHasSelected(unit));
+                checkpointTrace(trace);
+            }
+        }
+    };
+    if (step == 0 && frame >= 45)
+    {
+        for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+        {
+            const Player *owner = obj->getControllingPlayer();
+            if (owner && ThePlayerList->getSlotIndex(owner->getPlayerIndex()) == 0 &&
+                operationSalvageIsSharedUnit(obj) && !operationSalvageReservation(obj))
+            {
+                unitID = obj->getID(); break;
+            }
+        }
+        if (unitID == INVALID_ID) { checkpointTrace("SALVAGE_NO_UNIT_FAIL"); step = 8; return; }
+        if (slot == 1) select(unitID);
+        step=1;
+    }
+    else if (step == 1 && frame >= 110)
+    {
+        verify("CLAIM",1);
+        Object *unit=TheGameLogic->findObjectByID(unitID);
+        if(unit)
+        {
+            origin=*unit->getPosition();
+            if(slot==1)
+            {
+                Coord3D destination=origin; destination.x+=45.0f;
+                GameMessage *move=TheMessageStream->appendMessage(GameMessage::MSG_DO_MOVETO);
+                move->appendLocationArgument(destination);
+            }
+        }
+        if(slot==2)select(unitID);
+        step=2;
+    }
+    else if (step == 2 && frame >= 175)
+    {
+        verify("CONTEST",1);
+        Object *unit=TheGameLogic->findObjectByID(unitID);
+        const Real dx=unit?unit->getPosition()->x-origin.x:0.0f;
+        const Real dy=unit?unit->getPosition()->y-origin.y:0.0f;
+        char trace[160];
+        snprintf(trace,sizeof(trace),"SALVAGE_MOVE_%s frame=%u dx=%.2f dy=%.2f",unit && dx*dx+dy*dy>1.0f?"PASS":"FAIL",frame,(double)dx,(double)dy);
+        checkpointTrace(trace);
+        if(slot==0)select(unitID);step=3;
+    }
+    else if (step == 3 && frame >= 240) {
+        verify("OWNER_BLOCKED",1);
+        if(slot==1)TheMessageStream->appendMessage(GameMessage::MSG_DESTROY_SELECTED_GROUP);
+        step=4;
+    }
+    else if (step == 4 && frame >= 305) { verify("RELEASE",-1); if(slot==2)select(unitID);step=5; }
+    else if (step == 5 && frame >= 370) { verify("RECLAIM",2);step=6; }
+}
 static void privateIntegratedRejoinMove(){
     if(!privateRejoinReleaseFrame || !privateRejoinWasReplacement ||
         !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MOVE",nullptr,0))return;
@@ -4843,6 +4935,11 @@ static void runPrivateLanGuiSmoke()
                 if(aiCount<0 || testCount+aiCount>MAX_SLOTS){testWrite("gui-live-setup-error.txt","INVALID_TEST_AI_COUNT");stage=7;return;}
                 for(int n=testCount;n<testCount+aiCount;++n)game->getLANSlot(n)->setState(SLOT_BRUTAL_AI);
                 game->setMap(AsciiString("Maps\\Twilight Flame\\Twilight Flame.map"));
+                if (GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0))
+                {
+                    for (int n=0; n<testCount; ++n) game->getLANSlot(n)->setTeamNumber(0);
+                    for (int n=testCount; n<testCount+aiCount; ++n) game->getLANSlot(n)->setTeamNumber(1);
+                }
                 if(guiPlay){
                     AsciiString mapKey=game->getMap();
                     mapKey.toLower();
@@ -4940,6 +5037,18 @@ static void runPrivateLanGuiSmoke()
                     testWrite("compat-lobby-result.txt","ACCEPT_BLOCKED");stage=6;return;
                 }
             }else blockedSince=0;
+            if (humans==testCount && GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0))
+            {
+                bool changed=false;
+                for(int n=0;n<MAX_SLOTS;++n)
+                {
+                    auto *slot=game->getLANSlot(n);
+                    if (!slot->isOccupied()) continue;
+                    const int team=slot->isHuman()?0:1;
+                    if(slot->getTeamNumber()!=team){slot->setTeamNumber(team);changed=true;}
+                }
+                if(changed){checkpointTrace("SALVAGE_TEST_TEAMS_ASSIGNED");TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);last=GetTickCount();return;}
+            }
             if(humans==testCount && ready==testCount){
                 if(guiPlay && mapped!=testCount){testWrite("gui-live-map-ready.txt","WAITING_FOR_MAPS");return;}
                 if(guiPlay)testWrite("gui-live-map-ready.txt","ALL_MAPS_AVAILABLE");
@@ -5042,7 +5151,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

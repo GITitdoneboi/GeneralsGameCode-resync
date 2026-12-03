@@ -2620,6 +2620,14 @@ void Drawable::setStealthLook(StealthLookType look)
 //-------------------------------------------------------------------------------------------------
 void Drawable::draw()
 {
+	// Visual only: keep actual teams, ownership and gameplay colours intact.
+	// W3DModelDraw::replaceIndicatorColor is a no-op when the colour is unchanged.
+	if (operationSalvageActive() && operationSalvageIsSharedUnit(getObject()))
+	{
+		const Player *controller = operationSalvageReservation(getObject());
+		const Color colour = controller ? controller->getPlayerColor() : GameMakeColor(160, 160, 160, 255);
+		setIndicatorColor(colour);
+	}
 	if ( testTintStatus( TINT_STATUS_FRENZY ) == FALSE )
 	{
 		if ( getObject() && getObject()->isEffectivelyDead() )

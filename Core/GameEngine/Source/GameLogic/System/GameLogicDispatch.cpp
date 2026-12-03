@@ -2033,6 +2033,11 @@ bool GameLogic::onCreateSelectedGroup(MAYBE_UNUSED GameMessage *msg)
 	Player *msgPlayer = getMessagePlayer(msg);
 	Bool createNewGroup = msg->getArgument( 0 )->boolean;
 	Bool firstObject = TRUE;
+#if RTS_ZEROHOUR
+	const bool salvage = operationSalvageActive();
+	if (salvage && createNewGroup)
+		msgPlayer->setCurrentlySelectedAIGroup(nullptr);
+#endif
 
 	for (Int i = 1; i < msg->getArgumentCount(); ++i) {
 		Object *obj = findObjectByID( msg->getArgument( i )->objectID );
@@ -2040,6 +2045,10 @@ bool GameLogic::onCreateSelectedGroup(MAYBE_UNUSED GameMessage *msg)
 			continue;
 		}
 
+#if RTS_ZEROHOUR
+		if (salvage && !operationSalvageCanSelect(obj, msgPlayer))
+			continue;
+#endif
 		selectObject(obj, createNewGroup && firstObject, msgPlayer->getPlayerMask());
 		firstObject = FALSE;
 	}

@@ -3742,7 +3742,8 @@ void Player::processSelectTeamGameMessage(Int hotkeyNum) {
 
 	for (Int i = 0; i < numObjs; ++i)
 	{
-		m_currentSelection->addObject(objectList[i]);
+		if (!operationSalvageActive() || operationSalvageCanSelect(objectList[i], this))
+			m_currentSelection->addObject(objectList[i]);
 	}
 
 	if( numObjs > 0 )
@@ -3773,13 +3774,98 @@ void Player::processAddTeamGameMessage(Int hotkeyNum) {
 	Int numObjs = objectList.size();
 
 	for (Int i = 0; i < numObjs; ++i) {
-		m_currentSelection->addObject(objectList[i]);
+		if (!operationSalvageActive() || operationSalvageCanSelect(objectList[i], this))
+			m_currentSelection->addObject(objectList[i]);
 	}
 }
 
 //-------------------------------------------------------------------------------------------------
 /** Select a hotkey team based on this GameMessage */
 //-------------------------------------------------------------------------------------------------
+bool operationSalvageActive()
+{
+	if (!TheGameLogic || !TheGlobalData || !TheGameLogic->isInGame())
+		return false;
+#if defined(_WIN32)
+	// Only isolated test processes may use the normal map as a test fixture.
+	if (std::getenv("GENERALS_RESYNC_TEST_USERDATA") && std::getenv("GENERALS_SALVAGE_TEST"))
+		return true;
+#endif
+
+	// Only a synchronized dedicated scenario enables these rules, never a local option.
+	const char *name = TheGlobalData->m_mapName.str();
+	if (!name)
+		return false;
+	const char *base = name;
+	for (const char *c = name; *c; ++c)
+		if (*c == '/' || *c == '\\')
+			base = c + 1;
+	const AsciiString map(base);
+	return map.compareNoCase("operation_salvage.map") == 0 ||
+		map.compareNoCase("operation_salvage_test.map") == 0;
+}
+
+Bool Player::operationSalvageHasSelected(const Object *obj) const
+{
+	return obj && m_currentSelection && m_currentSelection->isOnSquad(obj);
+}
+
+bool operationSalvageIsSharedUnit(const Object *obj)
+{
+	if (!obj || !(obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_INFANTRY) || obj->isKindOf(KINDOF_DOZER)) ||
+		obj->isKindOf(KINDOF_STRUCTURE) || obj->isEffectivelyDead() || obj->isDestroyed() ||
+		obj->isContained() || obj->isKindOf(KINDOF_HERO) || obj->isKindOf(KINDOF_NO_SELECT))
+		return false;
+	const Player *owner = obj->getControllingPlayer();
+	return owner && owner->getPlayerType() == PLAYER_HUMAN;
+}
+
+static bool salvageEligible(const Object *obj, const Player *player)
+{
+	if (!player || !player->isPlayerActive() || player->getPlayerType() != PLAYER_HUMAN ||
+		!operationSalvageIsSharedUnit(obj))
+		return false;
+	const Player *owner = obj->getControllingPlayer();
+	return owner == player || (player->getRelationship(owner->getDefaultTeam()) == ALLIES &&
+		owner->getRelationship(player->getDefaultTeam()) == ALLIES);
+}
+
+const Player *operationSalvageReservation(const Object *obj)
+{
+	if (!ThePlayerList || !operationSalvageIsSharedUnit(obj))
+		return nullptr;
+	// The existing synchronized, snapshot-persisted selection squad is the
+	// reservation. No local UI or wall-clock state influences this decision.
+	for (Int i = 0; i < ThePlayerList->getPlayerCount(); ++i)
+	{
+		const Player *p = ThePlayerList->getNthPlayer(i);
+		if (salvageEligible(obj, p) && p->operationSalvageHasSelected(obj))
+			return p;
+	}
+	return nullptr;
+}
+
+bool operationSalvageCanSelect(const Object *obj, const Player *player)
+{
+	if (!obj || !player)
+		return false;
+	if (!operationSalvageActive() || !operationSalvageIsSharedUnit(obj))
+		return obj->getControllingPlayer() == player;
+	if (!salvageEligible(obj, player))
+		return false;
+	const Player *reservation = operationSalvageReservation(obj);
+	return !reservation || reservation == player;
+}
+
+bool operationSalvageCanIssue(const Object *obj, const Player *player)
+{
+	if (!obj || !player)
+		return false;
+	if (!operationSalvageActive() || !operationSalvageIsSharedUnit(obj))
+		return obj->getControllingPlayer() == player;
+	return salvageEligible(obj, player) && operationSalvageReservation(obj) == player;
+}
+
 void Player::getCurrentSelectionAsAIGroup(AIGroup *group) {
 	if (m_currentSelection != nullptr) {
 		m_currentSelection->aiGroupFromSquad(group);

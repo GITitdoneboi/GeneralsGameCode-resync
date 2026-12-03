@@ -638,6 +638,7 @@ public:
 
 	// fills an AIGroup object that is the currently selected group.
 	void getCurrentSelectionAsAIGroup(AIGroup *group);
+	Bool operationSalvageHasSelected(const Object *obj) const;
 
 	// sets the currently selected group to be the given AIGroup
 	void setCurrentlySelectedAIGroup(AIGroup *group);
@@ -830,3 +831,10 @@ private:
 	Bool									m_isPlayerDead;
 	Bool									m_logicalRetaliationModeEnabled;
 };
+
+// Operation: Salvage is deliberately enabled only by its dedicated map.
+bool operationSalvageActive();
+bool operationSalvageIsSharedUnit(const Object *obj);
+const Player *operationSalvageReservation(const Object *obj);
+bool operationSalvageCanSelect(const Object *obj, const Player *player);
+bool operationSalvageCanIssue(const Object *obj, const Player *player);

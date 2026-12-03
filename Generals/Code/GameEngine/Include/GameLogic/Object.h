@@ -244,6 +244,7 @@ public:
 	Bool isLogicallyVisible() const; ///< Returns whether the object is logically visible to the player, irrespective of shroud.
 
 	Bool isLocallyControlled() const;
+	Bool isLocallyCommandable() const { return isLocallyControlled(); }
 	Bool isLocallyViewed() const;
 	Bool isNeutralControlled() const;
 

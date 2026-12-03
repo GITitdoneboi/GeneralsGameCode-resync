@@ -303,7 +303,7 @@ Bool AIGroup::removeAnyObjectsNotOwnedByPlayer( const Player *ownerPlayer )
 			continue;
 		}
 
-		if (obj->getControllingPlayer() != ownerPlayer) {
+		if (!operationSalvageCanIssue(obj, ownerPlayer)) {
 			// Advance the iterator first, its about to become invalid.
 			++it;
 
