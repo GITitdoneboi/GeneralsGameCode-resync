@@ -3454,6 +3454,81 @@ static void privateSalvageArtilleryProof()
     checkpointTrace(line);
 }
 
+// Exercise the real LAN selection, queue and cancellation messages on a
+// teammate-owned barracks, not merely its local commandability.
+static void privateSalvageSharedProductionProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_CREW_TEST",nullptr,0) ||
+       !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
+    const unsigned frame=TheGameLogic->getFrame();
+    if(frame!=45 && frame!=60 && frame!=100 && frame!=135 && frame!=165)return;
+    static ObjectID producerID=INVALID_ID;
+    static unsigned cashBefore=0;
+    auto *owner=ThePlayerList->getPlayerFromSlotIndex(0);
+    auto *guest=ThePlayerList->getPlayerFromSlotIndex(1);
+    auto *local=ThePlayerList->getLocalPlayer();
+    if(!owner || !guest || !local)return;
+    const Int slot=ThePlayerList->getSlotIndex(local->getPlayerIndex());
+    Object *producer=TheGameLogic->findObjectByID(producerID);
+    if(frame==45)
+    {
+        Object *hero=nullptr;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(o->isKindOf(KINDOF_HERO) && o->getControllingPlayer()==owner){hero=o;break;}
+        const ThingTemplate *barracks=TheThingFactory->findTemplate("AmericaBarracks");
+        if(!hero || !barracks){checkpointTrace("SALVAGE_CREW_FAIL no_barracks_fixture");return;}
+        producer=TheThingFactory->newObject(barracks,owner->getDefaultTeam());
+        if(!producer){checkpointTrace("SALVAGE_CREW_FAIL spawn_barracks");return;}
+        Coord3D pos=*hero->getPosition();pos.x+=180;producer->setPosition(&pos);
+        producerID=producer->getID();
+        owner->setCanBuildUnits(TRUE);
+        owner->getMoney()->deposit(1200,FALSE,FALSE,TRUE);
+        cashBefore=owner->getMoney()->countMoney();
+        if(!operationSalvageIsSharedUnit(producer) || !operationSalvageCanSelect(producer,guest))
+            checkpointTrace("SALVAGE_CREW_FAIL shared_barracks_select");
+    }
+    else if(frame==60 && slot==1)
+    {
+        auto *msg=TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+        msg->appendBooleanArgument(TRUE);msg->appendObjectIDArgument(producerID);
+    }
+    else if(frame==100)
+    {
+        if(!producer || !operationSalvageCanIssue(producer,guest) || operationSalvageCanIssue(producer,owner))
+        {checkpointTrace("SALVAGE_CREW_FAIL shared_barracks_reservation");return;}
+        if(slot==1)
+        {
+            const ThingTemplate *ranger=TheThingFactory->findTemplate("AmericaInfantryRanger");
+            if(!ranger){checkpointTrace("SALVAGE_CREW_FAIL no_ranger");return;}
+            auto *msg=TheMessageStream->appendMessage(GameMessage::MSG_QUEUE_UNIT_CREATE);
+            msg->appendIntegerArgument(ranger->getTemplateID());
+            msg->appendIntegerArgument(producer->getProductionUpdateInterface()->requestUniqueUnitID());
+        }
+    }
+    else if(frame==135)
+    {
+        auto *pu=producer?producer->getProductionUpdateInterface():nullptr;
+        const ProductionEntry *e=pu?pu->firstProduction():nullptr;
+        if(!e || pu->getProductionCount()!=1 || owner->getMoney()->countMoney()>=cashBefore)
+        {checkpointTrace("SALVAGE_CREW_FAIL shared_barracks_queue");return;}
+        checkpointTrace("SALVAGE_SHARED_BARRACKS_QUEUE_PASS");
+        if(slot==1)
+        {
+            auto *msg=TheMessageStream->appendMessage(GameMessage::MSG_CANCEL_UNIT_CREATE);
+            msg->appendIntegerArgument(e->getProductionID());
+        }
+    }
+    else if(frame==165)
+    {
+        auto *pu=producer?producer->getProductionUpdateInterface():nullptr;
+        if(!pu || pu->getProductionCount()!=0 || owner->getMoney()->countMoney()!=cashBefore)
+            checkpointTrace("SALVAGE_CREW_FAIL shared_barracks_cancel");
+        else checkpointTrace("SALVAGE_SHARED_BARRACKS_CANCEL_PASS");
+        if(slot==1)TheMessageStream->appendMessage(GameMessage::MSG_DESTROY_SELECTED_GROUP);
+    }
+}
+
 static void privateSalvageCrewProof()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
@@ -5679,7 +5754,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageCrewProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

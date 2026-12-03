@@ -3929,9 +3929,14 @@ Bool Player::operationSalvageHasSelected(const Object *obj) const
 
 bool operationSalvageIsSharedUnit(const Object *obj)
 {
-	if (!obj || !(obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_INFANTRY) || obj->isKindOf(KINDOF_DOZER)) ||
-		obj->isKindOf(KINDOF_STRUCTURE) || obj->isEffectivelyDead() || obj->isDestroyed() ||
+	if (!obj || obj->isEffectivelyDead() || obj->isDestroyed() ||
 		obj->isContained() || obj->isKindOf(KINDOF_HERO) || obj->isKindOf(KINDOF_NO_SELECT))
+		return false;
+	const bool production = obj->isKindOf(KINDOF_STRUCTURE) &&
+		!obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
+		const_cast<Object*>(obj)->getProductionUpdateInterface() != nullptr;
+	if (!production && (obj->isKindOf(KINDOF_STRUCTURE) ||
+		!(obj->isKindOf(KINDOF_VEHICLE) || obj->isKindOf(KINDOF_INFANTRY) || obj->isKindOf(KINDOF_DOZER))))
 		return false;
 	const Player *owner = obj->getControllingPlayer();
 	return owner && owner->getPlayerType() == PLAYER_HUMAN;

@@ -485,8 +485,11 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 				break;
 
 			// sanity, we must control the producer ... if this isn't true they might be hacking the game
-			if( !producer->isLocallyControlled() )
-				break;
+#if RTS_ZEROHOUR
+			if (!producer->isLocallyCommandable()) break;
+#else
+			if( !producer->isLocallyControlled() ) break;
+#endif
 
 			// send a message to cancel that particular production entry
 			GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_CANCEL_UNIT_CREATE );

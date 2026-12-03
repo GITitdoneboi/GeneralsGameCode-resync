@@ -25,6 +25,9 @@ Use the same test ZIP and matching game version/data on every PC.
    then order an infantry unit to board. Board allied vehicles together, and
    use Evacuate to dismount. An empty captured vehicle needs a new driver.
    Allied heroes can share a garrison or vehicle if it has free seats.
+   Barracks and other completed production buildings are shared too.
+   Release your selection so another commander can select the building
+   and queue units using the shared treasury.
    Lotus has a close-range knife, and her Capture Building power can also
    recruit exposed enemy infantry. Her vehicle-disable hack takes 3 seconds
    to activate. Jarmen can place timed or remote charges and booby traps without a setup
@@ -38,8 +41,11 @@ Start fresh matches with this version; earlier USA 5 checkpoints do not
 contain compatible crew and construction state. Recovery preserves the USA 5
 scenario and patrol routes. Cosmetic GenericDebris is suppressed in this
 LAN preview to avoid the destruction-debris synchronization fault.
-Enemy rebuilding uses available dozers, travel and construction, with a
-cooldown after structures are lost rather than an instant replacement. The launcher returns to a clean main menu if
+Enemy dozers seek new reachable terrain and establish separate outposts
+with native construction, rather than repeating authored forward plots.
+The main base continues building independently. Lost outposts are replaced
+at new sites after a cooldown; expansion decisions are recorded in
+salvage-expansion-trace.tsv in the match's isolated user-data folder. The launcher returns to a clean main menu if
 a future recovery fails. Standalone save/rejoin remains experimental.
 Allow LAN traffic on your private Windows network if prompted. Do not expose
 the game to the public internet. LAN/VPN discovery depends on your network.

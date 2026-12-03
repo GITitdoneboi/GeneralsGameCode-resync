@@ -1805,9 +1805,12 @@ bool GameLogic::onCancelUpgrade(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &curre
 	if( producer == nullptr || upgradeT == nullptr )
 		return false;
 
-	// the player must actually control the producer object
-	if( producer->getControllingPlayer() != msgPlayer )
-		return false;
+	// The selection reservation also authorizes allied Salvage production.
+#if RTS_ZEROHOUR
+	if (!operationSalvageCanIssue(producer,msgPlayer)) return false;
+#else
+	if( producer->getControllingPlayer() != msgPlayer ) return false;
+#endif
 
 	// producer must have a production update
 	ProductionUpdateInterface *pu = producer->getProductionUpdateInterface();
@@ -1847,6 +1850,25 @@ bool GameLogic::onQueueUnitCreate(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &cur
 		return false;
 	}
 
+#if RTS_ZEROHOUR
+	if (operationSalvageActive() && producer->isKindOf(KINDOF_STRUCTURE) &&
+		operationSalvageIsSharedUnit(producer))
+	{
+		if (!operationSalvageCanIssue(producer,getMessagePlayer(msg))) return false;
+		// A producer can change controllers; the local GUI ID counters are
+		// not synchronized across controllers. Allocate a deterministic ID
+		// from the simulation frame and the existing queue instead.
+		UnsignedInt candidate = (getFrame() & 0x007fffffU)*128U+1;
+		for (;; ++candidate)
+		{
+			bool used=false;
+			for (const ProductionEntry *e=pu->firstProduction();e;e=pu->nextProduction(e))
+				if (e->getProductionID()==(ProductionID)candidate) { used=true; break; }
+			if (!used) break;
+		}
+		productionID=(ProductionID)candidate;
+	}
+#endif
 	// queue the build
 	pu->queueCreateUnit( whatToCreate, productionID );
 
@@ -1868,9 +1890,12 @@ bool GameLogic::onCancelUnitCreate(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &cu
 	if( producer == nullptr )
 		return false;
 
-	// sanity, the player must control the producer
-	if( producer->getControllingPlayer() != msgPlayer )
-		return false;
+	// The selection reservation also authorizes allied Salvage production.
+#if RTS_ZEROHOUR
+	if (!operationSalvageCanIssue(producer,msgPlayer)) return false;
+#else
+	if( producer->getControllingPlayer() != msgPlayer ) return false;
+#endif
 
 	// get the unit production interface
 	ProductionUpdateInterface *pu = producer->getProductionUpdateInterface();
