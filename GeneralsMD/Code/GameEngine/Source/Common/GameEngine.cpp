@@ -3756,6 +3756,81 @@ static void privateSalvageVehicleProof()
     if(frame==402)checkpointTrace(TheScriptEngine->isGameEnding()?"SALVAGE_VEHICLE_QA_DEFEAT_PASS":"SALVAGE_VEHICLE_QA_DEFEAT_FAIL");
 }
 
+static void privateSalvageGarrisonDefenseProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_GARRISON_QA",nullptr,0) ||
+       !TheGameLogic->isInSinglePlayerGame() || !operationSalvageOpeningEnabled())return;
+    const unsigned frame=TheGameLogic->getFrame();
+    if(frame!=120 && frame!=180 && frame!=210 && frame!=240 && frame!=270 && frame!=330 && frame!=450)return;
+    static ObjectID heroID=INVALID_ID,buildingID=INVALID_ID,rocketID=INVALID_ID;
+    static Real initialHP=0; static bool acquired=false;
+    Object *hero=TheGameLogic->findObjectByID(heroID),*building=TheGameLogic->findObjectByID(buildingID),
+        *rocket=TheGameLogic->findObjectByID(rocketID);
+    Player *enemy=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+        if(o->getName().compareNoCase("salvage_enemy_hq")==0)enemy=o->getControllingPlayer();
+    if(!enemy)return;
+    if(frame==120)
+    {
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(o->getName().startsWithNoCase("salvage_hero_burton"))hero=o;
+        if(!hero){checkpointTrace("SALVAGE_DEFENSE_FAIL no_hero");return;}
+        Real best=1e20f;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+        {
+            if(o->isDestroyed()||o->isEffectivelyDead()||!o->getContain()||
+               !o->getContain()->isGarrisonable()||o->getContain()->getContainCount()||
+               !o->isKindOf(KINDOF_STRUCTURE)||hero->getRelationship(o)==ENEMIES)continue;
+            Real dx=o->getPosition()->x-hero->getPosition()->x,dy=o->getPosition()->y-hero->getPosition()->y,d=dx*dx+dy*dy;
+            if(d<best){best=d;building=o;}
+        }
+        if(!building){checkpointTrace("SALVAGE_DEFENSE_FAIL no_building");return;}
+        heroID=hero->getID();buildingID=building->getID();
+        Coord3D p=*building->getPosition();p.x+=18;
+        hero->setPosition(&p);hero->getAI()->aiEnter(building,CMD_FROM_SCRIPT);
+    }
+    else if(frame==180)
+    {
+        if(!hero || !building || hero->getContainedBy()!=building){checkpointTrace("SALVAGE_DEFENSE_FAIL no_garrison");return;}
+        rocket=TheThingFactory->newObject(TheThingFactory->findTemplate("AmericaInfantryMissileDefender"),enemy->getDefaultTeam());
+        if(!rocket){checkpointTrace("SALVAGE_DEFENSE_FAIL no_rocket");return;}
+        Coord3D p=*building->getPosition();p.x+=230;p.z=TheTerrainLogic->getGroundHeight(p.x,p.y);
+        rocket->setPosition(&p);rocketID=rocket->getID();initialHP=rocket->getBodyModule()->getHealth();
+        hero->setWeaponLock(SECONDARY_WEAPON,LOCKED_PERMANENTLY);
+        rocket->getAI()->aiAttackObject(building,NO_MAX_SHOTS_LIMIT,CMD_FROM_SCRIPT);
+        checkpointTrace("SALVAGE_DEFENSE_ROCKET_ORDER");
+    }
+    else if(hero && building && rocketID!=INVALID_ID)
+    {
+        bool dead=!rocket || rocket->isEffectivelyDead() || rocket->isDestroyed();
+        bool hit=dead || rocket->getBodyModule()->getHealth()<initialHP;
+        if(rocket && hero->getAI()->getCurrentVictim()==rocket)acquired=true;
+        char line[260];
+        snprintf(line,sizeof(line),"SALVAGE_DEFENSE frame=%u acquired=%d hit=%d hp=%.1f shroud=%d canattack=%d weapon=%s garrison=%d",
+          frame,(int)acquired,(int)hit,rocket?(double)rocket->getBodyModule()->getHealth():0.0,
+          rocket?(int)rocket->getShroudedStatus(hero->getControllingPlayer()->getPlayerIndex()):-1,
+          rocket?(int)hero->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,rocket,CMD_FROM_AI):-1,
+          hero->getCurrentWeapon()?hero->getCurrentWeapon()->getName().str():"none",hero->getContainedBy()==building);
+        checkpointTrace(line);
+        if(frame==330 || frame==450)checkpointTrace(hit && hero->getContainedBy()==building?"SALVAGE_DEFENSE_AUTO_PASS":"SALVAGE_DEFENSE_AUTO_FAIL");
+        if(frame==450 && !hero->isEffectivelyDead())
+        {
+            Player *owner=hero->getControllingPlayer();
+            Object *target=TheThingFactory->newObject(TheThingFactory->findTemplate("AmericaVehicleHumvee"),enemy->getDefaultTeam());
+            if(!target)return;
+            Coord3D p=*building->getPosition();p.y+=170;target->setPosition(&p);
+            const unsigned price=target->getTemplate()->calcCostToBuild(enemy),before=owner->getMoney()->countMoney();
+            DamageInfo damage;damage.in.m_damageType=DAMAGE_UNRESISTABLE;damage.in.m_deathType=DEATH_NORMAL;
+            damage.in.m_sourceID=heroID;damage.in.m_amount=1000000.0f;damage.in.m_kill=TRUE;
+            target->attemptDamage(&damage);
+            unsigned after=owner->getMoney()->countMoney();
+            snprintf(line,sizeof(line),"SALVAGE_UNIT_BOUNTY_%s before=%u after=%u price=%u",
+              after==before+(price+1)/2?"PASS":"FAIL",before,after,price);checkpointTrace(line);
+        }
+    }
+}
+
 static void privateSalvageCrewProof()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
@@ -4038,7 +4113,8 @@ static void privateSalvageEconomyProof()
         checkpointTrace(line);
         report("HOSTILITY",false,wallet->countMoney());return;
     }
-    const UnsignedInt expected=(victim->getTemplate()->calcCostToBuild(victim->getControllingPlayer())+4)/5;
+    const UnsignedInt price=victim->getTemplate()->calcCostToBuild(victim->getControllingPlayer());
+    const UnsignedInt expected=victim->isKindOf(KINDOF_STRUCTURE)?(price+4)/5:(price+1)/2;
     DamageInfo damage;
     damage.in.m_damageType=DAMAGE_UNRESISTABLE;
     damage.in.m_deathType=DEATH_NORMAL;
@@ -6166,7 +6242,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();

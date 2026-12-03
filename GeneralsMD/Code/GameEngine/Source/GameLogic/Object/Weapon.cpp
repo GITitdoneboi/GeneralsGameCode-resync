@@ -765,7 +765,7 @@ Bool WeaponTemplate::shouldProjectileCollideWith(
 // execution. Previously fireWeaponTemplate re-checked the unmodified range.
 static Real salvageGarrisonRifleRange(const Object *source,const AsciiString &weapon,Real range)
 {
-    if(source && range<240.0f && operationSalvageOpeningEnabled() &&
+    if(source && range<300.0f && operationSalvageOpeningEnabled() &&
        weapon.compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
        source->getTemplate()->getName().compareNoCase("AmericaInfantryColonelBurton")==0 &&
        operationSalvageParticipant(source->getControllingPlayer()))
@@ -773,7 +773,7 @@ static Real salvageGarrisonRifleRange(const Object *source,const AsciiString &we
         const Object *container=source->getContainedBy();
         const ContainModuleInterface *contain=container?container->getContain():nullptr;
         if(container && container->isKindOf(KINDOF_STRUCTURE) && contain && contain->isGarrisonable())
-            return 240.0f;
+            return 300.0f;
     }
     return range;
 }

@@ -56,7 +56,7 @@ Evidence: build/resume-lobby-tests/20261203-161611-Export-f73ca6d3
 - Fresh scenario starts slot 0 with Burton, slot 1 with Lotus, slot 2 with
   Jarmen, with no standard starting buildings or dozers.
 - Three eligible human commanders use one serialized treasury, initially
-  zero; the stock 20% GLA Cash Bounty is the sole ordinary credit path.
+  zero; destroying hostile units pays 50% of their purchase cost to the shared treasury through the native bounty path. Structures retain the stock 20% bounty.
   Paid production/construction cancellation can still refund.
 - Ordinary income is suppressed, including collection, sales and script
   cash. Shared wallet balance and bounty rates enter the simulation CRC.
@@ -383,3 +383,5 @@ Native crush-capable enemy vehicles can down exposed heroes. A surviving hero
 can still revive teammates; a total hero wipe triggers the stock defeat screen
 and automatic match exit. The LAN host can request a synchronized opening-state
 restart once the opening checkpoint is available.
+
+USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Each FOB plans a compact road-aligned supply centre, power, barracks, defense and factory before construction. Patrols detect nearby player structures by their edges and return to their routes. Garrisoned Burton selects his rifle, can return fire with its extended range and prioritizes visible attackers.

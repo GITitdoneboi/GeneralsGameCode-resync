@@ -2477,11 +2477,13 @@ void Player::doBountyForKill(const Object* killer, const Object* victim)
 		return;
 
 	Int costToBuild = victim->getTemplate()->calcCostToBuild(victim->getControllingPlayer());
+    const Real bountyRate=operationSalvageParticipant(this) && !victim->isKindOf(KINDOF_STRUCTURE)
+        ?0.5f:m_cashBountyPercent;
 #if RETAIL_COMPATIBLE_CRC
-	Int bounty = REAL_TO_INT_CEIL(costToBuild * m_cashBountyPercent);
+	Int bounty = REAL_TO_INT_CEIL(costToBuild * bountyRate);
 #else
 	// TheSuperHackers @bugfix Stubbjax 20/02/2026 Subtract epsilon to ensure bounty is rounded up correctly.
-	Int bounty = WWMath::Ceil((costToBuild * m_cashBountyPercent) - WWMATH_EPSILON);
+	Int bounty = WWMath::Ceil((costToBuild * bountyRate) - WWMATH_EPSILON);
 #endif
 
 	if( bounty )
