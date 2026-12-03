@@ -748,6 +748,13 @@ void GameEngine::init()
             TheWritableGlobalData->m_initialFile = checkpointMap;
         }
 
+        // Explicit isolated single-player playtest; no synthetic inputs, frame limit or
+        // multiplayer fixture. Only the authored Salvage solo map is allowed.
+        char salvagePreview[1024]={};
+        if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) &&
+            GetEnvironmentVariableA("GENERALS_SALVAGE_SOLO_PREVIEW",salvagePreview,sizeof(salvagePreview)) &&
+            AsciiString(salvagePreview).endsWithNoCase("operation_salvage_test.map"))
+            TheWritableGlobalData->m_initialFile=salvagePreview;
         // This allows us to run a map from the command line
 		if (TheGlobalData->m_initialFile.isEmpty() == FALSE)
 		{
@@ -3436,7 +3443,7 @@ static void privateSalvageOpeningProof()
                 if(o->isKindOf(KINDOF_HERO) && o->getTemplate()->getName().compareNoCase(names[slot])==0)
                 {++heroes[slot];if(slot==0)hostHero=o;}
             }
-            if(o->getName().compareNoCase("salvage_capture_proof")==0)builder=o;
+            if(o->getName().compareNoCase(GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0) ? "salvage_capture_west_dozer" : "salvage_capture_proof")==0)builder=o;
         }
         bool valid=hostHero && builder && builder->getControllingPlayer()==ThePlayerList->getNeutralPlayer();
         for(int i=0;i<3;++i)valid=valid && count[i]==1 && heroes[i]==1;
@@ -5083,7 +5090,13 @@ static void runPrivateLanGuiSmoke()
                 const int aiCount=atoi(aiText);
                 if(aiCount<0 || testCount+aiCount>MAX_SLOTS){testWrite("gui-live-setup-error.txt","INVALID_TEST_AI_COUNT");stage=7;return;}
                 for(int n=testCount;n<testCount+aiCount;++n)game->getLANSlot(n)->setState(SLOT_BRUTAL_AI);
-                game->setMap(AsciiString("Maps\\Twilight Flame\\Twilight Flame.map"));
+                if (GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0))
+                {
+                    AsciiString path=TheMapCache->getUserMapDir();
+                    path.concat("\\operation_salvage\\operation_salvage.map");
+                    game->setMap(path);
+                }
+                else game->setMap(AsciiString("Maps\\Twilight Flame\\Twilight Flame.map"));
                 if (GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0))
                 {
                     for (int n=0; n<testCount; ++n) game->getLANSlot(n)->setTeamNumber(0);
@@ -5195,6 +5208,8 @@ static void runPrivateLanGuiSmoke()
                     if (!slot->isOccupied()) continue;
                     const int team=slot->isHuman()?0:1;
                     if(slot->getTeamNumber()!=team){slot->setTeamNumber(team);changed=true;}
+                    if (GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0) && slot->getStartPos()!=n)
+                    {slot->setStartPos(n);changed=true;}
                     const char *faction = slot->isHuman()
                         ? (n==0?"FactionAmerica":n==1?"FactionChina":"FactionGLA")
                         : "FactionAmerica";

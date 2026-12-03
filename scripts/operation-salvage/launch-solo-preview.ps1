@@ -1,0 +1,28 @@
+[CmdletBinding()]
+param(
+ [Parameter(Mandatory=$true)][string]$Binary,
+ [Parameter(Mandatory=$true)][string]$Runtime,
+ [Parameter(Mandatory=$true)][string]$Profile
+)
+$ErrorActionPreference='Stop'
+$Binary=(Resolve-Path -LiteralPath $Binary).Path
+$Runtime=(Resolve-Path -LiteralPath $Runtime).Path
+if($Binary -notlike '*\build\*' -or $Runtime -notlike '*\build\*' -or $Profile -notlike '*\build\*'){
+ throw 'Use only isolated build runtime and profile paths'
+}
+$mapdir=Join-Path $Profile 'Maps\operation_salvage_test'
+python (Join-Path $PSScriptRoot 'generate_map.py') $mapdir --solo
+if($LASTEXITCODE -ne 0){throw 'Solo map generation failed'}
+$exe=Join-Path $Runtime ('generalszh-salvage-playtest-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
+Copy-Item -LiteralPath $Binary $exe
+$vars=@('GENERALS_GFX','GENERALS_RESYNC_TEST_USERDATA','GENERALS_SALVAGE_SOLO_PREVIEW')
+$saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
+try {
+ $env:GENERALS_GFX='vulkan'
+ $env:GENERALS_RESYNC_TEST_USERDATA=$Profile
+ $env:GENERALS_SALVAGE_SOLO_PREVIEW=Join-Path $mapdir 'operation_salvage_test.map'
+ if(!(Test-Path (Join-Path $Profile 'Options.ini'))){
+  'Resolution = 1600 900','IdealStaticGameLOD = High','StaticGameLOD = High'|Set-Content (Join-Path $Profile 'Options.ini') -Encoding ascii
+ }
+ Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
+} finally {foreach($v in $vars){[Environment]::SetEnvironmentVariable($v,$saved[$v],'Process')}}

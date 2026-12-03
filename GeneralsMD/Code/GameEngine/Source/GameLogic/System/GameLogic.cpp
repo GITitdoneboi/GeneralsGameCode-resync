@@ -564,7 +564,7 @@ static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, P
 				// Isolated opening test only: place one marked abandoned dozer
 				// outside the capture radius of the first hero.
 				if (slotNum == 0 && std::getenv("GENERALS_RESYNC_TEST_USERDATA") &&
-					std::getenv("GENERALS_SALVAGE_TEST") && std::getenv("GENERALS_SALVAGE_OPENING_TEST"))
+					std::getenv("GENERALS_SALVAGE_TEST") && std::getenv("GENERALS_SALVAGE_OPENING_TEST") && !std::getenv("GENERALS_SALVAGE_MAP_TEST"))
 				{
 					Coord3D abandonedPos = *hero->getPosition();
 					abandonedPos.x += 85.0f;

@@ -3800,7 +3800,7 @@ bool operationSalvageActive()
 		return false;
 #if defined(_WIN32)
 	// Only isolated test processes may use the normal map as a test fixture.
-	if (std::getenv("GENERALS_RESYNC_TEST_USERDATA") && std::getenv("GENERALS_SALVAGE_TEST"))
+	if (std::getenv("GENERALS_RESYNC_TEST_USERDATA") && std::getenv("GENERALS_SALVAGE_TEST") && !std::getenv("GENERALS_SALVAGE_MAP_TEST"))
 		return true;
 #endif
 
@@ -3822,6 +3822,8 @@ bool operationSalvageParticipant(const Player *player)
 	if (!operationSalvageActive() || !ThePlayerList || !player ||
 		player == ThePlayerList->getNeutralPlayer() || player->getPlayerType() != PLAYER_HUMAN || !player->isPlayableSide())
 		return false;
+	if (TheGameLogic->isInSinglePlayerGame())
+		return player->getPlayerNameKey() == NAMEKEY("SalvageCommander");
 	const Int slot = ThePlayerList->getSlotIndex(player->getPlayerIndex());
 	return slot >= 0 && slot < 3;
 }

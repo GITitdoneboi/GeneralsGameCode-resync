@@ -103,3 +103,27 @@ Normal LAN regression on the Phase 2 binary:
 build/resume-lobby-tests/20261203-165223-Export-b7826789
 Three peers, 59 distinct movement states, checkpoint export, 301 matching
 continuation frames, no Salvage mode enabled.
+
+## Phase 3A: original scenario draft
+
+generate_map.py creates an entirely original desert-valley height map, with
+four start positions, three hero insertion points, six equipment caches,
+three enemy scout groups, guarded depots and a fortified northern approach.
+No retail map was copied. Names of installed terrain and unit templates are
+referenced. Run the generator with an output folder named operation_salvage.
+For solo playtesting, pass --solo and use an operation_salvage_test folder.
+The solo variant places all three heroes under one local commander, at the
+same insertion points, and uses the regular kill bounty and capture rules.
+
+The multiplayer map passes a real custom-map LAN fixture with three peers:
+build/resume-lobby-tests/20261203-170436-Export-5d21042e
+All 9 opening and economy assertions, checkpoint export and 301 matching
+continuation frames. The map is not a finished campaign. Placement/geometry,
+base building, guard behaviour, AI patrol and intelligence reporting need
+playtesting. No scout movement/report logic is included yet in Phase 3A.
+
+Use scripts/operation-salvage/launch-solo-preview.ps1 with isolated -Binary,
+-Runtime and -Profile build paths. It generates a separate map/profile and
+starts a separate process, without modifying the installed game or sending
+synthetic inputs. The live user playtest loaded at frame zero with the camera
+centred on Burton at (280,260).
