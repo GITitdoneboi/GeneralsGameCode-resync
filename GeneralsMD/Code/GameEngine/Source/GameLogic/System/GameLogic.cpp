@@ -931,9 +931,13 @@ static bool salvagePreviewRadarSite(const Region3D &extent, Object *anchor,
     const ThingTemplate *guard=TheThingFactory->findTemplate("AmericaInfantryRanger");
     if(!tower || !guard || !anchor || !anchor->getAI())return false;
     const Real w=extent.hi.x-extent.lo.x,h=extent.hi.y-extent.lo.y;
-    // The authored chain-link compound has parallel sides at y-x=1209 and
-    // 1636, with its entrance at x+y=3630. Centre the tower in that clearing.
-    const Coord3D desired={1257.0f,2679.0f,0};
+    // The front fenced clearing spans x+y=3630 (entrance fence) to
+    // x+y=3939 (the far fence end and the opposed stadium lights).
+    // Its side fences lie at y-x=1210 and approximately 1634.
+    // The previous station sat on the far light line, not the centre.
+    const Real midSum=(3630.0f+3939.0f)*0.5f;
+    const Real midDiff=(1210.0f+1634.0f)*0.5f;
+    const Coord3D desired={(midSum-midDiff)*0.5f,(midSum+midDiff)*0.5f,0};
     const Real fenceAngle=0.7853981634f;
     auto legal=[&](Coord3D &p,const ThingTemplate *t,Player *owner)
     {
