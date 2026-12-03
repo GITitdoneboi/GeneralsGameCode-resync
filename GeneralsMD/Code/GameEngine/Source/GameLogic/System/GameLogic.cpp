@@ -90,6 +90,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/StealthUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
+#include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/CreateModule.h"
 #include "GameLogic/Module/DestroyModule.h"
 #include "GameLogic/Module/OpenContain.h"
@@ -4294,6 +4295,115 @@ static void operationSalvageHealingTick()
 	}
 }
 
+static bool operationSalvageQueueUnit(Object *factory, const char *name)
+{
+	if (!factory || factory->isDisabled() ||
+		factory->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))
+		return false;
+	ProductionUpdateInterface *production = factory->getProductionUpdateInterface();
+	const ThingTemplate *plan = TheThingFactory->findTemplate(AsciiString(name));
+	if (!production || !plan || production->getProductionCount() != 0 ||
+		TheBuildAssistant->canMakeUnit(factory, plan) != CANMAKE_OK ||
+		production->canQueueCreateUnit(plan) != CANMAKE_OK)
+		return false;
+	return production->queueCreateUnit(plan, production->requestUniqueUnitID());
+}
+
+static void operationSalvageEnemyBaseTick()
+{
+	// All decisions use synchronized objects, authored waypoints and the
+	// simulation frame. Pay stock prices and use real construction/production.
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	if (!operationSalvageOpeningEnabled() || !TheTerrainLogic || frame < 90 || frame % 60 != 0)
+		return;
+	Object *hq = nullptr;
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+	{
+		Player *owner = obj->getControllingPlayer();
+		if (owner && owner->getPlayerType() == PLAYER_COMPUTER && owner->isPlayerActive() &&
+			!obj->isEffectivelyDead() && !obj->isDestroyed() &&
+			obj->getTemplate()->getName().compareNoCase("AmericaCommandCenter") == 0)
+		{
+			hq = obj;
+			break;
+		}
+	}
+	if (!hq)
+		return;
+	Player *owner = hq->getControllingPlayer();
+	struct Plan { const char *object; const char *waypoint; };
+	static const Plan plans[] = {
+		{"AmericaPowerPlant", "salvage_enemy_power"},
+		{"AmericaSupplyCenter", "salvage_enemy_supply"},
+		{"AmericaBarracks", "salvage_enemy_barracks"},
+		{"AmericaWarFactory", "salvage_enemy_factory"}
+	};
+	Object *buildings[4] = {};
+	Object *dozer = nullptr;
+	Int dozers = 0, rangers = 0, tanks = 0, chinooks = 0;
+	bool building = false;
+	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+	{
+		if (obj->getControllingPlayer() != owner || obj->isEffectivelyDead() || obj->isDestroyed())
+			continue;
+		const AsciiString &name = obj->getTemplate()->getName();
+		for (Int i = 0; i < 4; ++i)
+			if (name.compareNoCase(plans[i].object) == 0)
+				buildings[i] = obj;
+		if (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))
+			building = true;
+		if (name.compareNoCase("AmericaVehicleDozer") == 0)
+		{
+			++dozers;
+			if (obj->getAI() && obj->getAI()->isIdle() && !obj->isDisabled())
+				dozer = obj;
+		}
+		else if (name.compareNoCase("AmericaInfantryRanger") == 0) ++rangers;
+		else if (name.compareNoCase("AmericaTankCrusader") == 0) ++tanks;
+		else if (name.compareNoCase("AmericaVehicleChinook") == 0) ++chinooks;
+	}
+	if (!dozers)
+		operationSalvageQueueUnit(hq, "AmericaVehicleDozer");
+
+	// Build one structure at a time, waiting for dependencies and the dozer.
+	// Missing or destroyed structures are rebuilt only if we have resources.
+	if (dozer && !building)
+	{
+		for (Int i = 0; i < 4; ++i)
+		{
+			if (buildings[i])
+				continue;
+			const ThingTemplate *plan = TheThingFactory->findTemplate(AsciiString(plans[i].object));
+			Waypoint *site = TheTerrainLogic->getWaypointByName(AsciiString(plans[i].waypoint));
+			if (!site || !plan || TheBuildAssistant->canMakeUnit(dozer, plan) != CANMAKE_OK)
+				break;
+			const Coord3D origin = *site->getLocation();
+			static const Int offsets[][2] = {{0,0},{40,0},{-40,0},{0,40},{0,-40},{60,60},{-60,60},{60,-60},{-60,-60}};
+			for (const auto &offset : offsets)
+			{
+				Coord3D pos = origin;
+				pos.x += offset[0]; pos.y += offset[1];
+				pos.z = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
+				const LegalBuildCode legal = TheBuildAssistant->isLocationLegalToBuild(&pos, plan, 0.0f,
+					BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP |
+					BuildAssistant::CLEAR_PATH, dozer, owner);
+				if (TheTerrainVisual) TheTerrainVisual->removeAllBibs();
+				if (legal == LBC_OK && TheBuildAssistant->buildObjectNow(dozer, plan, &pos, 0.0f, owner))
+					break;
+			}
+			break;
+		}
+	}
+	if (chinooks < 1)
+		operationSalvageQueueUnit(buildings[1], "AmericaVehicleChinook");
+	// The defenders can replenish losses, but do not overwhelm the opening
+	// three heroes with a limitless production queue.
+	if (frame >= 45*LOGICFRAMES_PER_SECOND && rangers < 14)
+		operationSalvageQueueUnit(buildings[2], "AmericaInfantryRanger");
+	if (frame >= 90*LOGICFRAMES_PER_SECOND && tanks < 4)
+		operationSalvageQueueUnit(buildings[3], "AmericaTankCrusader");
+}
+
 static void operationSalvageEngagementTick()
 {
 	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
@@ -4515,6 +4625,7 @@ void GameLogic::update()
 	if (TheFramePacer->isTimeFrozen())
 		return;
 
+	operationSalvageEnemyBaseTick();
 	operationSalvageReviveTick();
 	operationSalvageHealingTick();
 	operationSalvageCaptureTick();

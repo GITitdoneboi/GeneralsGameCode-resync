@@ -51,6 +51,10 @@ WAYPOINTS = {
     "salvage_scout_road_1": (800, 1040),
     "salvage_scout_road_2": (800, 720),
     "salvage_enemy_hq": (800, 1740),
+    "salvage_enemy_power": (600, 1750),
+    "salvage_enemy_barracks": (590, 1850),
+    "salvage_enemy_supply": (1030, 1740),
+    "salvage_enemy_factory": (800, 1570),
 }
 
 def integers(*n): return struct.pack("<" + "i" * len(n), *n)
@@ -138,7 +142,7 @@ def generate(solo=False):
         commander=m.dictionary({"playerName":"SalvageCommander","playerFaction":"FactionAmerica",
                                 "playerIsHuman":True,"playerEnemies":"SalvageEnemy"})
         enemy=m.dictionary({"playerName":"SalvageEnemy","playerFaction":"FactionAmerica",
-                            "playerIsHuman":False,"playerEnemies":"SalvageCommander"})
+                            "playerIsHuman":False,"playerEnemies":"SalvageCommander","playerStartMoney":8000})
         commanderteam=m.dictionary({"teamName":"teamSalvageCommander","teamOwner":"SalvageCommander","teamIsSingleton":True})
         enemyteam=m.dictionary({"teamName":"teamSalvageEnemy","teamOwner":"SalvageEnemy","teamIsSingleton":True})
         chunks.append(m.chunk("SidesList",3,integers(4)+neutral+integers(0)+civ+integers(0)+commander+integers(0)+enemy+integers(0)+integers(4)+team+civteam+commanderteam+enemyteam))
@@ -158,6 +162,8 @@ def generate(solo=False):
         for template,(x,y) in zip(("AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","GLAInfantryJarmenKell"),STARTS[:3]):
             objs.append(m.obj(template,x,y,{"objectName":"salvage_hero_"+template,"originalOwner":"teamSalvageCommander"}))
         objs.append(m.obj("AmericaCommandCenter",*STARTS[3],{"objectName":"salvage_enemy_hq","originalOwner":"teamSalvageEnemy"}))
+        objs.append(m.obj("AmericaVehicleDozer",700,1660,{"objectName":"salvage_enemy_dozer","originalOwner":"teamSalvageEnemy"}))
+    objs.append(m.obj("SupplyDock",1270,1810,{"objectName":"salvage_enemy_supply_dock","originalOwner":"team"}))
     enemy_owner="teamSalvageEnemy" if solo else "teamplayer3"
     for prefix,units in (("salvage_scout_",SCOUTS),("salvage_guard_",GUARDS)):
         for name,template,x,y in units:

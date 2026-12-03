@@ -3343,6 +3343,37 @@ static bool privateSalvageFixtureEnabled()
            operationSalvageActive() && TheNetwork && ThePlayerList;
 }
 
+static void privateSalvageBaseTrace()
+{
+    // Isolated QA profiles only. Report building progress without changing the simulation.
+    if (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+        !operationSalvageOpeningEnabled() || !TheGameLogic->getFrame() ||
+        TheGameLogic->getFrame()%300 != 0)
+        return;
+    int dozer=0, power=0, supply=0, barracks=0, factory=0, chinook=0, rangers=0, tanks=0, building=0;
+    unsigned cash=0;
+    for (Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        Player *owner=o->getControllingPlayer();
+        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || o->isEffectivelyDead() || o->isDestroyed()) continue;
+        cash=owner->getMoney()->countMoney();
+        const AsciiString &n=o->getTemplate()->getName();
+        if(n.compareNoCase("AmericaVehicleDozer")==0) ++dozer;
+        if(n.compareNoCase("AmericaVehicleChinook")==0) ++chinook;
+        if(n.compareNoCase("AmericaInfantryRanger")==0) ++rangers;
+        if(n.compareNoCase("AmericaTankCrusader")==0) ++tanks;
+        if(o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION)) { ++building;continue; }
+        if(n.compareNoCase("AmericaPowerPlant")==0) ++power;
+        if(n.compareNoCase("AmericaSupplyCenter")==0) ++supply;
+        if(n.compareNoCase("AmericaBarracks")==0) ++barracks;
+        if(n.compareNoCase("AmericaWarFactory")==0) ++factory;
+    }
+    char line[220];
+    snprintf(line,sizeof(line),"SALVAGE_BASE frame=%u cash=%u dozer=%d power=%d supply=%d barracks=%d factory=%d chinook=%d rangers=%d tanks=%d constructing=%d",
+        TheGameLogic->getFrame(),cash,dozer,power,supply,barracks,factory,chinook,rangers,tanks,building);
+    checkpointTrace(line);
+}
+
 static void privateSalvageEconomyProof()
 {
     if(!privateSalvageFixtureEnabled()) return;
@@ -5374,7 +5405,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();
