@@ -47,6 +47,8 @@
 #include "GameClient/KeyDefs.h"
 #include "GameClient/Keyboard.h"
 #include <cstdlib>
+#include <cmath>
+#include <cstdio>
 #include "GameClient/View.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/LookAtXlat.h"
@@ -67,12 +69,36 @@ enum
 
 static Bool scrollDir[4] = { false, false, false, false };
 static Bool salvageScrollDir[4] = { false, false, false, false };
+static Coord2D salvageKeyVelocity = {0, 0};
 
 static Bool salvageCameraEnabled()
 {
 	// Isolated Salvage preview only; no input changes in the normal game.
 	static const bool enabled=std::getenv("GENERALS_SALVAGE_SOLO_PREVIEW")!=nullptr;
 	return enabled && !(TheShell && TheShell->isShellActive());
+}
+
+// Record aggregate render timing/camera deltas only in observation mode.
+static void salvageCameraTrace(Bool scrolling, Real step)
+{
+	static const bool observe=std::getenv("GENERALS_SALVAGE_OBSERVE_AI")!=nullptr;
+	if(!observe || !salvageCameraEnabled() || !TheGlobalData || !TheGameLogic)return;
+	static unsigned samples=0,scrollSamples=0,clamped=0;
+	static Real msTotal=0,maxMs=0,maxStep=0,moved=0;
+	const Real ms=TheFramePacer->getUpdateTime()*1000.0f;
+	++samples;msTotal+=ms;maxMs=std::max(maxMs,ms);
+	if(scrolling){++scrollSamples;clamped+=(ms>1000.0f/30.0f);maxStep=std::max(maxStep,step);moved+=step;}
+	if(samples<60)return;
+	AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-camera-trace.tsv");
+	if(FILE *f=std::fopen(path.str(),"a"))
+	{
+		if(std::ftell(f)==0)std::fprintf(f,"frame\tsamples\tscrolling\tmean_ms\tmax_ms\tclamped\tmax_world_step\ttotal_world_step\n");
+		std::fprintf(f,"%u\t%u\t%u\t%.3f\t%.3f\t%u\t%.3f\t%.3f\n",
+			(unsigned)TheGameLogic->getFrame(),samples,scrollSamples,(double)(msTotal/samples),
+			(double)maxMs,clamped,(double)maxStep,(double)moved);
+		std::fclose(f);
+	}
+	samples=scrollSamples=clamped=0;msTotal=maxMs=maxStep=moved=0;
 }
 
 static Int salvageCameraDirection(Int key)
@@ -146,6 +172,7 @@ void LookAtTranslator::setScrolling(ScrollType scrollType)
 //-----------------------------------------------------------------------------
 void LookAtTranslator::stopScrolling()
 {
+	salvageKeyVelocity.x=salvageKeyVelocity.y=0;
 	m_isScrolling = false;
 	TheInGameUI->setScrolling( FALSE );
 	TheTacticalView->setMouseLock( FALSE );
@@ -485,6 +512,9 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 		case GameMessage::MSG_FRAME_TICK:
 		{
 			Coord2D offset = {0, 0};
+			const bool salvage=salvageCameraEnabled();
+			Real cameraStep=0;
+			Bool cameraScrolling=false;
 
 			// A text field or focus change can consume a key-up before it reaches
 			// the camera. Clear released holds using the keyboard's real state.
@@ -510,7 +540,9 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 			{
 				// Scroll the view
 				// TheSuperHackers @bugfix Mauller 07/06/2025 The camera scrolling is now decoupled from the render update.
-				const Real fpsRatio = TheFramePacer->getBaseOverUpdateFpsRatio();
+				// Do not repay more than one 30 Hz camera step after a render stall.
+				// This is independent of the simulation clock.
+				const Real fpsRatio = TheFramePacer->getBaseOverUpdateFpsRatio(salvage ? 30.0f : 5.0f);
 
 				switch (m_scrollType)
 				{
@@ -545,6 +577,23 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 					break;
 				case SCROLL_KEY:
 					{
+						if(salvage)
+						{
+							Real x=(scrollDir[DIR_RIGHT] || salvageScrollDir[DIR_RIGHT])-
+								(scrollDir[DIR_LEFT] || salvageScrollDir[DIR_LEFT]);
+							Real y=(scrollDir[DIR_DOWN] || salvageScrollDir[DIR_DOWN])-
+								(scrollDir[DIR_UP] || salvageScrollDir[DIR_UP]);
+							if(x && y){x*=0.70710678f;y*=0.70710678f;}
+							// 35 ms time constant eases abrupt starts/direction changes.
+							// Releasing all keys still stops immediately (no drifting).
+							const Real dt=std::min(TheFramePacer->getUpdateTime(),1.0f/30.0f);
+							const Real blend=1.0f-std::exp(-dt/0.035f);
+							salvageKeyVelocity.x+=(x-salvageKeyVelocity.x)*blend;
+							salvageKeyVelocity.y+=(y-salvageKeyVelocity.y)*blend;
+							offset.x=salvageKeyVelocity.x*TheGlobalData->m_horizontalScrollSpeedFactor*fpsRatio*SCROLL_AMT*TheGlobalData->m_keyboardScrollFactor;
+							offset.y=salvageKeyVelocity.y*TheGlobalData->m_verticalScrollSpeedFactor*fpsRatio*SCROLL_AMT*TheGlobalData->m_keyboardScrollFactor;
+							break;
+						}
 						if (scrollDir[DIR_UP] || salvageScrollDir[DIR_UP])
 						{
 							offset.y -= TheGlobalData->m_verticalScrollSpeedFactor * fpsRatio * SCROLL_AMT * TheGlobalData->m_keyboardScrollFactor;
@@ -588,7 +637,15 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 				}
 
 				TheInGameUI->setScrollAmount(offset);
+				const Coord2D before=TheTacticalView->getPosition2D();
 				TheTacticalView->userScrollBy( &offset );
+				if(salvage)
+				{
+					const Coord2D after=TheTacticalView->getPosition2D();
+					cameraScrolling=true;
+					const Real dx=after.x-before.x,dy=after.y-before.y;
+					cameraStep=std::sqrt(dx*dx+dy*dy);
+				}
 			}
 			else
 			{
@@ -596,6 +653,8 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 				TheInGameUI->setScrollAmount(offset);
 				TheTacticalView->scrollBy(&offset);
 			}
+
+			if(salvage)salvageCameraTrace(cameraScrolling,cameraStep);
 
 			//if (TheGlobalData->m_saveCameraInReplay /*&& TheRecorder->getMode() != RECORDERMODETYPE_PLAYBACK *//**/&& (TheGameLogic->isInSinglePlayerGame() || TheGameLogic->isInSkirmishGame())/**/)
 			//if (TheGlobalData->m_saveCameraInReplay && (TheGameLogic->isInMultiplayerGame() || TheGameLogic->isInSinglePlayerGame() || TheGameLogic->isInSkirmishGame()))
@@ -831,6 +890,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 
 void LookAtTranslator::resetModes()
 {
+	salvageKeyVelocity.x=salvageKeyVelocity.y=0;
 	for(Int i=0;i<4;++i)salvageScrollDir[i]=false;
 	m_isScrolling = FALSE;
 	m_isRotating = FALSE;

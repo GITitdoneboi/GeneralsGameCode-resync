@@ -465,8 +465,16 @@ bool CreateSwapchain()
 	std::vector<VkPresentModeKHR> modes(n);
 	vkGetPhysicalDeviceSurfacePresentModesKHR(B.phys, B.surface, &n, modes.data());
 	VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
-	for (auto m : modes) if (m == VK_PRESENT_MODE_MAILBOX_KHR) mode = m;
-	for (auto m : modes) if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) mode = m;
+	// The isolated Salvage playtest prefers synchronized presentation to
+	// immediate (tearing) presentation. Leave the normal renderer unchanged.
+	const char *salvageVsync = getenv("GENERALS_SALVAGE_VSYNC");
+	const bool syncSalvage = getenv("GENERALS_SALVAGE_SOLO_PREVIEW") &&
+		(!salvageVsync || salvageVsync[0] != '0');
+	if (!syncSalvage)
+	{
+		for (auto m : modes) if (m == VK_PRESENT_MODE_MAILBOX_KHR) mode = m;
+		for (auto m : modes) if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) mode = m;
+	}
 
 	VkSwapchainCreateInfoKHR sc{ VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
 	sc.surface = B.surface;

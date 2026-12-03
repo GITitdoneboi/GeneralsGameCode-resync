@@ -445,7 +445,9 @@ Bool W3DView::zoomCameraToDesiredHeight()
 	const Real adjustZoom = desiredZoom - m_zoom;
 	if (fabs(adjustZoom) >= 0.001f)
 	{
-		const Real fpsRatio = TheFramePacer->getBaseOverUpdateFpsRatio();
+		// Limit terrain-following zoom/pivot steps after a stall in the Salvage preview.
+		const Real fpsRatio = TheFramePacer->getBaseOverUpdateFpsRatio(
+			getenv("GENERALS_SALVAGE_SOLO_PREVIEW") ? 30.0f : 5.0f);
 		const Real adjustFactor = std::min(TheGlobalData->m_cameraAdjustSpeed * fpsRatio, 1.0f);
 		m_zoom += adjustZoom * adjustFactor;
 		return true;
@@ -462,7 +464,9 @@ Bool W3DView::movePivotToGround()
 	const Real groundLevelDiff = m_terrainHeightAtPivot - groundLevel;
 	if (fabs(groundLevelDiff) > 0.1f)
 	{
-		const Real fpsRatio = TheFramePacer->getBaseOverUpdateFpsRatio();
+		// Limit terrain-following zoom/pivot steps after a stall in the Salvage preview.
+		const Real fpsRatio = TheFramePacer->getBaseOverUpdateFpsRatio(
+			getenv("GENERALS_SALVAGE_SOLO_PREVIEW") ? 30.0f : 5.0f);
 		const Real adjustFactor = std::min(TheGlobalData->m_cameraAdjustSpeed * fpsRatio, 1.0f);
 		// Adjust the ground level. This will change the world height of the camera.
 		m_pos.z += groundLevelDiff * adjustFactor;

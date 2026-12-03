@@ -306,3 +306,21 @@ Humvees) all moving in AI_FOLLOW_PATH at the sampled frame. The base kept
 This confirms the native reinforcement dispatch rather than just
 renaming idle recruits. The new keyboard controls have compiled but still
 need an interactive full-screen check.
+
+## Phase 21: smoother camera and presentation
+
+The Phase 20 runtime reported 3-4 ms draw times (~250-300 FPS), while the
+primary display reported 59 Hz at 2560x1440. Its Vulkan swapchain chose
+IMMEDIATE (present mode 0), which can tear during panning. The isolated
+Salvage preview now defaults to FIFO synchronized presentation; set
+GENERALS_SALVAGE_VSYNC=0 before launching for an A/B comparison. The normal
+renderer selection is unchanged.
+
+All preview scroll modes cap a single render delta at 1/30 second (previously
+1/5 second). User-controlled terrain height/pivot adjustment uses the same
+cap; simulation timing is unchanged. Keyboard pan has a 35 ms acceleration
+time constant and normalized diagonals, with no drift on release. Observation
+mode aggregates 60 render updates per row in salvage-camera-trace.tsv:
+mean and maximum frame timing, count of clamped scroll frames, and camera
+world-space input step magnitudes. These measurements exclude terrain pivot
+adjustments. Build succeeded; actual visual feel needs interactive testing.
