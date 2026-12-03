@@ -533,6 +533,194 @@ static Object * placeObjectAtPosition(Int slotNum, AsciiString objectTemplateNam
 	return obj;
 }
 
+// Runtime-only scenario layout. No original map asset is copied or modified.
+// For this isolated solo preview, positions are authored independently of the
+// campaign's waypoints and resolved to open terrain using native placement rules.
+extern bool operationSalvageCampaignPreview();
+struct SalvagePreviewPoint { AsciiString name; Coord3D pos; };
+static std::vector<SalvagePreviewPoint> salvagePreviewPoints;
+
+static void salvagePreviewRemember(const char *name, const Coord3D &pos)
+{
+	salvagePreviewPoints.push_back({AsciiString(name),pos});
+}
+
+static bool operationSalvagePoint(AsciiString name, Coord3D &pos)
+{
+	if (operationSalvageCampaignPreview())
+	{
+		for (const auto &point : salvagePreviewPoints)
+			if (point.name.compareNoCase(name) == 0)
+			{
+				pos=point.pos;
+				return true;
+			}
+		return false;
+	}
+	if (Waypoint *waypoint = TheTerrainLogic->getWaypointByName(name))
+	{
+		pos=*waypoint->getLocation();
+		return true;
+	}
+	return false;
+}
+
+static bool salvagePreviewFindSpot(const Coord3D &desired, const ThingTemplate *templ, Player *owner, Coord3D &result)
+{
+	Region3D extent;
+	TheTerrainLogic->getExtent(&extent);
+	const Real margin = templ ? templ->getTemplateGeometryInfo().getBoundingCircleRadius()+30.0f : 35.0f;
+	// Walk outward in a fixed square spiral. Native terrain and footprint
+	// checks reject cliffs, water and occupied positions; do not modify terrain.
+	for (Int ring=0; ring<=20; ++ring)
+		for (Int x=-ring; x<=ring; ++x)
+			for (Int y=-ring; y<=ring; ++y)
+			{
+				if (ring && x!=-ring && x!=ring && y!=-ring && y!=ring)
+					continue;
+				Coord3D pos=desired;
+				pos.x+=x*40.0f; pos.y+=y*40.0f;
+				if (pos.x<extent.lo.x+margin || pos.x>extent.hi.x-margin ||
+					pos.y<extent.lo.y+margin || pos.y>extent.hi.y-margin ||
+					TheTerrainLogic->isUnderwater(pos.x,pos.y))
+					continue;
+				pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
+				if (templ)
+				{
+					const LegalBuildCode legal=TheBuildAssistant->isLocationLegalToBuild(&pos,templ,
+						templ->getPlacementViewAngle(),BuildAssistant::TERRAIN_RESTRICTIONS |
+						BuildAssistant::NO_OBJECT_OVERLAP,nullptr,owner);
+					if (TheTerrainVisual) TheTerrainVisual->removeAllBibs();
+					if (legal!=LBC_OK) continue;
+				}
+				else if (TheTerrainLogic->isUnderwater(pos.x-20,pos.y) ||
+					TheTerrainLogic->isUnderwater(pos.x+20,pos.y) ||
+					TheTerrainLogic->isUnderwater(pos.x,pos.y-20) ||
+					TheTerrainLogic->isUnderwater(pos.x,pos.y+20))
+					continue;
+				result=pos;
+				return true;
+			}
+	return false;
+}
+
+static Object *salvagePreviewSpawn(const char *type, const char *name, Player *owner, const Coord3D &desired)
+{
+	Coord3D pos;
+	const ThingTemplate *templ=TheThingFactory->findTemplate(AsciiString(type));
+	if (!owner || !templ || !salvagePreviewFindSpot(desired,templ,owner,pos))
+		return nullptr;
+	Object *obj=placeObjectAtPosition(0,AsciiString(type),pos,owner,owner->getPlayerTemplate());
+	if (obj)
+		obj->setName(AsciiString(name));
+	return obj;
+}
+
+static void operationSalvagePopulateCampaignPreview()
+{
+	salvagePreviewPoints.clear();
+	Player *commander=ThePlayerList->findPlayerWithNameKey(NAMEKEY("SalvageCommander"));
+	Player *enemy=ThePlayerList->findPlayerWithNameKey(NAMEKEY("SalvageEnemy"));
+	Player *neutral=ThePlayerList->getNeutralPlayer();
+	if (!commander || !enemy || !neutral)
+		return;
+
+	Region3D extent;
+	TheTerrainLogic->getExtent(&extent);
+	const Real w=extent.hi.x-extent.lo.x, h=extent.hi.y-extent.lo.y;
+	// Each installed terrain gets its own independently authored starting
+	// corridor. The units and objectives are identical across variants.
+	const AsciiString map=TheGlobalData->m_mapName;
+	const bool coastal=map.endsWithNoCase("MD_GLA03.map");
+	const bool urban=map.endsWithNoCase("MD_GLA05.map");
+	const Real startX=coastal ? 0.32f : urban ? 0.30f : 0.48f;
+	const Real enemyX=coastal ? 0.68f : urban ? 0.72f : 0.55f;
+	Coord3D start={extent.lo.x+w*startX,extent.lo.y+h*0.22f,0};
+	Coord3D end={extent.lo.x+w*enemyX,extent.lo.y+h*0.76f,0};
+
+	// Keep the three heroes close enough to cooperate immediately.
+	Object *burton=salvagePreviewSpawn("AmericaInfantryColonelBurton","salvage_hero_burton",commander,start);
+	if (burton) start=*burton->getPosition();
+	salvagePreviewRemember("InitialCameraPosition",start);
+	Coord3D pos=start;pos.x+=75;
+	salvagePreviewSpawn("ChinaInfantryBlackLotus","salvage_hero_lotus",commander,pos);
+	pos=start;pos.x-=75;
+	salvagePreviewSpawn("Demo_GLAInfantryJarmenKell","salvage_hero_kell",commander,pos);
+
+	Object *hq=salvagePreviewSpawn("AmericaCommandCenter","salvage_enemy_hq",enemy,end);
+	if (hq) end=*hq->getPosition();
+	pos=end;pos.x-=100;pos.y-=80;
+	salvagePreviewSpawn("AmericaVehicleDozer","salvage_enemy_dozer",enemy,pos);
+	struct BuildSite { const char *name; Real x,y; };
+	static const BuildSite sites[]={{"salvage_enemy_power",-200,10},
+		{"salvage_enemy_supply",230,0},{"salvage_enemy_barracks",-210,110},
+		{"salvage_enemy_factory",0,-170}};
+	for (const auto &site: sites)
+	{
+		pos=end;pos.x+=site.x;pos.y+=site.y;
+		pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
+		salvagePreviewRemember(site.name,pos);
+	}
+	pos=end;pos.x+=460;pos.y+=70;
+	salvagePreviewSpawn("SupplyDock","salvage_enemy_supply_dock",neutral,pos);
+
+	// Salvage is distributed along the corridor so the players earn their base.
+	struct SalvagePlacement { const char *type,*name; Real fraction,offset; };
+	static const SalvagePlacement salvage[]={
+		{"AmericaVehicleDozer","west_dozer",0.11f,-180},
+		{"ChinaVehicleDozer","east_dozer",0.11f,180},
+		{"GLAInfantryWorker","central_worker",0.16f,0},
+		{"AmericaVehicleHumvee","west_transport",0.24f,-150},
+		{"ChinaTankBattleMaster","east_tank",0.24f,150},
+		{"AmericaTankCrusader","depot_tank",0.49f,0}};
+	for (const auto &item: salvage)
+	{
+		pos.x=start.x+(end.x-start.x)*item.fraction+item.offset;
+		pos.y=start.y+(end.y-start.y)*item.fraction;
+		pos.z=0;
+		AsciiString name;name.format("salvage_capture_%s",item.name);
+		salvagePreviewSpawn(item.type,name.str(),neutral,pos);
+	}
+	// Scouts patrol three lanes; guards defend three caches and the enemy HQ.
+	static const char *lanes[]={"west","east","road"};
+	for (Int i=0;i<3;++i)
+	{
+		const Real offset=(i==0 ? -330.0f : i==1 ? 330.0f : 0.0f);
+		Coord3D patrol[3];
+		for (Int leg=0;leg<3;++leg)
+		{
+			const Real f=0.76f-0.22f*leg;
+			pos.x=start.x+(end.x-start.x)*f+offset;
+			pos.y=start.y+(end.y-start.y)*f;pos.z=0;
+			patrol[leg]=pos;
+			salvagePreviewFindSpot(pos,nullptr,enemy,patrol[leg]);
+			AsciiString name;name.format("salvage_scout_%s_%d",lanes[i],leg);
+			salvagePreviewRemember(name.str(),patrol[leg]);
+		}
+		AsciiString scout;scout.format("salvage_scout_%s_1",lanes[i]);
+		salvagePreviewSpawn(i==2?"AmericaVehicleHumvee":"AmericaInfantryRanger",scout.str(),enemy,patrol[0]);
+		if (i!=2)
+		{
+			pos=patrol[0];pos.x+=45;
+			scout.format("salvage_scout_%s_2",lanes[i]);
+			salvagePreviewSpawn("AmericaInfantryRanger",scout.str(),enemy,pos);
+		}
+	}
+	for (Int i=0;i<8;++i)
+	{
+		const Real f=i<4?0.36f:i<6?0.53f:0.90f;
+		pos.x=start.x+(end.x-start.x)*f+(i%2?130.0f:-130.0f)+(i<4?(i/2?220.0f:-220.0f):0.0f);
+		pos.y=start.y+(end.y-start.y)*f;pos.z=0;
+		AsciiString name;name.format("salvage_guard_%d",i);
+		Object *guard=salvagePreviewSpawn(i==6?"AmericaVehicleHumvee":i==7?"AmericaTankCrusader":"AmericaInfantryRanger",name.str(),enemy,pos);
+		if (guard)
+		{
+			name.format("salvage_guard_home_%d",i);
+			salvagePreviewRemember(name.str(),*guard->getPosition());
+		}
+	}
+}
+
 static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, Player *pPlayer, const PlayerTemplate *pTemplate)
 {
 	Int startPos = pSlot->getStartPos();
@@ -1396,11 +1584,42 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	DEBUG_ASSERTCRASH(m_frame == 0, ("framecounter expected to be 0 here"));
 
-	// before loading the map, load the map.ini file in the same directory.
-	loadMapINI( TheGlobalData->m_mapName );
+	const bool salvageCampaign = operationSalvageCampaignPreview() && !loadingSaveGame && !TheGameInfo;
+	// Campaign mission INI overrides are not part of the Salvage rules.
+	if (!salvageCampaign)
+		loadMapINI( TheGlobalData->m_mapName );
 
-	// load a map
+	// Load the installed terrain; never write or duplicate its map file.
 	TheTerrainLogic->loadMap( TheGlobalData->m_mapName, false );
+	if (salvageCampaign)
+	{
+		TheSidesList->clear();
+		static const char *const names[] = {"", "PlyrCivilian", "SalvageCommander", "SalvageEnemy"};
+		static const char *const factions[] = {"", "FactionCivilian", "FactionAmerica", "FactionAmerica"};
+		for (Int i=0; i<4; ++i)
+		{
+			Dict d;
+			d.setAsciiString(TheKey_playerName, names[i]);
+			d.setAsciiString(TheKey_playerFaction, factions[i]);
+			d.setBool(TheKey_playerIsHuman, i==2);
+			if (i==2 || i==3)
+			{
+				d.setAsciiString(TheKey_playerEnemies, names[i==2 ? 3 : 2]);
+				d.setInt(TheKey_playerStartMoney, i==3 ? 8000 : 0);
+				d.setUnicodeString(TheKey_playerDisplayName, i==2 ? L"Salvage Commander" : L"Enemy");
+				d.setInt(TheKey_playerColor, TheMultiplayerSettings->getColor(i==2 ? 0 : 1)->getColor());
+				d.setInt(TheKey_playerNightColor, TheMultiplayerSettings->getColor(i==2 ? 0 : 1)->getNightColor());
+			}
+			TheSidesList->addSide(&d);
+			AsciiString teamName("team");
+			teamName.concat(names[i]);
+			d.clear();
+			d.setAsciiString(TheKey_teamName, teamName);
+			d.setAsciiString(TheKey_teamOwner, names[i]);
+			d.setBool(TheKey_teamIsSingleton, TRUE);
+			TheSidesList->addTeam(&d);
+		}
+	}
 	// anytime the world's size changes, must reset the partition mgr
 	//ThePartitionManager->init();
 
@@ -1978,6 +2197,19 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			// Get the team information
 			DEBUG_ASSERTCRASH(pMapObj->getProperties()->getType(TheKey_originalOwner) == Dict::DICT_ASCIISTRING, ("unit %s has no original owner specified (obsolete map file)",pMapObj->getName().str()));
 			AsciiString originalOwner = pMapObj->getProperties()->getAsciiString(TheKey_originalOwner);
+			// Retain civilian scenery and resources, not the original mission's
+			// armies, military bases, or mobile cinematic actors.
+			if (salvageCampaign)
+			{
+				if (thingTemplate->isKindOf(KINDOF_INFANTRY) ||
+					thingTemplate->isKindOf(KINDOF_VEHICLE) ||
+					thingTemplate->isKindOf(KINDOF_AIRCRAFT) ||
+					thingTemplate->getName().startsWithNoCase("CINE_") ||
+					(!originalOwner.isEmpty() && originalOwner.compareNoCase("team") != 0 &&
+					 originalOwner.compareNoCase("teamPlyrCivilian") != 0))
+					continue;
+				originalOwner = "team";
+			}
 			Team *team = ThePlayerList->validateTeam(originalOwner);
 
 			// create new object in the world
@@ -2033,6 +2265,9 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	sprintf(Buf,"After loading objects=%f",((double)(endTime64-startTime64)/(double)(freq64)*1000.0));
 	DEBUG_LOG(("%s", Buf));
 	#endif
+
+	if (salvageCampaign)
+		operationSalvagePopulateCampaignPreview();
 
 	// place initial network buildings/units
 	if (TheGameInfo && !loadingSaveGame)
@@ -2158,7 +2393,10 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	updateLoadProgress(LOAD_PROGRESS_POST_STARTING_CAMERA);
 
 	Waypoint *way = findNamedWaypoint(startingCamName);
-	if (way)
+	Coord3D salvageCamera;
+	if (salvageCampaign && operationSalvagePoint(AsciiString("InitialCameraPosition"),salvageCamera))
+		TheTacticalView->lookAt(&salvageCamera);
+	else if (way)
 	{
 		Coord3D pos = *way->getLocation();
 		TheTacticalView->lookAt( &pos );
@@ -4376,10 +4614,10 @@ static void operationSalvageEnemyBaseTick()
 			if (buildings[i])
 				continue;
 			const ThingTemplate *plan = TheThingFactory->findTemplate(AsciiString(plans[i].object));
-			Waypoint *site = TheTerrainLogic->getWaypointByName(AsciiString(plans[i].waypoint));
-			if (!site || !plan || TheBuildAssistant->canMakeUnit(dozer, plan) != CANMAKE_OK)
+			Coord3D origin;
+			if (!operationSalvagePoint(AsciiString(plans[i].waypoint),origin) || !plan ||
+				TheBuildAssistant->canMakeUnit(dozer, plan) != CANMAKE_OK)
 				break;
-			const Coord3D origin = *site->getLocation();
 			static const Int offsets[][2] = {
 				{0,0},{40,0},{-40,0},{0,40},{0,-40},{60,60},{-60,60},{60,-60},{-60,-60},
 				{100,0},{-100,0},{0,100},{0,-100},{100,100},{-100,100},{100,-100},{-100,-100},
@@ -4478,9 +4716,10 @@ static void operationSalvageEngagementTick()
 			// remaining around an incapacitated hero. Scouts patrol below.
 			AsciiString name;
 			name.format("salvage_guard_home_%s", enemy->getName().str() + 14);
-			if (Waypoint *home = TheTerrainLogic->getWaypointByName(name))
+			Coord3D home;
+			if (operationSalvagePoint(name,home))
 			{
-				const Coord3D *pos = home->getLocation();
+				const Coord3D *pos = &home;
 				const Real dx = pos->x - enemy->getPosition()->x;
 				const Real dy = pos->y - enemy->getPosition()->y;
 				if (dx*dx + dy*dy > 25.0f*25.0f)
@@ -4557,10 +4796,10 @@ static void operationSalvageScoutTick()
 			std::strncmp(name + 14, "east_", 5) == 0 ? "east" : "road";
 		AsciiString waypointName;
 		waypointName.format("salvage_scout_%s_%d", lane, leg);
-		Waypoint *waypoint = TheTerrainLogic->getWaypointByName(waypointName);
-		if (waypoint)
+		Coord3D patrol;
+		if (operationSalvagePoint(waypointName,patrol))
 		{
-			const Coord3D *destination = waypoint->getLocation();
+			const Coord3D *destination = &patrol;
 			const Real dx = destination->x - position->x;
 			const Real dy = destination->y - position->y;
 			if (dx*dx + dy*dy > 25.0f*25.0f)

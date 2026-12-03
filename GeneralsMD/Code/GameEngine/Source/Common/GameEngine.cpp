@@ -753,7 +753,11 @@ void GameEngine::init()
         char salvagePreview[1024]={};
         if (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) &&
             GetEnvironmentVariableA("GENERALS_SALVAGE_SOLO_PREVIEW",salvagePreview,sizeof(salvagePreview)) &&
-            AsciiString(salvagePreview).endsWithNoCase("operation_salvage_test.map"))
+            (AsciiString(salvagePreview).endsWithNoCase("operation_salvage_test.map") ||
+             (GetEnvironmentVariableA("GENERALS_SALVAGE_CAMPAIGN_PREVIEW",nullptr,0) &&
+              (AsciiString(salvagePreview).compareNoCase("Maps\\MD_USA05\\MD_USA05.map")==0 ||
+               AsciiString(salvagePreview).compareNoCase("Maps\\MD_GLA03\\MD_GLA03.map")==0 ||
+               AsciiString(salvagePreview).compareNoCase("Maps\\MD_GLA05\\MD_GLA05.map")==0))))
             TheWritableGlobalData->m_initialFile=salvagePreview;
         // This allows us to run a map from the command line
 		if (TheGlobalData->m_initialFile.isEmpty() == FALSE)
@@ -3352,9 +3356,16 @@ static void privateSalvageBaseTrace()
         return;
     int dozer=0, power=0, supply=0, barracks=0, factory=0, chinook=0, rangers=0, tanks=0, building=0;
     unsigned cash=0;
+    int heroes=0, salvage=0, scouts=0, guards=0;
     for (Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
     {
         Player *owner=o->getControllingPlayer();
+        if (!o->isEffectivelyDead() && !o->isDestroyed()) {
+            if (o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(owner)) ++heroes;
+            if (o->getName().startsWithNoCase("salvage_capture_")) ++salvage;
+            if (o->getName().startsWithNoCase("salvage_scout_")) ++scouts;
+            if (o->getName().startsWithNoCase("salvage_guard_")) ++guards;
+        }
         if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayableSide() || o->isEffectivelyDead() || o->isDestroyed()) continue;
         cash=owner->getMoney()->countMoney();
         const AsciiString &n=o->getTemplate()->getName();
@@ -3368,9 +3379,9 @@ static void privateSalvageBaseTrace()
         if(n.compareNoCase("AmericaBarracks")==0) ++barracks;
         if(n.compareNoCase("AmericaWarFactory")==0) ++factory;
     }
-    char line[220];
-    snprintf(line,sizeof(line),"SALVAGE_BASE frame=%u cash=%u dozer=%d power=%d supply=%d barracks=%d factory=%d chinook=%d rangers=%d tanks=%d constructing=%d",
-        TheGameLogic->getFrame(),cash,dozer,power,supply,barracks,factory,chinook,rangers,tanks,building);
+    char line[320];
+    snprintf(line,sizeof(line),"SALVAGE_BASE frame=%u cash=%u dozer=%d power=%d supply=%d barracks=%d factory=%d chinook=%d rangers=%d tanks=%d constructing=%d heroes=%d salvage=%d scouts=%d guards=%d",
+        TheGameLogic->getFrame(),cash,dozer,power,supply,barracks,factory,chinook,rangers,tanks,building,heroes,salvage,scouts,guards);
     checkpointTrace(line);
 }
 

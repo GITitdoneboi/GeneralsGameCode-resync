@@ -3794,10 +3794,36 @@ void Player::processAddTeamGameMessage(Int hotkeyNum) {
 //-------------------------------------------------------------------------------------------------
 /** Select a hotkey team based on this GameMessage */
 //-------------------------------------------------------------------------------------------------
+bool operationSalvageCampaignPreview()
+{
+#if defined(_WIN32)
+	// A local preview flag must never alter an online match or a normal campaign.
+	if (!TheGameLogic || !TheGlobalData || !TheGameLogic->isInSinglePlayerGame() ||
+		!std::getenv("GENERALS_RESYNC_TEST_USERDATA"))
+		return false;
+	const char *preview = std::getenv("GENERALS_SALVAGE_CAMPAIGN_PREVIEW");
+	if (!preview)
+		return false;
+	const AsciiString name(preview);
+	const char *base = TheGlobalData->m_mapName.str();
+	for (const char *c = base; *c; ++c)
+		if (*c == '/' || *c == '\\')
+			base = c + 1;
+	return (name.compareNoCase("MD_USA05.map") == 0 ||
+		name.compareNoCase("MD_GLA03.map") == 0 ||
+		name.compareNoCase("MD_GLA05.map") == 0) &&
+		name.compareNoCase(base) == 0;
+#else
+	return false;
+#endif
+}
+
 bool operationSalvageActive()
 {
 	if (!TheGameLogic || !TheGlobalData || !TheGameLogic->isInGame())
 		return false;
+	if (operationSalvageCampaignPreview())
+		return true;
 #if defined(_WIN32)
 	// Only isolated test processes may use the normal map as a test fixture.
 	if (std::getenv("GENERALS_RESYNC_TEST_USERDATA") && std::getenv("GENERALS_SALVAGE_TEST") && !std::getenv("GENERALS_SALVAGE_MAP_TEST"))

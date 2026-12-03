@@ -178,3 +178,50 @@ stacking with a third helper. Uses native healing and damage timestamps;
 does not bypass downed-hero revival. The solo preview permits treatment
 between its three heroes under the same commander. Compiled; gameplay
 regression pending.
+
+## Phase 12: hero abilities and construction
+
+The standard Kell is replaced by the installed Demolition General's variant
+in the scenario opening (both multiplayer and solo). This makes timed and
+remote building charges available without changing the standard game's units.
+The hero retains the existing exclusive selection and revival rules.
+
+Black Lotus may target hostile aircraft with her existing vehicle-disable
+special in Salvage. A completed hack causes normal, attributed fatal damage
+if the target is airborne; landed aircraft receive the existing temporary
+disable. Ordinary game modes keep their original target restrictions.
+
+Enemy dozers use native task state to determine availability. The original
+test map has a broader flat base area and searches more candidate build
+positions. Extended construction and direct hero-ability tests are pending.
+
+## Phase 13: installed-terrain solo map previews
+
+The isolated solo launcher accepts a Map parameter:
+
+- Test: original custom Salvage test level (default)
+- USA05: installed USA Mission 5 terrain
+- GLA03: installed GLA Mission 3 terrain
+- GLA05: installed GLA Mission 5 terrain
+
+Example: launch-solo-preview.ps1 -Binary <isolated exe> -Runtime <isolated
+runtime> -Profile <isolated profile> -Map USA05
+
+The three installed maps are opened by archive path, not copied, distributed
+or edited. Only an explicitly tagged isolated single-player process may
+substitute the Salvage teams and own scenario layout. Original campaign
+scripts, armies, mission INI overrides and cinematics are not used; civilian
+scenery and existing resources remain as terrain context. Heroes, abandoned
+equipment, patrols, guard posts and enemy base sites are independently
+placed by a deterministic search for legal terrain and clear footprints.
+
+This is a preview, not a released multiplayer map selector. These runtime
+layouts are not yet supported for save/load, checkpoint recovery or LAN use.
+Headless startup tests ran each terrain independently into live simulation
+with enemy construction started. Graphical play, route accessibility,
+complete base build-out and balance still require playtesting.
+
+Layout regression: all four variants (Test, USA05, GLA03, GLA05) reached
+frame 300 with exactly three participant heroes, six marked salvage targets,
+five scouting units, eight guards, one enemy dozer and one structure under
+construction. Profiles: build/operation-salvage-layoutqa-phase13-*.
