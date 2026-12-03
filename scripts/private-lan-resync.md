@@ -513,3 +513,14 @@ The actual Win32 file picker was also exercised with a two-player
 checkpoint, using window handles scoped to the isolated host PID to
 enter the filename and click Open. The lobby reported PICKER_SELECTED;
 the guest received both exact files and all 301 resumed samples matched.
+
+The same candidate passed the eight independent headless peers regression,
+all FactionChinaInfantryGeneral, seed 27, Twilight Flame, deliberate
+fault at frame 5400 and repeat decision retry. All eight remained in
+the roster (FF), two recoveries completed and 501 matching simulation
+frames followed the second decision (5508-6008). No pre-fault mismatch
+was observed in sampled network diagnostics. This is a loopback recovery
+test with induced faults, not proof of natural mismatch elimination or
+large-unit combat. Genuine multi-computer LAN and live mid-match
+reconnection of a restarted process are still unverified/not implemented
+respectively.
