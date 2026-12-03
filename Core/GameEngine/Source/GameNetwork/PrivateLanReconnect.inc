@@ -158,13 +158,17 @@ struct RejoinHostProbe {
         }
     }
 };
+static bool autoRejoinEnabled();
+static void autoRejoinCancel();
+static void autoRejoinStart(const RejoinTicket &,LANGameInfo *,const std::string &);
 static std::shared_ptr<RejoinHostProbe> rejoinHostProbe;
-static void rejoinCancelProbe(){if(rejoinHostProbe)rejoinHostProbe->cancelled=true;rejoinHostProbe.reset();}
+static void rejoinCancelProbe(){autoRejoinCancel();if(rejoinHostProbe)rejoinHostProbe->cancelled=true;rejoinHostProbe.reset();}
 static void rejoinRecordStart(const CompatMatchBinding &binding,LANGameInfo *game){
     RejoinTicket ticket;
     const std::string log=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt";
     if(!rejoinStoreTicket(binding,game,ticket)){rejoinLog(log,"REJOIN_TICKET_FAILED",binding.identity.slot);return;}
     rejoinLog(log,"REJOIN_TICKET_SAVED",ticket.receipt.slot);
+    if(autoRejoinEnabled()){autoRejoinStart(ticket,game,log);return;}
     // Prototype listener only in isolated test profiles. No listener or
     // reconnect behavior is enabled in production until live rebase exists.
     if(ticket.receipt.slot || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
@@ -233,3 +237,4 @@ static bool rejoinGuestProbe(const RejoinTicket &t,bool wrongProof,std::string &
     }
     receivedPath=path;receivedSnapshot=snap;return true;
 }
+#include "PrivateLanReconnectAutomatic.inc"

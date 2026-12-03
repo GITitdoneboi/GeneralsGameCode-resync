@@ -9,10 +9,10 @@ param(
  [ValidateRange(1,18000)][int]$ExportFrame=90,
  [ValidateRange(0,6)][int]$AIPlayers=0,
  [switch]$NativePicker,
- [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove
+ [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove, [switch]$ExerciseAutoRejoin
 )
 $ErrorActionPreference='Stop'
-if($ExerciseRejoinMove -and !$ExerciseRejoinRelease){throw 'Movement requires release fixture'};if($ExerciseRejoinRelease -and $Mode -ne 'RejoinProof'){throw 'Release fixture requires RejoinProof'}
+if($ExerciseAutoRejoin -and !$ExerciseRejoinRelease){throw 'Automatic rejoin requires release verification'};if($ExerciseRejoinMove -and !$ExerciseRejoinRelease){throw 'Movement requires release fixture'};if($ExerciseRejoinRelease -and $Mode -ne 'RejoinProof'){throw 'Release fixture requires RejoinProof'}
 if($Players+$AIPlayers -gt 8){throw 'Maximum eight total armies'}
 if($NativePicker -and $Mode -ne 'Picker'){throw 'NativePicker is only valid for Picker'}
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -28,7 +28,7 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
+$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
@@ -41,8 +41,11 @@ try {
  $env:GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS="$AIPlayers"
  $env:GENERALS_RESYNC_TEST_REJOIN_HOST=if($Mode -eq 'RejoinProof'){'1'}else{$null}
  if($ExerciseRejoinRelease){
-  $env:GENERALS_RESYNC_TEST_REJOIN_CONTROL="$run\release-control.txt"
-  $env:GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY=[guid]::NewGuid().ToString('N')
+  if($ExerciseAutoRejoin){$env:GENERALS_RESYNC_TEST_REJOIN_AUTO='1'}
+  else{
+   $env:GENERALS_RESYNC_TEST_REJOIN_CONTROL="$run\release-control.txt"
+   $env:GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY=[guid]::NewGuid().ToString('N')
+  }
   $env:GENERALS_RESYNC_TEST_REJOIN_MOVE=if($ExerciseRejoinMove){'1'}else{$null}
  }
  if($Mode -in 'ExportCrash','LiveRebase' -and $ExportFrame -eq 90){$ExportFrame=300}
@@ -251,6 +254,17 @@ public static class ResumePickerNativeWindows {
     }
     $hostLog="$run\slot0\private-rejoin.txt"
     if((Get-Content $hostLog -Raw) -notmatch 'REJOIN_PROBE_LISTENING'){throw 'Original host not listening'}
+    if($ExerciseAutoRejoin){
+     foreach($i in 1..($Players-1)){
+      if((Get-Content $hostLog -Raw) -notmatch "REJOIN_WATCH_AUTHENTICATED slot=$i"){
+       throw "Original watcher not authenticated slot $i"
+      }
+      if((Get-Content "$run\slot$i\private-rejoin.txt" -Raw) -notmatch "REJOIN_WATCH_READY slot=$i"){
+       throw "Original watcher did not verify host slot $i"
+      }
+     }
+     Write-Host "REJOIN_WATCHERS_PASS count=$($Players-1)"
+    }
     $last=$Players-1;$guest=$procs[$last];$oldPid=$guest.Id;$hostPid=$procs[0].Id
     Stop-Process -Id $oldPid -Force;if(!$guest.WaitForExit(15000)){throw 'Original guest did not terminate'}
     Write-Host "ORIGINAL_GUEST_CRASHED slot=$last pid=$oldPid original_host_pid=$hostPid"
@@ -293,8 +307,13 @@ public static class ResumePickerNativeWindows {
        if($snap.Count -ne 1){throw 'Missing signed snapshot'}
        $sha=(Get-FileHash $snap[0].FullName).Hash
        $mask=('{0:X}' -f ((1 -shl $Players)-1));$newPort=[int]$env:GENERALS_RESYNC_PRIVATE_PORT+2
-       "$releaseFrame $crc $rng $counter $mask $newPort $sha"|Set-Content "$run\release-control.tmp" -Encoding ascii
-       Move-Item "$run\release-control.tmp" "$run\release-control.txt"
+       if(!$ExerciseAutoRejoin){
+        "$releaseFrame $crc $rng $counter $mask $newPort $sha"|Set-Content "$run\release-control.tmp" -Encoding ascii
+        Move-Item "$run\release-control.tmp" "$run\release-control.txt"
+       }else{
+        if($env:GENERALS_RESYNC_TEST_REJOIN_CONTROL -or $env:GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY -or (Test-Path "$run\release-control.txt")){throw 'Automatic mode must not inject a key or control signal'}
+        Write-Host "AUTO_REJOIN_NO_FIXTURE_SIGNAL key_injected=False control_file=False"
+       }
        $timer.Restart()
        do {
         if($replacement.HasExited -or @($procs[0..($last-1)]|Where-Object {$_.HasExited}).Count){throw 'A surviving peer or replacement exited during release'}
@@ -328,7 +347,16 @@ public static class ResumePickerNativeWindows {
         if($dynamic -lt 2){throw 'No simulation state change after movement'}
         Write-Host "REJOIN_MOVE_PASS unique_simulation_states=$dynamic"
        }
-       Write-Host "DIRECT_CRASH_REJOIN_PASS fixture_coordinated=True host_pid=$hostPid replacement_pid=$($replacement.Id) slot=$last frame=$releaseFrame matching_frames=301 sha256=$firstHash"
+       if($ExerciseAutoRejoin){
+        $hostEvidence=Get-Content $hostLog -Raw
+        if($hostEvidence -notmatch "REJOIN_ORIGINAL_CONNECTION_LOST slot=$last" -or $hostEvidence -notmatch "REJOIN_EPOCH_DISTRIBUTED slot=$last"){throw 'Host connection loss/epoch evidence missing'}
+        foreach($i in 1..$last){
+         if((Get-Content "$run\slot$i\private-rejoin.txt" -Raw) -notmatch "REJOIN_SIGNED_EPOCH_RECEIVED slot=$i"){throw "No signed epoch evidence slot $i"}
+         if((Get-Content "$run\slot$i\private-rejoin-release.txt" -Raw) -notmatch 'automatic=1'){throw "Not automatic release slot $i"}
+        }
+        if((Get-Content "$run\slot0\private-rejoin-release.txt" -Raw) -notmatch 'automatic=1'){throw 'Host not automatic release'}
+       }
+       Write-Host "DIRECT_CRASH_REJOIN_PASS fixture_coordinated=$(!$ExerciseAutoRejoin) host_pid=$hostPid replacement_pid=$($replacement.Id) slot=$last frame=$releaseFrame matching_frames=301 sha256=$firstHash"
       }
      }
      Stop-Process -Id $replacement.Id -Force;$replacement.WaitForExit(15000)|Out-Null

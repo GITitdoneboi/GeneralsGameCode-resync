@@ -972,7 +972,9 @@ bool privateLanTestReconnectProof(){
     const std::string setupLog=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt";
     if(valid)rejoinLog(setupLog,setupOK?"REJOIN_SETUP_RULES_VERIFIED":"REJOIN_SETUP_RULES_REJECTED",ticket.receipt.slot);
     std::string receivedPath;RejoinSnapshot snap;
-    const bool authenticated=setupOK && rejoinGuestProbe(ticket,GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF",nullptr,0)!=0,receivedPath,snap);
+    const bool wrong=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF",nullptr,0)!=0;
+    const bool authenticated=setupOK && (autoRejoinEnabled()?autoRejoinGuest(ticket,wrong,receivedPath,snap):
+        rejoinGuestProbe(ticket,wrong,receivedPath,snap));
     const std::string path=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-probe.txt";
     rejoinLog(path,authenticated?"REJOIN_SNAPSHOT_RECEIVED_NOT_JOINED":setupOK?"REJOIN_PROOF_REJECTED":valid?"REJOIN_SETUP_RULES_REJECTED":"REJOIN_TICKET_REJECTED",ticket.receipt.slot);
     if(authenticated && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0)){
@@ -986,12 +988,26 @@ bool privateLanTestReconnectProof(){
     return true;
 }
 // Only invoked on the engine thread. The worker never accesses game objects.
-unsigned privateLanTakeReconnectSnapshotRequest(){
+unsigned privateLanTakeReconnectSnapshotRequest(bool stalled){
+    if(autoRejoinJob && !autoRejoinJob->ticket.receipt.slot && !autoRejoinJob->cancelled.load() &&
+        autoRejoinJob->status.load()==0)return stalled?autoRejoinJob->snapshotRequest.exchange(0):0;
     return rejoinHostProbe && !rejoinHostProbe->cancelled.load() ? rejoinHostProbe->snapshotRequest.exchange(0) : 0;
 }
 void privateLanPublishReconnectSnapshot(std::vector<unsigned char> &bytes,unsigned frame,unsigned crc,unsigned rng,unsigned counter,bool ok){
+    auto automatic=autoRejoinJob;
+    if(automatic && !automatic->ticket.receipt.slot && !automatic->cancelled.load() && automatic->status.load()==0){
+        if(automatic->snapshotState.load()!=0)return;
+        if(!ok || bytes.size()<16 || bytes.size()>CHECKPOINT_TRANSFER_LIMIT){automatic->snapshotState=-1;return;}
+        automatic->snapshot.frame=frame;automatic->snapshot.crc=crc;automatic->snapshot.rng=rng;automatic->snapshot.counter=counter;
+        automatic->snapshot.bytes=(unsigned)bytes.size();automatic->payload.swap(bytes);automatic->snapshotState=1;return;
+    }
     auto job=rejoinHostProbe;if(!job || job->cancelled.load() || job->snapshotState.load()!=0)return;
     if(!ok || bytes.size()<16 || bytes.size()>CHECKPOINT_TRANSFER_LIMIT){job->snapshotState=-1;return;}
     job->snapshot.frame=frame;job->snapshot.crc=crc;job->snapshot.rng=rng;job->snapshot.counter=counter;
     job->snapshot.bytes=(unsigned)bytes.size();job->payload.swap(bytes);job->snapshotState=1;
 }
+bool privateLanGetAutoRejoinEpoch(unsigned state[6],unsigned digest[8],unsigned epochDigest[8],char key[33],unsigned &missing){
+    return autoRejoinGetEpoch(state,digest,epochDigest,key,missing);
+}
+bool privateLanAutoRejoinHold(){return autoRejoinHold();}
+void privateLanAutoRejoinComplete(){autoRejoinComplete();}
