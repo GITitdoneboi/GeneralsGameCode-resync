@@ -2410,9 +2410,13 @@ bool GameLogic::onLogicCrc(MAYBE_UNUSED GameMessage *msg)
 #if RTS_ZEROHOUR && defined(_WIN32)
         // In the opted-in protocol a second integer carries the sample frame.
         extern bool privateLanCollectCRC(Int slot, UnsignedInt sampleFrame, UnsignedInt crc);
-        if(msg->getArgumentCount()==2 && msg->getArgumentDataType(1)==ARGUMENTDATATYPE_INTEGER &&
-           privateLanCollectCRC(slotIndex, msg->getArgument(1)->integer, msg->getArgument(0)->integer))
-            return true;
+        const bool tagged=msg->getArgumentCount()==2 && msg->getArgumentDataType(1)==ARGUMENTDATATYPE_INTEGER &&
+           privateLanCollectCRC(slotIndex, msg->getArgument(1)->integer, msg->getArgument(0)->integer);
+        extern void privateRejoinCRCTrace(int,int,unsigned,unsigned,bool);
+        privateRejoinCRCTrace(slotIndex,msg->getArgumentCount()==2?(int)msg->getArgumentDataType(1):-1,
+            msg->getArgumentCount()==2?(unsigned)msg->getArgument(1)->integer:0,
+            msg->getArgument(0)->integer,tagged);
+        if(tagged)return true;
 #endif
 		if (msgPlayer->isLocalPlayer())
 		{

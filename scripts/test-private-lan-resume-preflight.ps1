@@ -9,9 +9,10 @@ param(
  [ValidateRange(1,18000)][int]$ExportFrame=90,
  [ValidateRange(0,6)][int]$AIPlayers=0,
  [switch]$NativePicker,
- [switch]$ExerciseMove
+ [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease
 )
 $ErrorActionPreference='Stop'
+if($ExerciseRejoinRelease -and $Mode -ne 'RejoinProof'){throw 'Release fixture requires RejoinProof'}
 if($Players+$AIPlayers -gt 8){throw 'Maximum eight total armies'}
 if($NativePicker -and $Mode -ne 'Picker'){throw 'NativePicker is only valid for Picker'}
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -27,7 +28,7 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
+$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
@@ -39,6 +40,10 @@ try {
  $env:GENERALS_RESYNC_TEST_PLAYERS="$Players"
  $env:GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS="$AIPlayers"
  $env:GENERALS_RESYNC_TEST_REJOIN_HOST=if($Mode -eq 'RejoinProof'){'1'}else{$null}
+ if($ExerciseRejoinRelease){
+  $env:GENERALS_RESYNC_TEST_REJOIN_CONTROL="$run\release-control.txt"
+  $env:GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY=[guid]::NewGuid().ToString('N')
+ }
  if($Mode -in 'ExportCrash','LiveRebase' -and $ExportFrame -eq 90){$ExportFrame=300}
  if($Mode -notin 'Export','ExportCrash','RejoinProof','LiveRebase'){
   $metaText=Get-Content ($Checkpoint+'.txt') -Raw
@@ -280,6 +285,39 @@ public static class ResumePickerNativeWindows {
       $loaded=Get-Content $loadLog -Raw
       if($loaded -notmatch "REJOIN_LOAD_PASS verified=1 load=0 state=1 network=1 held=1 slot=$last frame=(\d+)"){throw "Detached load failed: $loaded"}
       Write-Host "DETACHED_REJOIN_LOAD_PASS $($loaded.Trim())"
+      if($ExerciseRejoinRelease){
+       if($loaded -notmatch 'frame=(\d+) crc=([A-F0-9]{8}) rng=([A-F0-9]{8}) counter=(\d+)'){throw 'Missing verified state'}
+       $releaseFrame=[int]$Matches[1];$crc=$Matches[2];$rng=$Matches[3];$counter=[int]$Matches[4]
+       $snap=@(Get-ChildItem "$run\slot$last\PrivateResume" -Filter 'rejoin-live-*.sav')
+       if($snap.Count -ne 1){throw 'Missing signed snapshot'}
+       $sha=(Get-FileHash $snap[0].FullName).Hash
+       $mask=('{0:X}' -f ((1 -shl $Players)-1));$newPort=[int]$env:GENERALS_RESYNC_PRIVATE_PORT+2
+       "$releaseFrame $crc $rng $counter $mask $newPort $sha"|Set-Content "$run\release-control.tmp" -Encoding ascii
+       Move-Item "$run\release-control.tmp" "$run\release-control.txt"
+       $timer.Restart()
+       do {
+        if($replacement.HasExited -or @($procs[0..($last-1)]|Where-Object {$_.HasExited}).Count){throw 'A surviving peer or replacement exited during release'}
+        $complete=@(0..$last|Where-Object {
+         $trace="$run\slot$_\private-rejoin-continuation.txt"
+         (Test-Path $trace) -and @(Get-Content $trace).Count -eq 301
+        }).Count
+        if($timer.Elapsed.TotalSeconds -gt 90){throw 'Live rejoin continuation incomplete'}
+        Start-Sleep -Milliseconds 200
+       }until($complete -eq $Players)
+       $ready=@();$release=@();$firstHash=(Get-FileHash "$run\slot0\private-rejoin-continuation.txt").Hash
+       for($i=0;$i -lt $Players;$i++){
+        $trace=Get-Content "$run\slot$i\private-rejoin-release.txt" -Raw
+        $wasReplacement=[int]($i -eq $last)
+        if($trace -notmatch "REJOIN_RELEASE_PASS slot=$i frame=$releaseFrame prepared=1 ready=1 released=1 replacement=$wasReplacement"){throw "Release incomplete for slot $i"}
+        if($trace -notmatch 'RESUME_LOCAL_READY slot=\d+ tick=(\d+)'){throw 'Ready evidence missing'};$ready+=[uint64]$Matches[1]
+        if($trace -notmatch 'RESUME_BARRIER_RELEASE slot=\d+ tick=(\d+)'){throw 'Release evidence missing'};$release+=[uint64]$Matches[1]
+        $continuation="$run\slot$i\private-rejoin-continuation.txt"
+        $frames=@(Get-Content $continuation|ForEach-Object {[int]($_ -split ' ',2)[0]})
+        if(($frames -join ',') -ne (($releaseFrame..($releaseFrame+300)) -join ',') -or (Get-FileHash $continuation).Hash -ne $firstHash){throw "Post-rejoin divergence slot $i"}
+       }
+       if(($release|Measure-Object -Minimum).Minimum -lt ($ready|Measure-Object -Maximum).Maximum){throw 'Released before all players ready'}
+       Write-Host "DIRECT_CRASH_REJOIN_PASS fixture_coordinated=True host_pid=$hostPid replacement_pid=$($replacement.Id) slot=$last frame=$releaseFrame matching_frames=301 sha256=$firstHash"
+      }
      }
      Stop-Process -Id $replacement.Id -Force;$replacement.WaitForExit(15000)|Out-Null
     }
@@ -287,14 +325,14 @@ public static class ResumePickerNativeWindows {
     if(@([regex]::Matches($rejoinGuestLog,"REJOIN_SETUP_RULES_VERIFIED slot=$last")).Count -ne 2){throw 'Restarted setup and rule digest validation missing'}
     $hostEvidence=Get-Content $hostLog -Raw
     if($hostEvidence -notmatch "REJOIN_IDENTITY_REJECTED slot=$last" -or $hostEvidence -notmatch "REJOIN_AUTHENTICATED_NOT_JOINED slot=$last"){throw 'Host proof logs missing'}
-    Write-Host "CRASH_REJOIN_AUTHENTICATION_PASS original_host_pid=$hostPid slot=$last gameplay_rejoined=False"
+    Write-Host "CRASH_REJOIN_AUTHENTICATION_PASS original_host_pid=$hostPid slot=$last gameplay_rejoined=$ExerciseRejoinRelease"
     $received=@(Get-ChildItem "$run\slot$last\PrivateResume" -Filter 'rejoin-live-*.sav')
     if($received.Count -ne 1){throw "Expected one verified live snapshot, got $($received.Count)"}
     $meta=Get-Content ($received[0].FullName+'.txt') -Raw
     if($meta -notmatch '(?m)^frame=(\d+)' -or [int]$Matches[1] -le ($ExportFrame+300)){throw 'Snapshot not taken from live match after original trace'}
     $frame=[int]$Matches[1];$sha=(Get-FileHash $received[0].FullName).Hash
     if($meta -notmatch "(?im)^sha256=$sha" -or $hostEvidence -notmatch "(?im)REJOIN_SNAPSHOT_SENT slot=$last frame=$frame .+ sha256=$sha"){throw 'Snapshot host/guest hash or frame differs'}
-    Write-Host "LIVE_REJOIN_SNAPSHOT_PASS frame=$frame sha256=$sha gameplay_rejoined=False"
+    Write-Host "LIVE_REJOIN_SNAPSHOT_PASS frame=$frame sha256=$sha gameplay_rejoined=$ExerciseRejoinRelease"
    }
    if($Mode -eq 'ExportCrash'){
     $saveHash=(Get-FileHash $file).Hash;$metaHash=(Get-FileHash $sidecar.FullName).Hash

@@ -3189,16 +3189,16 @@ struct PrivateResumeReadLock
     }
 };
 struct PrivateReconnectBootstrapState {
-    bool pending=false,held=false;
+    bool pending=false,held=false,ready=false;
     std::string path;
-    unsigned state[6]={},digest[8]={},slot=0;
+    unsigned state[6]={},digest[8]={},slot=0,localIP=0,newPort=0;
 };
 static PrivateReconnectBootstrapState privateReconnectBootstrap;
 bool privateLanBeginReconnectBootstrap(const char *options,unsigned localIP,unsigned newPort,unsigned slot,int seed,
     const std::string &path,const unsigned state[6],const unsigned char digest[32]){
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
         !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0) || TheLAN || TheNetwork ||
-        !slot || slot>=MAX_SLOTS || newPort<1024 || newPort>65535 || privateReconnectBootstrap.pending)return false;
+        !slot || slot>=MAX_SLOTS || newPort<1024 || newPort>=65535 || privateReconnectBootstrap.pending)return false;
     class ReconnectBootstrapLAN : public LANAPI {
     public:
         LANGameInfo *setup(unsigned ip,const char *opts,unsigned localSlot){
@@ -3208,33 +3208,34 @@ bool privateLanBeginReconnectBootstrap(const char *options,unsigned localIP,unsi
             m_name=m_currentGame->getLANSlot(localSlot)->getName();return m_currentGame;
         }
     };
-    Transport *transport=new Transport;
-    if(!transport || !transport->init(localIP,(UnsignedShort)newPort)){delete transport;return false;}
-    auto lan=new ReconnectBootstrapLAN;TheLAN=lan;
-    auto game=lan->setup(localIP,options,slot);
+    const unsigned bootstrapPort=newPort+1; // never open the final epoch during map initialization
+    checkpointTrace("REJOIN_BOOTSTRAP transport"); Transport *transport=new Transport;
+    if(!transport || !transport->init(localIP,(UnsignedShort)bootstrapPort)){delete transport;return false;}
+    checkpointTrace("REJOIN_BOOTSTRAP lan"); auto lan=new ReconnectBootstrapLAN;TheLAN=lan;
+    checkpointTrace("REJOIN_BOOTSTRAP setup"); auto game=lan->setup(localIP,options,slot);
     if(!game || game->getSeed()!=seed){delete transport;delete lan;TheLAN=nullptr;return false;}
-    unsigned roster=0;
+    checkpointTrace("REJOIN_BOOTSTRAP roster"); unsigned roster=0;
     for(int i=0;i<MAX_SLOTS;++i)if(game->getLANSlot(i)->isHuman()){
-        roster|=1u<<i;game->getLANSlot(i)->setPort((UnsignedShort)newPort);
+        roster|=1u<<i;game->getLANSlot(i)->setPort((UnsignedShort)bootstrapPort);
     }
     if(roster!=state[4]){delete transport;delete lan;TheLAN=nullptr;return false;}
-    TheGameInfo=game;
-    TheNetwork=NetworkInterface::createNetwork();TheNetwork->init();
-    TheNetwork->setLocalAddress(localIP,newPort);TheNetwork->attachTransport(transport);
-    TheNetwork->parseUserList(game);
-    game->startGame(0);
+    checkpointTrace("REJOIN_BOOTSTRAP network"); TheGameInfo=game;
+    TheNetwork=NetworkInterface::createNetwork();TheNetwork->init(); checkpointTrace("REJOIN_BOOTSTRAP network initialized");
+    TheNetwork->setLocalAddress(localIP,bootstrapPort);TheNetwork->attachTransport(transport); checkpointTrace("REJOIN_BOOTSTRAP attached");
+    TheNetwork->parseUserList(game); checkpointTrace("REJOIN_BOOTSTRAP users parsed");
+    game->startGame(0); checkpointTrace("REJOIN_BOOTSTRAP game started");
     TheWritableGlobalData->m_pendingFile=game->getMap();
     GameMessage *msg=TheMessageStream->appendMessage(GameMessage::MSG_NEW_GAME);
     msg->appendIntegerArgument(GAME_LAN);
     TheWritableGlobalData->m_useFpsLimit=false;InitRandom(seed);
-    privateReconnectBootstrap.path=path;privateReconnectBootstrap.slot=slot;
+    privateReconnectBootstrap.path=path;privateReconnectBootstrap.slot=slot; privateReconnectBootstrap.localIP=localIP;privateReconnectBootstrap.newPort=newPort;
     memcpy(privateReconnectBootstrap.state,state,24);memcpy(privateReconnectBootstrap.digest,digest,32);
-    privateReconnectBootstrap.pending=true;return true;
+    SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1"); privateReconnectBootstrap.pending=true;checkpointTrace("REJOIN_BOOTSTRAP scheduled");return true;
 }
 static bool privateReconnectBootstrapProbe(){
     auto &job=privateReconnectBootstrap;
     if(!job.pending || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || !TheGameLogic->getFrame())return false;
-    job.pending=false;job.held=true;
+    checkpointTrace("REJOIN_BOOTSTRAP snapshot verification"); job.pending=false;job.held=true;
     const unsigned *state=job.state;
     PrivateResumeReadLock lock;unsigned actual[8]={};
     WIN32_FILE_ATTRIBUTE_DATA attrs={};
@@ -3256,13 +3257,144 @@ static bool privateReconnectBootstrapProbe(){
     bool same=loaded==SC_OK && TheNetwork==original && TheNetwork->getLocalPlayerID()==(int)job.slot &&
         TheGameLogic->getFrame()==state[0] && TheGameLogic->getCRC(CRC_RECALC)==state[1] &&
         GetGameLogicRandomSeedCRC()==state[2] && (unsigned)TheGameLogic->getObjectIDCounter()==state[3];
-    bool networkReady=same && privateLanFreshResumeNetwork(state[0]) && privateCheckRoster(state[4]);
+    SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr); checkpointTrace(same?"REJOIN_BOOTSTRAP snapshot restored":"REJOIN_BOOTSTRAP snapshot restore failed");
+    // The restarted process does not have the previous shared session key.
+    // Verify the signed ticket's roster directly; barrier authorization is separate.
+    unsigned roster=0;
+    if(same && TheLAN && TheLAN->GetMyGame()==TheGameInfo){
+        for(int i=0;i<MAX_SLOTS;++i)if(TheGameInfo->getConstSlot(i)->isHuman() &&
+            (i==(int)job.slot || TheNetwork->isPlayerConnected(i)))roster|=1u<<i;
+    }
+    bool networkReady=false;
+    // Bootstrap networking may have processed local startup messages. Discard
+    // it completely; the real epoch must contain no initial-game traffic.
+    if(same && roster==state[4]){
+        Transport *transport=new Transport;
+        if(transport && transport->init(job.localIP,(UnsignedShort)job.newPort)){
+            try{
+                auto game=TheLAN->GetMyGame();
+                for(int i=0;i<MAX_SLOTS;++i)if(roster&(1u<<i))game->getLANSlot(i)->setPort((UnsignedShort)job.newPort);
+                delete TheNetwork;TheNetwork=nullptr;
+                TheNetwork=NetworkInterface::createNetwork();TheNetwork->init();
+                TheNetwork->setLocalAddress(job.localIP,job.newPort);
+                TheNetwork->attachTransport(transport);transport=nullptr;
+                TheNetwork->parseUserList(game);
+                networkReady=TheNetwork->getLocalPlayerID()==(int)job.slot && privateLanFreshResumeNetwork(state[0]) &&
+                    TheGameLogic->getFrame()==state[0] && TheGameLogic->getCRC(CRC_RECALC)==state[1] &&
+                    GetGameLogicRandomSeedCRC()==state[2] && (unsigned)TheGameLogic->getObjectIDCounter()==state[3];
+            }catch(...){networkReady=false;}
+        }
+        delete transport;
+    }
+    job.ready=networkReady;
+    char audit[160];snprintf(audit,sizeof(audit),"REJOIN_BOOTSTRAP roster=%X expected=%X ready=%d final_port=%u",roster,state[4],networkReady,job.newPort);checkpointTrace(audit);
     AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-rejoin-load.txt");
     if(FILE *out=fopen(path.str(),"w")){
         fprintf(out,"REJOIN_LOAD_%s verified=%d load=%d state=%d network=%d held=1 slot=%u frame=%u crc=%08X rng=%08X counter=%u\n",
             networkReady?"PASS":"FAILED",valid,(int)loaded,same,networkReady,job.slot,TheGameLogic->getFrame(),
             TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC(),TheGameLogic->getObjectIDCounter());fclose(out);
     }
+    return true;
+}
+static unsigned privateRejoinReleaseFrame=0,privateRejoinLastTrace=0;
+static unsigned privateDiscardEpochCommands(GameMessageList *list){
+    unsigned count=0;
+    for(GameMessage *msg=list->getFirstMessage();msg;){
+        GameMessage *next=msg->next();
+        if(msg->getType()>GameMessage::MSG_BEGIN_NETWORK_MESSAGES && msg->getType()<GameMessage::MSG_END_NETWORK_MESSAGES){
+            list->removeMessage(msg);deleteInstance(msg);++count;
+        }
+        msg=next;
+    }
+    return count;
+}
+void privateRejoinCRCTrace(int slot,int type,unsigned sample,unsigned crc,bool tagged){
+    if(!privateRejoinReleaseFrame || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_CONTROL",nullptr,0))return;
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-rejoin-crc-messages.txt");
+    if(FILE *out=fopen(path.str(),"a")){
+        fprintf(out,"frame=%u slot=%d type=%d sample=%u crc=%08X tagged=%d\n",TheGameLogic->getFrame(),slot,type,sample,crc,tagged);fclose(out);
+    }
+}
+static void privateIntegratedRejoinTrace(){
+    if(!privateRejoinReleaseFrame)return;
+    unsigned frame=TheGameLogic->getFrame();
+    if(frame<privateRejoinReleaseFrame || frame>privateRejoinReleaseFrame+300 || frame==privateRejoinLastTrace)return;
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-rejoin-continuation.txt");
+    if(FILE *out=fopen(path.str(),privateRejoinLastTrace?"a":"w")){
+        fprintf(out,"%u %08X %08X %u\n",frame,TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC(),(unsigned)TheGameLogic->getObjectIDCounter());
+        fclose(out);privateRejoinLastTrace=frame;
+    }
+}
+// Only the isolated fixture supplies this shared scheduling signal and key.
+// It does not simulate the real authenticated snapshot or UDP game traffic.
+// Production host-to-survivor orchestration is not enabled here.
+static bool privateIntegratedRejoinProbe(){
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+        !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || !TheNetwork || !TheLAN)return false;
+    char control[32768]={},key[33]={};
+    DWORD len=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_CONTROL",control,sizeof(control));
+    if(!len || len>=sizeof(control) || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY",key,sizeof(key))!=32)return false;
+    static bool attempted=false;
+    if(attempted)return false;
+    FILE *in=fopen(control,"r");if(!in)return false;
+    unsigned state[6]={},digest[8]={},sidecar[8]={};char sha[65]={};
+    int fields=fscanf(in,"%u %x %x %u %x %u %64s",&state[0],&state[1],&state[2],&state[3],&state[4],&state[5],sha);fclose(in);
+    if(fields!=7 || strlen(sha)!=64)return false;
+    for(int i=0;i<32;++i){
+        char two[3]={sha[i*2],sha[i*2+1],0};char *end=nullptr;
+        unsigned long value=strtoul(two,&end,16);if(*end || value>255)return false;
+        reinterpret_cast<unsigned char*>(digest)[i]=(unsigned char)value;
+    }
+    const unsigned frame=TheGameLogic->getFrame();if(frame<state[0])return false;
+    attempted=true;
+    auto &job=privateReconnectBootstrap;
+    const bool replacement=job.held;
+    // The fixture generates an independent, random epoch key; the previous
+    // lobby key is neither persisted in tickets nor sent to the replacement.
+    if(replacement)SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",key);
+    PrivateLanRecoveryConfig cfg;bool config=privateLanConfig(cfg);
+    if(config)memcpy(cfg.token,key,sizeof(cfg.token));
+    const bool matches=config && cfg.port<=65533u && state[5]==cfg.port+2u &&
+        frame==state[0] && TheGameLogic->getCRC(CRC_RECALC)==state[1] &&
+        GetGameLogicRandomSeedCRC()==state[2] && (unsigned)TheGameLogic->getObjectIDCounter()==state[3] &&
+        privateRosterMask(cfg)==state[4] && !TheNetwork->sawCRCMismatch() &&
+        (!replacement || (job.ready && job.newPort==state[5] && !memcmp(job.state,state,5*sizeof(unsigned)) && !memcmp(job.digest,digest,32)));
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-rejoin-release.txt");
+    FILE *log=fopen(path.str(),"w");
+    if(log){fprintf(log,"REJOIN_RELEASE_PREPARE slot=%d frame=%u replacement=%d state=%d\n",cfg.localSlot,frame,replacement,matches);fflush(log);}
+    Transport *transport=nullptr;
+    bool bound=matches;
+    if(matches && !replacement){transport=new Transport;bound=transport && transport->init(cfg.localIP,(UnsignedShort)state[5]);}
+    PrivateFreshResumeBarrier barrier(cfg,log,0x524a5231u);
+    bool prepared=config && barrier.prepare(state,digest,sidecar,bound);
+    bool ready=prepared && replacement && job.ready;
+    if(prepared && !replacement){
+        try{
+            auto game=TheLAN->GetMyGame();
+            for(int i=0;i<MAX_SLOTS;++i)if(cfg.peerIPs[i])game->getLANSlot(i)->setPort((UnsignedShort)state[5]);
+            delete TheNetwork;TheNetwork=nullptr;
+            TheNetwork=NetworkInterface::createNetwork();TheNetwork->init();
+            TheNetwork->setLocalAddress(cfg.localIP,state[5]);
+            TheNetwork->attachTransport(transport);transport=nullptr;
+            TheNetwork->parseUserList(game);
+            ready=TheNetwork->getLocalPlayerID()==(unsigned)cfg.localSlot && privateLanFreshResumeNetwork(frame) &&
+                privateCheckRoster(state[4]) && TheGameLogic->getFrame()==frame &&
+                TheGameLogic->getCRC(CRC_RECALC)==state[1] && GetGameLogicRandomSeedCRC()==state[2] &&
+                (unsigned)TheGameLogic->getObjectIDCounter()==state[3];
+        }catch(...){ready=false;}
+    }
+    delete transport;
+    if(ready){
+        unsigned stream=privateDiscardEpochCommands(TheMessageStream),commands=privateDiscardEpochCommands(TheCommandList);
+        if(log){fprintf(log,"REJOIN_OLD_EPOCH_DISCARDED stream=%u commands=%u\n",stream,commands);fflush(log);}
+    }
+    bool released=prepared && barrier.finish(ready);
+    if(log){fprintf(log,"REJOIN_RELEASE_%s slot=%d frame=%u prepared=%d ready=%d released=%d replacement=%d\n",
+        released?"PASS":"FAILED",cfg.localSlot,frame,prepared,ready,released,replacement);fclose(log);}
+    if(!released){TheGameEngine->setQuitting(TRUE);return true;}
+    SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",key);
+    privateResetPeriodicHistory();resetPrivateCRCSamples(frame);
+    job.held=false;privateRejoinReleaseFrame=frame;privateIntegratedRejoinTrace();
     return true;
 }
 static bool privateFreshResumeProbe()
@@ -4518,8 +4650,7 @@ static void privateGuiRecoveryObserver()
 
 static void runPrivateLanGuiSmoke()
 {
-    extern bool privateLanTestReconnectProof();
-    if(privateLanTestReconnectProof())return;
+    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MATCH",nullptr,0))return;
     const bool compatTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0)!=0;
     const bool guiPlay=privateGuiLiveTrial();
     const bool cameraOptionsTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CAMERA_OPTIONS",nullptr,0)!=0;
@@ -4814,18 +4945,20 @@ void GameEngine::update()
 
 			TheAudio->UPDATE();
 			TheGameClient->UPDATE();
-			TheMessageStream->propagateMessages();
+			extern bool privateLanTestReconnectProof();
+            privateLanTestReconnectProof(); // queue reconnect MSG_NEW_GAME before propagation
+            TheMessageStream->propagateMessages();
             runPrivateLanGuiSmoke();
             privateCompleteManualExport();
             privateFixtureFinishPoll();
             privateLanDiagnostics();
-            if(privateReconnectBootstrap.held)return;
+            if(privateIntegratedRejoinProbe())return; if(privateReconnectBootstrap.held)return; if(privateReconnectBootstrap.pending)checkpointTrace("REJOIN_BOOTSTRAP before network update");
 
 			if (TheNetwork != nullptr)
 			{
 				TheNetwork->UPDATE();
 			}
-            privateReconnectSnapshotProbe();
+            if(privateReconnectBootstrap.pending)checkpointTrace("REJOIN_BOOTSTRAP after network update"); privateReconnectSnapshotProbe();
 		}
 
 		// TheSuperHackers @info Ignores frozen time because the script engine needs updating in the logic update regardless.
@@ -4837,7 +4970,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();
