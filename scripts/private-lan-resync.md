@@ -546,3 +546,26 @@ original host; a second new process with the correct signature was
 authenticated. The host PID remained unchanged. No simulation or UDP
 queue was modified by authentication. No live gameplay rejoin is
 advertised yet.
+
+### Direct crash-rejoin prototype: stage 2 (live snapshot staging)
+
+After mutual identity authentication, the listener requests one
+bounded checkpoint from the original host's engine thread at a safe
+update boundary. The host checks that serializing did not alter frame,
+CRC, RNG or object counter. The worker signs the exact snapshot
+metadata and SHA-256 under the fresh challenge, sends the bytes, and
+the restarted guest independently verifies them before publishing a
+QA-only rejoin-live save and metadata pair. These files are deliberately
+not eligible as ordinary exported checkpoints (type=REJOIN_PROBE_ONLY).
+The listener and state capture are isolated-fixture only.
+
+The restarted guest reconstructs the original LAN options in a detached
+LANGameInfo (no LAN socket), checks the original slot, endpoints, seed,
+setup and roster digests, and recomputes the effective rules/map
+manifest before authentication; ordinary preflight uses the same
+shared rules-manifest implementation. The second complete crash test
+captured frame 405 after the initial 301 source samples, with bytes
+matching SHA-256 on both host and guest. The original host did not
+restart. The separate credential test also rejected a tampered DPAPI
+ticket and an extra effective INI in an isolated cloned runtime.
+No original installation or original profile was modified.

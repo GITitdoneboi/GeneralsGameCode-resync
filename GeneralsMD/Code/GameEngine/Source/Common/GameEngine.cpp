@@ -4650,6 +4650,28 @@ static void runPrivateLanGuiSmoke()
     }
 }
 
+static void privateReconnectSnapshotProbe(){
+    extern unsigned privateLanTakeReconnectSnapshotRequest();
+    extern void privateLanPublishReconnectSnapshot(std::vector<unsigned char> &,unsigned,unsigned,unsigned,unsigned,bool);
+    const unsigned slot=privateLanTakeReconnectSnapshotRequest();if(!slot)return;
+    std::vector<unsigned char> bytes;unsigned frame=0,crc=0,rng=0,counter=0;bool ok=false;
+    if(TheGameLogic && TheNetwork && TheGameState && privateDiagnosticsMatch() && !TheNetwork->sawCRCMismatch()){
+        frame=TheGameLogic->getFrame();crc=TheGameLogic->getCRC(CRC_RECALC);
+        rng=GetGameLogicRandomSeedCRC();counter=(unsigned)TheGameLogic->getObjectIDCounter();
+        try{
+            struct CaptureScope{
+                CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
+                ~CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
+            } scope;
+            CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
+            AsciiString name("private-live-rejoin-probe.sav");
+            ok=frame && TheGameState->capturePrivateCheckpoint(name,bytes,RECOVERY_LIMIT) &&
+                TheGameLogic->getFrame()==frame && TheGameLogic->getCRC(CRC_RECALC)==crc &&
+                GetGameLogicRandomSeedCRC()==rng && (unsigned)TheGameLogic->getObjectIDCounter()==counter;
+        }catch(...){ok=false;}
+    }
+    privateLanPublishReconnectSnapshot(bytes,frame,crc,rng,counter,ok);
+}
 void GameEngine::update()
 {
 	static unsigned int traceUpdates = 0; if (++traceUpdates == 1 || traceUpdates % 300 == 0) { char line[256]; snprintf(line, sizeof(line), "update=%u frame=%u inGame=%d shell=%d replay=%d network=%d cameraPreference=%d cameraHeight=%.1f cameraX=%.1f cameraY=%.1f", traceUpdates, (unsigned int)TheGameLogic->getFrame(), (int)TheGameLogic->isInGame(), (int)TheGameLogic->isInShellGame(), (int)TheGameLogic->isInReplayGame(), TheNetwork != nullptr, getEffectiveCameraHeight(), TheTacticalView ? (double)TheTacticalView->getHeightAboveGround() : 0.0, TheTacticalView ? (double)TheTacticalView->getPosition().x : 0.0, TheTacticalView ? (double)TheTacticalView->getPosition().y : 0.0); checkpointTrace(line); }
@@ -4675,6 +4697,7 @@ void GameEngine::update()
 			{
 				TheNetwork->UPDATE();
 			}
+            privateReconnectSnapshotProbe();
 		}
 
 		// TheSuperHackers @info Ignores frozen time because the script engine needs updating in the logic update regardless.

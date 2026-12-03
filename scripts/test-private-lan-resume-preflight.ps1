@@ -253,15 +253,24 @@ public static class ResumePickerNativeWindows {
       if($replacement.HasExited -or $procs[0].HasExited -or $timer.Elapsed.TotalSeconds -gt 40){throw "Proof test failed to report wrong=$wrong"}
       Start-Sleep -Milliseconds 200
      }
-     $expectedProof=if($wrong){"REJOIN_PROOF_REJECTED slot=$last"}else{"REJOIN_AUTHENTICATED_NOT_JOINED slot=$last"}
+     $expectedProof=if($wrong){"REJOIN_PROOF_REJECTED slot=$last"}else{"REJOIN_SNAPSHOT_RECEIVED_NOT_JOINED slot=$last"}
      if((Get-Content $resultFile -Raw).Trim() -ne $expectedProof){throw "Proof result mismatch: $(Get-Content $resultFile -Raw)"}
      if($replacement.Id -eq $oldPid -or $procs[0].HasExited -or $procs[0].Id -ne $hostPid){throw 'Host or original guest process identity invalid'}
      Write-Host "$expectedProof restarted_pid=$($replacement.Id) original_host_pid=$hostPid"
      Stop-Process -Id $replacement.Id -Force;$replacement.WaitForExit(15000)|Out-Null
     }
+    $rejoinGuestLog=Get-Content "$run\slot$last\private-rejoin.txt" -Raw
+    if(@([regex]::Matches($rejoinGuestLog,"REJOIN_SETUP_RULES_VERIFIED slot=$last")).Count -ne 2){throw 'Restarted setup and rule digest validation missing'}
     $hostEvidence=Get-Content $hostLog -Raw
     if($hostEvidence -notmatch "REJOIN_IDENTITY_REJECTED slot=$last" -or $hostEvidence -notmatch "REJOIN_AUTHENTICATED_NOT_JOINED slot=$last"){throw 'Host proof logs missing'}
     Write-Host "CRASH_REJOIN_AUTHENTICATION_PASS original_host_pid=$hostPid slot=$last gameplay_rejoined=False"
+    $received=@(Get-ChildItem "$run\slot$last\PrivateResume" -Filter 'rejoin-live-*.sav')
+    if($received.Count -ne 1){throw "Expected one verified live snapshot, got $($received.Count)"}
+    $meta=Get-Content ($received[0].FullName+'.txt') -Raw
+    if($meta -notmatch '(?m)^frame=(\d+)' -or [int]$Matches[1] -le ($ExportFrame+300)){throw 'Snapshot not taken from live match after original trace'}
+    $frame=[int]$Matches[1];$sha=(Get-FileHash $received[0].FullName).Hash
+    if($meta -notmatch "(?im)^sha256=$sha" -or $hostEvidence -notmatch "(?im)REJOIN_SNAPSHOT_SENT slot=$last frame=$frame .+ sha256=$sha"){throw 'Snapshot host/guest hash or frame differs'}
+    Write-Host "LIVE_REJOIN_SNAPSHOT_PASS frame=$frame sha256=$sha gameplay_rejoined=False"
    }
    if($Mode -eq 'ExportCrash'){
     $saveHash=(Get-FileHash $file).Hash;$metaHash=(Get-FileHash $sidecar.FullName).Hash

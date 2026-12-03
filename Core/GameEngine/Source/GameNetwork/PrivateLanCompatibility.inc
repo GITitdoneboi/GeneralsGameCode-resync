@@ -167,6 +167,8 @@ struct CompatMatchBinding {
     IdentityReceipt identity;bool identityBound=false;
 };
 #include "PrivateLanCheckpointTransfer.inc"
+static bool compatSetupDigest(const LANGameInfo *game,CompatDigest &out,unsigned &roster);
+static bool compatBuildRulesManifest(const AsciiString &map,CompatManifest &m,CompatSources &sources,CompatDigest &rules);
 #include "PrivateLanReconnect.inc"
 static CompatMatchBinding activeMatchBinding;static unsigned privateResumeGeneration=0;
 static std::string compatDigestHex(const CompatDigest &digest) {
@@ -286,7 +288,7 @@ static bool compatAddResumeSelection(CompatManifest &m,CompatSources &sources,Co
     compatLog("RESUME_PREFLIGHT_LOCAL_PASS");
     return true;
 }
-static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatSources &sources,std::string &bytes,CompatDigest &root,CompatMatchBinding &binding) {
+static bool compatBuildRulesManifest(const AsciiString &map,CompatManifest &m,CompatSources &sources,CompatDigest &rules) {
     if(!TheFileSystem||map.isEmpty())return false;
     if(!compatDiskExe(m["@executable"]) ||
        !compatDigest(&TheGlobalData->m_iniCRC,sizeof(TheGlobalData->m_iniCRC),m["@loaded-ini-crc"])) return false;
@@ -309,7 +311,10 @@ static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatS
     }
     if(m.size()<5)return false;
     const std::string rulesCanonical=compatCanonicalManifest(m);
-    if(!compatDigest(rulesCanonical.data(),(unsigned)rulesCanonical.size(),binding.rules) ||
+    return compatDigest(rulesCanonical.data(),(unsigned)rulesCanonical.size(),rules);
+}
+static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatSources &sources,std::string &bytes,CompatDigest &root,CompatMatchBinding &binding) {
+    if(!compatBuildRulesManifest(map,m,sources,binding.rules) ||
         !compatSetupDigest(TheLAN?TheLAN->GetMyGame():nullptr,binding.setup,binding.roster))return false;
     m["@lobby-setup"]=binding.setup;sources["@lobby-setup"].label="occupied slots and gameplay options";
     binding.seed=TheLAN->GetMyGame()->getSeed();
@@ -963,8 +968,21 @@ bool privateLanTestReconnectProof(){
     static bool tested=false;if(tested)return true;tested=true;
     IdentityMatch match;RejoinTicket ticket;
     const bool valid=identityHexRead(matchText,match.data(),16) && rejoinReadTicket(match,ticket);
-    const bool authenticated=valid && rejoinGuestProbe(ticket,GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF",nullptr,0)!=0);
+    const bool setupOK=valid && rejoinCheckSetupAndRules(ticket);
+    const std::string setupLog=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt";
+    if(valid)rejoinLog(setupLog,setupOK?"REJOIN_SETUP_RULES_VERIFIED":"REJOIN_SETUP_RULES_REJECTED",ticket.receipt.slot);
+    const bool authenticated=setupOK && rejoinGuestProbe(ticket,GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF",nullptr,0)!=0);
     const std::string path=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-probe.txt";
-    rejoinLog(path,authenticated?"REJOIN_AUTHENTICATED_NOT_JOINED":valid?"REJOIN_PROOF_REJECTED":"REJOIN_TICKET_REJECTED",ticket.receipt.slot);
+    rejoinLog(path,authenticated?"REJOIN_SNAPSHOT_RECEIVED_NOT_JOINED":setupOK?"REJOIN_PROOF_REJECTED":valid?"REJOIN_SETUP_RULES_REJECTED":"REJOIN_TICKET_REJECTED",ticket.receipt.slot);
     return true;
+}
+// Only invoked on the engine thread. The worker never accesses game objects.
+unsigned privateLanTakeReconnectSnapshotRequest(){
+    return rejoinHostProbe && !rejoinHostProbe->cancelled.load() ? rejoinHostProbe->snapshotRequest.exchange(0) : 0;
+}
+void privateLanPublishReconnectSnapshot(std::vector<unsigned char> &bytes,unsigned frame,unsigned crc,unsigned rng,unsigned counter,bool ok){
+    auto job=rejoinHostProbe;if(!job || job->cancelled.load() || job->snapshotState.load()!=0)return;
+    if(!ok || bytes.size()<16 || bytes.size()>CHECKPOINT_TRANSFER_LIMIT){job->snapshotState=-1;return;}
+    job->snapshot.frame=frame;job->snapshot.crc=crc;job->snapshot.rng=rng;job->snapshot.counter=counter;
+    job->snapshot.bytes=(unsigned)bytes.size();job->payload.swap(bytes);job->snapshotState=1;
 }

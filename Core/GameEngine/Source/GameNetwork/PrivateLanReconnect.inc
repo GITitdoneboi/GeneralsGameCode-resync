@@ -1,5 +1,5 @@
 // First-stage crash-rejoin credentials and authenticated proof.
-// No gameplay state or UDP session key is sent by this protocol yet.
+// Snapshot staging is QA-only; no UDP session key or gameplay admission is granted.
 struct RejoinTicket {
     unsigned version=1,localIP=0,hostIP=0,port=0,optionsBytes=0;
     int seed=0;
@@ -33,6 +33,16 @@ static bool rejoinReadTicket(const IdentityMatch &match,RejoinTicket &t) {
     SecureZeroMemory(output.pbData,output.cbData);LocalFree(output.pbData);
     return sizeOK && rejoinValidTicket(t,match);
 }
+static bool rejoinCheckSetupAndRules(const RejoinTicket &t){
+    // Reconstruct detached original lobby data without creating a LAN socket
+    // or emitting gameplay traffic. Verify the current effective map/rules.
+    LANGameInfo game(t.localIP);game.enterGame();
+    if(!ParseAsciiStringToGameInfo(&game,AsciiString(t.options)) || game.getSeed()!=t.seed ||
+        game.getConstLANSlot(t.receipt.slot)->getIP()!=t.localIP || game.getConstLANSlot(0)->getIP()!=t.hostIP)return false;
+    CompatDigest setup={},rules={};unsigned roster=0;CompatManifest manifest;CompatSources sources;
+    return compatSetupDigest(&game,setup,roster) && setup==t.receipt.setup && roster==t.receipt.mask &&
+        compatBuildRulesManifest(game.getMap(),manifest,sources,rules) && rules==t.receipt.rules;
+}
 static bool rejoinStoreTicket(const CompatMatchBinding &binding,LANGameInfo *game,RejoinTicket &t) {
     if(!binding.valid || !binding.identityBound || !game)return false;
     const int slot=game->getLocalSlotNum();
@@ -64,9 +74,18 @@ struct RejoinProof {
     unsigned char hostNonce[16]={};
     IdentityPublic pub={};IdentitySignature signature={};
 };
+struct RejoinSnapshot {
+    unsigned version=1,frame=0,crc=0,rng=0,counter=0,bytes=0;
+    CompatDigest sha={};
+};
 #pragma pack(pop)
 static bool rejoinProofHash(unsigned domain,const RejoinHello &hello,const unsigned char hostNonce[16],CompatDigest &hash){
     CompatHash h;return h.add(&domain,sizeof(domain)) && h.add(&hello,sizeof(hello)) && h.add(hostNonce,16) && h.finish(hash);
+}
+static bool rejoinSnapshotHash(const RejoinHello &hello,const unsigned char hostNonce[16],const RejoinSnapshot &snap,CompatDigest &hash){
+    const unsigned domain=0x524a534eu;CompatHash h;
+    return h.add(&domain,sizeof(domain)) && h.add(&hello,sizeof(hello)) && h.add(hostNonce,16) &&
+        h.add(&snap,sizeof(snap)) && h.finish(hash);
 }
 static bool rejoinHelloMatches(const RejoinHello &hello,const RejoinTicket &ticket) {
     return hello.magic==0x524a4f49u && hello.version==1 && hello.slot>0 && hello.slot<MAX_SLOTS &&
@@ -83,6 +102,10 @@ struct RejoinHostProbe {
     std::string log;
     std::shared_ptr<IdentityKey> key;
     std::atomic<bool> cancelled{false};
+    std::atomic<unsigned> snapshotRequest{0};
+    std::atomic<int> snapshotState{0};
+    RejoinSnapshot snapshot;
+    std::vector<unsigned char> payload;
     CheckpointSocket listener;
     void run(){
         const DWORD start=GetTickCount();
@@ -110,9 +133,28 @@ struct RejoinHostProbe {
             // Signed acknowledgement proves the live original host verified the
             // original guest. This is not a grant of a network player slot.
             IdentitySignature ack;
-            if(rejoinProofHash(0x524a4143u,hello,hostProof.hostNonce,hash) && key->sign(hash,ack) &&
-                checkpointTransferBytes(peer.value,ack.data(),(unsigned)ack.size(),true,cancelled))
-                rejoinLog(log,"REJOIN_AUTHENTICATED_NOT_JOINED",hello.slot);
+            if(!rejoinProofHash(0x524a4143u,hello,hostProof.hostNonce,hash) || !key->sign(hash,ack) ||
+                !checkpointTransferBytes(peer.value,ack.data(),(unsigned)ack.size(),true,cancelled))continue;
+            rejoinLog(log,"REJOIN_AUTHENTICATED_NOT_JOINED",hello.slot);
+            // Only the game thread may serialize game objects. A single
+            // request is staged; this prototype grants no simulation access.
+            snapshotRequest=hello.slot;
+            const DWORD requested=GetTickCount();
+            while(!cancelled.load() && snapshotState.load()==0 && GetTickCount()-requested<30000u)Sleep(10);
+            if(!cancelled.load() && snapshotState.load()==1 && payload.size()==snapshot.bytes &&
+                compatDigest(payload.data(),snapshot.bytes,snapshot.sha) &&
+                rejoinSnapshotHash(hello,hostProof.hostNonce,snapshot,hash) && key->sign(hash,ack) &&
+                checkpointTransferBytes(peer.value,&snapshot,sizeof(snapshot),true,cancelled) &&
+                checkpointTransferBytes(peer.value,ack.data(),(unsigned)ack.size(),true,cancelled) &&
+                checkpointTransferBytes(peer.value,payload.data(),snapshot.bytes,true,cancelled)){
+                if(FILE *f=fopen(log.c_str(),"a")){
+                    fprintf(f,"REJOIN_SNAPSHOT_SENT slot=%u frame=%u crc=%08X rng=%08X counter=%u bytes=%u sha256=%s\n",
+                        hello.slot,snapshot.frame,snapshot.crc,snapshot.rng,snapshot.counter,snapshot.bytes,
+                        identityHex(snapshot.sha.data(),32).c_str());fclose(f);
+                }
+            }else rejoinLog(log,"REJOIN_SNAPSHOT_FAILED",hello.slot);
+            // One snapshot per probe; no post-timeout publication race.
+            break;
         }
     }
 };
@@ -168,7 +210,26 @@ static bool rejoinGuestProbe(const RejoinTicket &t,bool wrongProof){
     if(!rejoinProofHash(0x524a4755u,hello,host.hostNonce,hash) || !key.sign(hash,guest.signature))return false;
     if(wrongProof)guest.signature[0]^=1;
     IdentitySignature ack;
-    return checkpointTransferBytes(peer.value,&guest,sizeof(guest),true,cancelled) &&
-        checkpointTransferBytes(peer.value,ack.data(),(unsigned)ack.size(),false,cancelled) &&
-        rejoinProofHash(0x524a4143u,hello,host.hostNonce,hash) && identityVerify(host.pub,hash,ack,fingerprint) && fingerprint==t.receipt.host;
+    if(!checkpointTransferBytes(peer.value,&guest,sizeof(guest),true,cancelled) ||
+        !checkpointTransferBytes(peer.value,ack.data(),(unsigned)ack.size(),false,cancelled) ||
+        !rejoinProofHash(0x524a4143u,hello,host.hostNonce,hash) || !identityVerify(host.pub,hash,ack,fingerprint) ||
+        fingerprint!=t.receipt.host)return false;
+    RejoinSnapshot snap;
+    if(!checkpointTransferBytes(peer.value,&snap,sizeof(snap),false,cancelled) ||
+        !checkpointTransferBytes(peer.value,ack.data(),(unsigned)ack.size(),false,cancelled) ||
+        snap.version!=1 || !snap.frame || snap.bytes<16 || snap.bytes>CHECKPOINT_TRANSFER_LIMIT ||
+        !rejoinSnapshotHash(hello,host.hostNonce,snap,hash) || !identityVerify(host.pub,hash,ack,fingerprint) ||
+        fingerprint!=t.receipt.host)return false;
+    std::vector<unsigned char> bytes(snap.bytes);CompatDigest actual;
+    if(!checkpointTransferBytes(peer.value,bytes.data(),snap.bytes,false,cancelled) ||
+        !compatDigest(bytes.data(),snap.bytes,actual) || actual!=snap.sha)return false;
+    const std::string path=identityDirectory()+"\\rejoin-live-"+identityHex(t.receipt.match.data(),16)+"-"+identityHex(host.hostNonce,16)+".sav";
+    if(!identityWriteNew(path,bytes.data(),snap.bytes))return false;
+    char meta[1024]={};int count=snprintf(meta,sizeof(meta),
+        "type=REJOIN_PROBE_ONLY\nframe=%u\ncrc=%08X\nrng=%08X\nobject_counter=%u\nbytes=%u\nsha256=%s\n",
+        snap.frame,snap.crc,snap.rng,snap.counter,snap.bytes,identityHex(snap.sha.data(),32).c_str());
+    if(count<=0 || (unsigned)count>=sizeof(meta) || !identityWriteNew(path+".txt",meta,count)){
+        DeleteFileA(path.c_str());return false;
+    }
+    return true;
 }

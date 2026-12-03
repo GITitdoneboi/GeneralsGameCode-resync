@@ -86,7 +86,11 @@ Bool LANGameSlot::isLocalPlayer() const
 
 // LANGameInfo ----------------------------------------
 
-LANGameInfo::LANGameInfo()
+LANGameInfo::LANGameInfo():LANGameInfo(TheLAN?TheLAN->GetLocalIP():0)
+{
+}
+
+LANGameInfo::LANGameInfo(UnsignedInt localIP)
 {
 	m_lastHeard = 0;
 	m_next = nullptr;
@@ -95,7 +99,7 @@ LANGameInfo::LANGameInfo()
 	for (Int i = 0; i< MAX_SLOTS; ++i)
 		setSlotPointer(i, &m_LANSlot[i]);
 
-	setLocalIP(TheLAN->GetLocalIP());
+	setLocalIP(localIP);
 }
 
 void LANGameInfo::setSlot( Int slotNum, LANGameSlot slotInfo )
