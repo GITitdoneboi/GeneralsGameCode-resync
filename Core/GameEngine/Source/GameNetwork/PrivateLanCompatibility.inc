@@ -12,6 +12,8 @@
 #include "GameNetwork/LANAPICallbacks.h"
 #include "Common/file.h"
 #include <bcrypt.h>
+#include <wincrypt.h>
+#pragma comment(lib,"crypt32.lib")
 #include "GameNetwork/PrivateLanAddress.h"
 #include <array>
 #include <map>
@@ -26,7 +28,7 @@ using CompatDigest=std::array<unsigned char,32>;
 using CompatManifest=std::map<std::string,CompatDigest>;
 struct CompatSource { std::string label, local; };
 using CompatSources=std::map<std::string,CompatSource>;
-constexpr unsigned COMPAT_VERSION=5, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
+constexpr unsigned COMPAT_VERSION=6, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
 constexpr unsigned COMPAT_ROOT=1, COMPAT_ROOT_REPLY=2, COMPAT_CHUNKS=3, COMPAT_CHUNK_REPLY=4, COMPAT_ERROR=5;
 constexpr unsigned COMPAT_KEY_REQUEST=6, COMPAT_KEY_RESPONSE=7, COMPAT_START=8, COMPAT_KEY_CHALLENGE=9, COMPAT_START_MAGIC=0x4c414e32u;
 #pragma pack(push,1)
@@ -149,6 +151,8 @@ static std::string compatCanonicalManifest(const CompatManifest &m) {
     }
     return bytes;
 }
+#include "PrivateLanIdentity.inc"
+static_assert(IDENTITY_PROOF_BYTES<=COMPAT_CHUNK,"identity proof too large");
 struct CompatMatchBinding {
     CompatDigest rules={},setup={};
     unsigned roster=0;
@@ -157,6 +161,7 @@ struct CompatMatchBinding {
     std::string resumePath;
     unsigned resumeState[6]={};
     CompatDigest resumeSave={},resumeMeta={};
+    IdentityReceipt identity;bool identityBound=false;
 };
 static CompatMatchBinding activeMatchBinding;
 static std::string compatDigestHex(const CompatDigest &digest) {
@@ -225,12 +230,12 @@ static bool compatAddResumeSelection(CompatManifest &m,CompatSources &sources,Co
     std::string parsed;parsed.reserve(n);
     for(size_t i=0;i<n;++i)if(raw[i]!='\r')parsed+=raw[i];
     unsigned frame=0,crc=0,rng=0,counter=0,roster=0,bytes=0;
-    char digestHex[65]={},rulesHex[65]={},setupHex[65]={};
+    char digestHex[65]={},rulesHex[65]={},setupHex[65]={},matchHex[33]={},rosterHex[65]={};
     int consumed=0,seed=0;
     const int fields=sscanf(parsed.c_str(),
-        "type=LOCAL_PEER_CHECKPOINT_ONLY\nframe=%u\ncrc=%x\nrng=%x\nobject_counter=%u\nroster_mask=%x\nbytes=%u\nsha256=%64[0-9a-f]\nrules_sha256=%64[0-9a-f]\nsetup_sha256=%64[0-9a-f]\nseed=%d\n%n",
-        &frame,&crc,&rng,&counter,&roster,&bytes,digestHex,rulesHex,setupHex,&seed,&consumed);
-    if(fields!=10 || consumed!=(int)parsed.size() || frame<=1 || frame>=0x7fff0000u ||
+        "type=LOCAL_PEER_CHECKPOINT_ONLY\nframe=%u\ncrc=%x\nrng=%x\nobject_counter=%u\nroster_mask=%x\nbytes=%u\nsha256=%64[0-9a-f]\nrules_sha256=%64[0-9a-f]\nsetup_sha256=%64[0-9a-f]\nseed=%d\nmatch_id=%32[0-9a-f]\nidentity_roster_sha256=%64[0-9a-f]\n%n",
+        &frame,&crc,&rng,&counter,&roster,&bytes,digestHex,rulesHex,setupHex,&seed,matchHex,rosterHex,&consumed);
+    if(fields!=12 || consumed!=(int)parsed.size() || frame<=1 || frame>=0x7fff0000u ||
         !counter || !bytes || bytes>64u*1024u*1024u || strlen(digestHex)!=64 ||
         strlen(rulesHex)!=64 || strlen(setupHex)!=64)
         return compatResumeReject("checkpoint metadata incomplete or invalid");
@@ -241,6 +246,25 @@ static bool compatAddResumeSelection(CompatManifest &m,CompatSources &sources,Co
     if(!compatResumeFileHash(path,save,actualBytes) || actualBytes!=bytes || compatDigestHex(save)!=digestHex)
         return compatResumeReject("checkpoint size or SHA-256 differs");
     if(!compatDigest(raw,(unsigned)n,meta))return compatResumeReject("checkpoint sidecar hash failed");
+    IdentityMatch original={};CompatDigest rosterDigest={};
+    IdentityKey localKey;
+    if(!identityHexRead(matchHex,original.data(),(unsigned)original.size()) ||
+        !identityHexRead(rosterHex,rosterDigest.data(),32) ||
+        !identityReadReceipt(original,binding.identity) || !localKey.open())
+        return compatResumeReject("original match identity receipt/key missing");
+    const int localSlot=TheLAN->GetMyGame()->getLocalSlotNum();
+    const auto &receipt=binding.identity;
+    if(localSlot<0 || localSlot>=MAX_SLOTS || receipt.slot!=(unsigned)localSlot ||
+        receipt.mask!=roster || receipt.rules!=binding.rules || receipt.setup!=binding.setup ||
+        receipt.roster!=rosterDigest || receipt.members[localSlot]!=localKey.digest ||
+        (localSlot==0 && receipt.host!=localKey.digest))
+        return compatResumeReject("original player identity or match receipt differs");
+    if(localSlot==0){
+        CompatDigest check={};
+        if(!compatDigest(receipt.members,sizeof(receipt.members),check) || check!=receipt.roster)
+            return compatResumeReject("original host identity roster invalid");
+    }
+    binding.identityBound=true;
     binding.resumeStart=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_START",nullptr,0) &&
         GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_PLAY",nullptr,0);
     binding.resumePath=compatFullPath(path);binding.seed=seed;
@@ -343,18 +367,18 @@ static bool compatVerify(CompatWire &w,const char *key) {
 struct CompatPeer {
     unsigned ip=0,total=0;
     int status=0; // 0 root pending, 1 full manifest pending, 2 passed, 3 different, 4 failed
-    CompatDigest root={};std::string body;std::vector<unsigned char> chunks;
+    CompatDigest root={},identity={};std::string body;std::vector<unsigned char> chunks;
 };
 struct CompatHost {
     LANGameInfo *game=nullptr;AsciiString map;UnicodeString name;
     char token[33]={};unsigned char nonce[16]={};
     CompatManifest manifest;CompatSources sources;std::string body;CompatDigest root={};CompatMatchBinding binding;
-    CompatPeer peers[MAX_SLOTS];DWORD started=0,completed=0,lastSend=0;
+    unsigned char identityProof[IDENTITY_PROOF_BYTES]={};CompatDigest hostIdentity={};CompatPeer peers[MAX_SLOTS];DWORD started=0,completed=0,lastSend=0;
     int status=0; // 0 idle, 1 checking, 2 pass, 3 fail
 };
 struct CompatGuest {
     LANGameInfo *game=nullptr;unsigned hostIP=0;AsciiString map;unsigned char nonce[16]={};
-    std::string body;CompatDigest root={};CompatMatchBinding binding;bool ready=false;
+    std::string body;CompatDigest root={};CompatMatchBinding binding;bool ready=false;IdentityPublic hostPub={};CompatDigest hostIdentity={},localIdentity={};unsigned char identityProof[IDENTITY_PROOF_BYTES]={};
 };
 static CompatHost compatHost;
 static CompatGuest compatGuest;
@@ -526,7 +550,16 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
             auto &p=compatHost.peers[i];if(!p.ip||p.ip!=from)continue;
             if(w.kind==COMPAT_ERROR && p.status<2){p.status=4;compatSlotReport(i,"could not hash local game files");return;}
             if(w.kind==COMPAT_ROOT_REPLY && p.status==0){
-                if(!w.total||w.total>COMPAT_LIMIT)return;
+                if(!w.total||w.total>COMPAT_LIMIT || w.count!=IDENTITY_PROOF_BYTES)return;
+                IdentityPublic pub={};
+                if(!identityCheckProof(COMPAT_ROOT_REPLY,i,w.nonce,w.data,pub,p.identity) ||
+                    (compatHost.binding.resume && (!compatHost.binding.identityBound || p.identity!=compatHost.binding.identity.members[i]))){
+                    p.status=4;compatSlotReport(i,"original player identity proof rejected");return;
+                }
+                if(p.identity==compatHost.hostIdentity){p.status=4;compatSlotReport(i,"duplicate player identity");return;}
+                for(int j=1;j<MAX_SLOTS;++j)if(j!=i && compatHost.peers[j].status==2 && compatHost.peers[j].identity==p.identity){
+                    p.status=4;compatSlotReport(i,"duplicate player identity");return;
+                }
                 memcpy(p.root.data(),w.data,32);p.total=w.total;
                 if(p.root==compatHost.root){p.status=2;compatSlotReport(i,"compatible");}
                 else {p.status=1;p.body.resize(p.total);p.chunks.resize((p.total+COMPAT_CHUNK-1)/COMPAT_CHUNK);}
@@ -542,14 +575,25 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
         }
     }else if(from==game->getIP(0)){
         if(w.kind==COMPAT_ROOT){
+            IdentityPublic hostPub={};CompatDigest hostIdentity={};
+            if(w.count!=IDENTITY_PROOF_BYTES || !identityCheckProof(COMPAT_ROOT,0,w.nonce,w.data,hostPub,hostIdentity))return;
             if(compatGuest.game!=game||compatGuest.hostIP!=from||compatGuest.map!=game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)){
                 compatGuest=CompatGuest();compatGuest.game=game;compatGuest.hostIP=from;compatGuest.map=game->getMap();
                 memcpy(compatGuest.nonce,w.nonce,16);CompatManifest m;CompatSources sources;
                 compatGuest.ready=compatBuildManifest(compatGuest.map,m,sources,compatGuest.body,compatGuest.root,compatGuest.binding);
+                compatGuest.hostPub=hostPub;compatGuest.hostIdentity=hostIdentity;
+                if(compatGuest.ready && compatGuest.binding.resume &&
+                    (!compatGuest.binding.identityBound || compatGuest.binding.identity.host!=hostIdentity)){
+                    compatGuest.ready=false;compatResumeReject("original host identity proof rejected");
+                }
+                const int localSlot=game->getLocalSlotNum();
+                if(compatGuest.ready && (localSlot<=0 || localSlot>=MAX_SLOTS ||
+                    !identityMakeProof(COMPAT_ROOT_REPLY,localSlot,w.nonce,compatGuest.root,compatGuest.identityProof,compatGuest.localIdentity)))
+                    compatGuest.ready=false;
             }
             CompatWire r={};memcpy(r.nonce,w.nonce,16);
             r.kind=compatGuest.ready?COMPAT_ROOT_REPLY:COMPAT_ERROR;
-            r.total=(unsigned)compatGuest.body.size();memcpy(r.data,compatGuest.root.data(),32);compatSend(r,from,token,send);
+            r.total=(unsigned)compatGuest.body.size();r.count=IDENTITY_PROOF_BYTES;memcpy(r.data,compatGuest.identityProof,IDENTITY_PROOF_BYTES);compatSend(r,from,token,send);
         }else if(w.kind==COMPAT_CHUNKS && compatGuest.ready && compatGuest.game==game && compatGuest.map==game->getMap() &&
                  !memcmp(w.nonce,compatGuest.nonce,16) && w.count<=COMPAT_WINDOW){
             unsigned total=(unsigned)compatGuest.body.size(),chunks=(total+COMPAT_CHUNK-1)/COMPAT_CHUNK;
@@ -583,7 +627,7 @@ template<class Send> static void compatTick(Send send) {
                     LANMessage out={};out.messageType=LANMessage::MSG_PRIVATE_COMPAT;
                     memcpy(out.GameOptions.options,&c,sizeof(c));send(out,p.ip);
                 }
-                w.kind=COMPAT_ROOT;
+                w.kind=COMPAT_ROOT;w.count=IDENTITY_PROOF_BYTES;memcpy(w.data,compatHost.identityProof,IDENTITY_PROOF_BYTES);
             }else{
                 w.kind=COMPAT_CHUNKS;w.offset=(unsigned)(std::find(p.chunks.begin(),p.chunks.end(),0)-p.chunks.begin());
                 w.count=min(COMPAT_WINDOW,(unsigned)p.chunks.size()-w.offset);
@@ -732,7 +776,9 @@ bool privateLanLobbyStartCheck() {
     }
     compatReport(UnicodeString(L"Checking executable, effective game rules, scripts and selected map..."));
     if(!compatBuildManifest(compatHost.map,compatHost.manifest,compatHost.sources,compatHost.body,compatHost.root,compatHost.binding) ||
-       BCryptGenRandom(nullptr,compatHost.nonce,16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0){
+       BCryptGenRandom(nullptr,compatHost.nonce,16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0 ||
+       !identityMakeProof(COMPAT_ROOT,0,compatHost.nonce,compatHost.root,compatHost.identityProof,compatHost.hostIdentity) ||
+       (compatHost.binding.resume && (!compatHost.binding.identityBound || compatHost.binding.identity.host!=compatHost.hostIdentity))){
         compatHost.status=3;compatReport(UnicodeString(L"Compatibility check failed: host could not hash game files or map."));return false;
     }
     char line[128];snprintf(line,sizeof(line),"HOST_MANIFEST files=%u bytes=%u",(unsigned)compatHost.manifest.size(),(unsigned)compatHost.body.size());compatLog(line);
@@ -741,6 +787,48 @@ bool privateLanLobbyStartCheck() {
 bool privateLanLobbyFinalCheck() {
     if(!lobbySession.enabled)return true;
     return privateLanLobbyOptedIn() && compatHost.status==2 && compatRosterValid() && GetTickCount()-compatHost.completed<60000;
+}
+// Signed original-match receipt; a shared lobby HMAC is not a player identity.
+static constexpr unsigned IDENTITY_START_PAYLOAD=32+16+32,IDENTITY_START_BYTES=IDENTITY_START_PAYLOAD+64;
+static_assert(IDENTITY_START_BYTES<=COMPAT_CHUNK,"identity start packet too large");
+static bool identityCommitHost(CompatWire &w,CompatMatchBinding &binding) {
+    IdentityKey local;CompatDigest hash={};IdentitySignature sig={};
+    if(!local.open() || local.digest!=compatHost.hostIdentity)return false;
+    if(!binding.resume){
+        auto &receipt=binding.identity;
+        receipt.slot=0;receipt.mask=binding.roster;receipt.rules=binding.rules;receipt.setup=binding.setup;
+        memcpy(receipt.match.data(),w.nonce,16);receipt.host=local.digest;receipt.members[0]=local.digest;
+        for(int i=1;i<MAX_SLOTS;++i)if(binding.roster&(1u<<i)){
+            if(compatHost.peers[i].status!=2 || compatHost.peers[i].identity==CompatDigest{})return false;
+            receipt.members[i]=compatHost.peers[i].identity;
+        }
+        if(!compatDigest(receipt.members,sizeof(receipt.members),receipt.roster) || !identityStoreReceipt(receipt))return false;
+        binding.identityBound=true;
+    }
+    if(!binding.identityBound || binding.identity.host!=local.digest)return false;
+    w.count=IDENTITY_START_BYTES;
+    memcpy(w.data+32,binding.identity.match.data(),16);memcpy(w.data+48,binding.identity.roster.data(),32);
+    if(!identityChallengeHash(COMPAT_START,0,w.nonce,w.data,IDENTITY_START_PAYLOAD,hash) || !local.sign(hash,sig))return false;
+    memcpy(w.data+IDENTITY_START_PAYLOAD,sig.data(),sig.size());
+    return true;
+}
+static bool identityCommitGuest(const CompatWire &w,CompatMatchBinding &binding) {
+    if(w.count!=IDENTITY_START_BYTES)return false;
+    IdentitySignature sig;CompatDigest hash={},fingerprint={},roster={};IdentityMatch match={};
+    memcpy(sig.data(),w.data+IDENTITY_START_PAYLOAD,sig.size());memcpy(match.data(),w.data+32,16);memcpy(roster.data(),w.data+48,32);
+    if(!identityChallengeHash(COMPAT_START,0,w.nonce,w.data,IDENTITY_START_PAYLOAD,hash) ||
+       !identityVerify(compatGuest.hostPub,hash,sig,fingerprint) || fingerprint!=compatGuest.hostIdentity)return false;
+    if(binding.resume)return binding.identityBound && binding.identity.match==match && binding.identity.roster==roster &&
+        binding.identity.host==fingerprint;
+    const int localSlot=compatGuest.game->getLocalSlotNum();
+    if(localSlot<=0 || localSlot>=MAX_SLOTS || memcmp(match.data(),w.nonce,16) || roster==CompatDigest{})return false;
+    IdentityKey local;
+    if(!local.open() || local.digest!=compatGuest.localIdentity)return false;
+    auto &receipt=binding.identity;
+    receipt.slot=(unsigned)localSlot;receipt.mask=binding.roster;receipt.rules=binding.rules;receipt.setup=binding.setup;
+    receipt.match=match;receipt.roster=roster;receipt.host=fingerprint;receipt.members[localSlot]=local.digest;
+    if(!identityStoreReceipt(receipt))return false;
+    binding.identityBound=true;return true;
 }
 // Only commit a key to the live recovery engine at the authenticated game start.
 bool privateLanPrepareStartMessage(LANMessage &msg) {
@@ -751,7 +839,7 @@ bool privateLanPrepareStartMessage(LANMessage &msg) {
     if(!privateLanLobbyFinalCheck()||!compatToken(token)||(compatHost.binding.resume && !compatHost.binding.resumeStart))return false;
     CompatWire w={};w.version=COMPAT_VERSION;w.kind=COMPAT_START;w.offset=COMPAT_START_MAGIC;
     memcpy(w.nonce,compatHost.nonce,16);w.count=32;memcpy(w.data,compatHost.root.data(),32);
-    if(!compatSign(w,token)||!applyPrivateLanSessionCode(token))return false;
+    if(!identityCommitHost(w,compatHost.binding)||!compatSign(w,token)||!applyPrivateLanSessionCode(token))return false;
     activeMatchBinding=compatHost.binding;
     if(activeMatchBinding.resume)compatHost.game->setSeed(activeMatchBinding.seed);
     else activeMatchBinding.seed=compatHost.game->getSeed();
@@ -767,9 +855,9 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
        !compatToken(token)||from!=lobbySession.hostIP||!compatGuest.ready||
        compatGuest.game!=lobbySession.game||compatGuest.hostIP!=from||
        compatGuest.map!=lobbySession.game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)||
-       !compatGuest.binding.valid||(compatGuest.binding.resume && !compatGuest.binding.resumeStart)||w.count!=32||memcmp(w.data,compatGuest.root.data(),32)||
+       !compatGuest.binding.valid||(compatGuest.binding.resume && !compatGuest.binding.resumeStart)||w.count!=IDENTITY_START_BYTES||memcmp(w.data,compatGuest.root.data(),32)||
        !compatSetupDigest(lobbySession.game,setup,roster)||setup!=compatGuest.binding.setup||roster!=compatGuest.binding.roster||
-       !compatVerify(w,token)||!applyPrivateLanSessionCode(token)){
+       !compatVerify(w,token)||!identityCommitGuest(w,compatGuest.binding)||!applyPrivateLanSessionCode(token)){
         compatLog("AUTO_KEY_START_REJECTED");
         TheLAN->OnChat(UnicodeString(L"SYSTEM"),TheLAN->GetLocalIP(),
             UnicodeString(L"Re-sync start rejected: lobby verification or session key missing."),LANAPIInterface::LANCHAT_SYSTEM);
@@ -780,10 +868,12 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
     else activeMatchBinding.seed=compatGuest.game->getSeed();
     compatLog("AUTO_KEY_START_AUTHENTICATED");return true;
 }
-bool privateLanGetCheckpointBinding(unsigned roster,char rules[65],char setup[65],int &seed) {
-    if(!activeMatchBinding.valid || activeMatchBinding.resume || activeMatchBinding.roster!=roster)return false;
+bool privateLanGetCheckpointBinding(unsigned roster,char rules[65],char setup[65],int &seed,char match[33],char identity[65]) {
+    if(!activeMatchBinding.valid || !activeMatchBinding.identityBound || activeMatchBinding.roster!=roster)return false;
     memcpy(rules,compatDigestHex(activeMatchBinding.rules).c_str(),65);
-    memcpy(setup,compatDigestHex(activeMatchBinding.setup).c_str(),65);seed=activeMatchBinding.seed;return true;
+    memcpy(setup,compatDigestHex(activeMatchBinding.setup).c_str(),65);seed=activeMatchBinding.seed;
+    memcpy(match,identityHex(activeMatchBinding.identity.match.data(),16).c_str(),33);
+    memcpy(identity,compatDigestHex(activeMatchBinding.identity.roster).c_str(),65);return true;
 }
 bool privateLanGetResumeSelection(std::string &path,unsigned state[6],unsigned digest[8],unsigned sidecar[8]) {
     if(!activeMatchBinding.valid || !activeMatchBinding.resume || !activeMatchBinding.resumeStart)return false;

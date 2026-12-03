@@ -2,7 +2,7 @@
 param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
- [ValidateSet('Export','Verify','MissingGuest','TamperedGuest','MetadataConflict','WrongRoster','WrongSetup','Resume','DelayedResume','FailedLoad','MixedMode')][string]$Mode='Export',
+ [ValidateSet('Export','Verify','MissingGuest','TamperedGuest','MetadataConflict','WrongRoster','WrongSetup','Resume','DelayedResume','FailedLoad','MixedMode','WrongIdentity','MissingReceipt','WrongProof')][string]$Mode='Export',
  [string]$Checkpoint,
  [ValidateRange(2,8)][int]$Players=3,
  [ValidateRange(60,300)][int]$TimeoutSeconds=120,
@@ -40,6 +40,27 @@ try {
  for($i=0;$i -lt $Players;$i++){
   $dir=Join-Path $run "slot$i"
   New-Item -ItemType Directory $dir|Out-Null
+  if($Mode -ne 'Export'){
+   $sourceRun=Split-Path (Split-Path (Split-Path $Checkpoint -Parent) -Parent) -Parent
+   $sourceIdentity=Join-Path $sourceRun "slot$i\PrivateResume"
+   Copy-Item -LiteralPath $sourceIdentity -Destination (Join-Path $dir 'PrivateResume') -Recurse
+   if($i -eq $Players-1 -and $Mode -in 'WrongIdentity','WrongProof'){
+    $other=Join-Path $sourceRun 'slot1\PrivateResume'
+    if($Players -lt 3){throw 'WrongIdentity/WrongProof requires 3 players'}
+    Copy-Item -LiteralPath (Join-Path $other 'identity.dpapi') -Destination (Join-Path $dir 'PrivateResume\identity.dpapi') -Force
+    if($Mode -eq 'WrongProof'){
+     # Copy slot 1 fingerprint into slot 2's receipt so local validation passes;
+     # the host's original roster must still reject this substituted proof.
+     $receipt=Get-ChildItem (Join-Path $dir 'PrivateResume') -Filter 'match-*.bin'|Select-Object -First 1
+     $old=Get-ChildItem $other -Filter 'match-*.bin'|Select-Object -First 1
+     $b=[IO.File]::ReadAllBytes($receipt.FullName);$a=[IO.File]::ReadAllBytes($old.FullName)
+     [Array]::Copy($a,156+32,$b,156+32*$i,32);[IO.File]::WriteAllBytes($receipt.FullName,$b)
+    }
+   }
+   if($i -eq $Players-1 -and $Mode -eq 'MissingReceipt'){
+    Get-ChildItem (Join-Path $dir 'PrivateResume') -Filter 'match-*.bin'|Remove-Item -Force
+   }
+  }
   'IdealStaticGameLOD = High','StaticGameLOD = High'|Set-Content (Join-Path $dir 'Options.ini') -Encoding ascii
   if($Mode -eq 'WrongSetup' -and $i -eq 0){
    # Cover the normal and numbered instance preferences used by the retail lobby.
@@ -61,7 +82,7 @@ try {
     if($Mode -eq 'TamperedGuest'){
      $f=[IO.File]::Open($local,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite)
      try{$b=$f.ReadByte();$f.Position=0;$f.WriteByte([byte]($b -bxor 1))}finally{$f.Dispose()}
-    }elseif($Mode -eq 'MetadataConflict'){
+  }elseif($Mode -eq 'MetadataConflict'){
      $meta=[IO.File]::ReadAllText($local+'.txt')
      $meta=[regex]::Replace($meta,'(?m)^crc=[0-9A-Fa-f]{8}','crc=00000001')
      [IO.File]::WriteAllText($local+'.txt',$meta,(New-Object Text.UTF8Encoding($false)))
@@ -98,6 +119,11 @@ try {
   $file=$sidecar.FullName.Substring(0,$sidecar.FullName.Length-4)
   if($meta -notmatch "(?im)^sha256=$((Get-FileHash $file).Hash)\r?$"){throw 'Export hash verification failed'}
    if($meta -notmatch '(?m)^seed=-?\d+\r?$'){throw 'Original startup seed missing'}
+   if($meta -notmatch '(?m)^match_id=[a-f0-9]{32}\r?$' -or $meta -notmatch '(?m)^identity_roster_sha256=[a-f0-9]{64}\r?$'){throw 'Identity binding missing'}
+   foreach($i in 0..($Players-1)){
+    $ident=Join-Path $run "slot$i\PrivateResume"
+    if(!(Test-Path "$ident\identity.dpapi") -or @(Get-ChildItem $ident -Filter 'match-*.bin').Count -ne 1){throw "Missing identity/receipt for slot $i"}
+   }
    $t.Restart()
    do {
     $count=@(0..($Players-1)|Where-Object {
@@ -116,7 +142,7 @@ try {
     Write-Host "SOURCE_MOVEMENT_STATES=$($states.Count)"
    }
    Write-Host "SOURCE_CONTINUATION_PASS peers=$Players matching_frames=301 hash=$hash"
-  }elseif($Mode -in 'Resume','DelayedResume','FailedLoad'){
+}elseif($Mode -in 'Resume','DelayedResume','FailedLoad'){
    $t.Restart()
    do{
     $count=@(0..($Players-1)|Where-Object {
@@ -177,14 +203,18 @@ try {
     if((Get-Content "$run\slot$i\private-compatibility.txt" -Raw) -notmatch 'RESUME_PREFLIGHT_LOCAL_PASS'){throw "Peer $i did not validate local selection"}
    }
    if($hostLog -notmatch 'Checkpoint verified; resume start is not enabled'){throw 'Verified checkpoint did not block Start'}
-  }elseif($Mode -in 'WrongRoster','WrongSetup'){
+}elseif($Mode -in 'WrongRoster','WrongSetup'){
    if($hostLog -notmatch 'RESUME_PREFLIGHT_REJECTED original player slots'){throw 'Roster rejection reason missing'}
-  }elseif($Mode -eq 'TamperedGuest'){
+}elseif($Mode -eq 'TamperedGuest'){
    if((Get-Content "$run\slot$($Players-1)\private-compatibility.txt" -Raw) -notmatch 'RESUME_PREFLIGHT_REJECTED checkpoint size or SHA-256 differs'){throw 'Tamper rejection reason missing'}
-  }elseif($Mode -eq 'MissingGuest'){
+}elseif($Mode -eq 'MissingGuest'){
    if($hostLog -notmatch '@resume-checkpoint'){throw 'Missing checkpoint diagnosis absent'}
-  }elseif($Mode -eq 'MetadataConflict'){
+}elseif($Mode -eq 'MetadataConflict'){
    if($hostLog -notmatch '@resume-metadata'){throw 'Different metadata diagnosis absent'}
+  }elseif($Mode -in 'WrongIdentity','MissingReceipt'){
+   if((Get-Content "$run\slot$($Players-1)\private-compatibility.txt" -Raw) -notmatch 'RESUME_PREFLIGHT_REJECTED original (match identity receipt/key missing|player identity or match receipt differs)'){throw 'Identity rejection reason missing'}
+  }elseif($Mode -eq 'WrongProof'){
+   if($hostLog -notmatch 'original player identity proof rejected'){throw 'Host proof rejection reason missing'}
   }elseif($Mode -eq 'MixedMode'){
    if($hostLog -notmatch '@resume-mode'){throw 'Resume mode disagreement diagnosis absent'}
   }

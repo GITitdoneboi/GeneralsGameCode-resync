@@ -402,3 +402,31 @@ same command at frame 160. Trace SHA-256:
 83B47288C76B66627CC83F8D420C348CD1EDCF6A7DE1DDE36CA9B3DE0519B94D.
 Five-second delayed readiness also passed in this run. The final build
 was separately retested for rejected load and no release.
+
+### Original match identity (v6)
+
+Each re-sync-enabled LAN profile generates a persistent ECDSA P-256 key.
+The private key stays local in PrivateResume/identity.dpapi, encrypted
+with Windows DPAPI for the Windows user. Missing or invalid existing keys
+fail closed; keys are never silently replaced. The host and guests sign
+domain-separated fresh nonces, slot and manifest root. Host checks every
+guest signature, records unique member public-key fingerprints, and signs
+the original match identity and roster digest in the authenticated Start
+message. Each participant stores a local match receipt. The host receipt
+contains the original full fingerprint roster; guests pin the original
+host key, own key, original slot, rules/setup and signed roster digest.
+
+Exports include match_id and identity_roster_sha256. A real-lobby restore
+requires matching local receipt and key, fresh original host signature,
+and original guest signatures for their original slots. A copied or newly
+created receipt alone does not confer authority. Old v5 sidecars are not
+eligible. This is trust on first use within the trusted LAN lobby: it is
+not online account authentication or a guarantee against tampering with
+the user's own machine or theft of the protected key. Do not copy private
+keys between users. The test harness copies isolated profiles on this one
+Windows account to model restarting the same participants.
+
+The initial three-peer GUI source export and delayed resume passed, with
+55 distinct simulation signatures and 301 exact source-equivalent samples.
+WrongIdentity and MissingReceipt blocked Start.
+WrongProof also blocked Start on the host even after the substituted guest receipt was locally edited to match the wrong key.
