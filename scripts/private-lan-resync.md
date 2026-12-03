@@ -679,3 +679,15 @@ duplicate and invalid proof, and successful watcher re-arm on distinct
 ports. Exit code 0, REPEATED_CRASH_REJOIN_PASS rounds=3.
 Reproduce with -Mode RejoinProof -Players 3 -ExerciseRejoinRelease
 -ExerciseRejoinMove -ExerciseAutoRejoin -RejoinRounds 3 -AlternateRejoinSlot.
+
+Eight-player repeated recovery: 20261203-141034-RejoinProof-1e875c8f,
+host PID 7332 retained, slot 7 rejoin frame 510 (PID 7628), slot 6 rejoin
+frame 922 (PID 22724). Both 301/301 exact continuation samples, tagged
+CRC messages and verified movement (44 and 111 distinct state signatures).
+All seven watchers authenticated after each release. Negative fixture
+sent an obsolete generation number to the current control port for the
+vacant slot before sending invalid proof and then valid credentials;
+the current listener explicitly rejected the stale generation. It took
+no snapshot until valid proof. Exit code 0, REPEATED_CRASH_REJOIN_PASS
+rounds=2. Reproduce with -Players 8 -RejoinRounds 2 -AlternateRejoinSlot
+and the three automatic/release/movement switches above.

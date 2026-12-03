@@ -34,7 +34,7 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
+$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
@@ -338,9 +338,12 @@ public static class ResumePickerNativeWindows {
     $resultFile="$run\slot$last\private-rejoin-probe.txt"
     $oldLoad="$run\slot$last\private-rejoin-load.txt"
     if(Test-Path $oldLoad){Move-Item $oldLoad "$run\slot$last\private-rejoin-load-before-epoch$round.txt"}
-    foreach($wrong in @($true,$false)){
+    $attempts=if($ExerciseAutoRejoin -and $round -gt 1){@('stale','wrong','valid')}else{@('wrong','valid')}
+    foreach($attempt in $attempts){
+     $wrong=$attempt -ne 'valid'
      if(Test-Path $resultFile){Remove-Item -LiteralPath $resultFile}
-     $env:GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF=if($wrong){'1'}else{$null}
+     $env:GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF=if($attempt -eq 'wrong'){'1'}else{$null}
+     $env:GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION=if($attempt -eq 'stale'){'1'}else{$null}
      $env:GENERALS_RESYNC_TEST_REJOIN_LOAD=if(!$wrong){'1'}else{$null}
      $replacement=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
      $procs+=$replacement
@@ -352,7 +355,11 @@ public static class ResumePickerNativeWindows {
      $expectedProof=if($wrong){"REJOIN_PROOF_REJECTED slot=$last"}else{"REJOIN_SNAPSHOT_RECEIVED_NOT_JOINED slot=$last"}
      if((Get-Content $resultFile -Raw).Trim() -ne $expectedProof){throw "Proof result mismatch: $(Get-Content $resultFile -Raw)"}
      if($replacement.Id -eq $oldPid -or $procs[0].HasExited -or $procs[0].Id -ne $hostPid){throw 'Host or original guest process identity invalid'}
-     Write-Host "$expectedProof restarted_pid=$($replacement.Id) original_host_pid=$hostPid"
+     Write-Host "$expectedProof restarted_pid=$($replacement.Id) original_host_pid=$hostPid attempt=$attempt"
+     if($attempt -eq 'stale'){
+      if(((Get-Content $hostLog -Raw).Substring($priorHost.Length)) -notmatch "REJOIN_STALE_GENERATION_REJECTED slot=$last"){throw 'Stale generation was not rejected by current listener'}
+      Write-Host "REJOIN_STALE_GENERATION_PASS slot=$last old_generation=$($round-2) current_generation=$($round-1)"
+     }
      if(!$wrong){
       $loadLog="$run\slot$last\private-rejoin-load.txt";$timer.Restart()
       while(!(Test-Path $loadLog)){
@@ -427,7 +434,7 @@ public static class ResumePickerNativeWindows {
      else{$live[$last]=$replacement}
     }
     $rejoinGuestLog=(Get-Content "$run\slot$last\private-rejoin.txt" -Raw).Substring($priorGuest.Length)
-    if(@([regex]::Matches($rejoinGuestLog,"REJOIN_SETUP_RULES_VERIFIED slot=$last")).Count -ne 2){throw 'Restarted setup and rule digest validation missing'}
+    if(@([regex]::Matches($rejoinGuestLog,"REJOIN_SETUP_RULES_VERIFIED slot=$last")).Count -ne $attempts.Count){throw 'Restarted setup and rule digest validation missing'}
     $hostEvidence=(Get-Content $hostLog -Raw).Substring($priorHost.Length)
     if($hostEvidence -notmatch "REJOIN_IDENTITY_REJECTED slot=$last" -or $hostEvidence -notmatch "REJOIN_AUTHENTICATED_NOT_JOINED slot=$last"){throw 'Host proof logs missing'}
     Write-Host "CRASH_REJOIN_AUTHENTICATION_PASS original_host_pid=$hostPid slot=$last gameplay_rejoined=$ExerciseRejoinRelease"

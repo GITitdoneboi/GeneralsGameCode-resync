@@ -113,6 +113,10 @@ static bool autoRejoinClientProof(AutoRejoinChannel &channel,const RejoinTicket 
     AutoRejoinECDH ephemeral;AutoRejoinHello hello;AutoRejoinProof proof;
     if(!ephemeral.open())return false;
     hello.mode=mode;hello.generation=t.generation;hello.identity=key.pub;hello.exchange=ephemeral.pub;
+    // Negative fixture: send an obsolete handshake generation to the
+    // actual current endpoint. Never changes the persisted ticket.
+    if(mode==2 && t.generation && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION",nullptr,0))--hello.generation;
     hello.base.slot=t.receipt.slot;hello.base.match=t.receipt.match;hello.base.rules=t.receipt.rules;
     hello.base.setup=t.receipt.setup;hello.base.roster=t.receipt.roster;hello.base.executable=t.executable;
     CompatDigest hash={},fingerprint={};IdentitySignature sig;SOCKET sock=channel.socket.value;
@@ -241,11 +245,14 @@ struct AutoRejoinJob {
             if(channel->socket.value==INVALID_SOCKET || !checkpointSocketTimeout(channel->socket.value))continue;
             AutoRejoinHello hello;
             if(!checkpointTransferBytes(channel->socket.value,&hello,sizeof(hello),false,cancelled) ||
-                !rejoinHelloMatches(hello.base,ticket) || hello.generation!=ticket.generation || ips[hello.base.slot]!=ntohl(from.sin_addr.s_addr) ||
+                !rejoinHelloMatches(hello.base,ticket) || ips[hello.base.slot]!=ntohl(from.sin_addr.s_addr) ||
                 (hello.mode!=1 && hello.mode!=2)){
                 rejoinLog(log,"REJOIN_HELLO_REJECTED",hello.base.slot);continue;
             }
             const unsigned slot=hello.base.slot;
+            if(hello.generation!=ticket.generation){
+                rejoinLog(log,"REJOIN_STALE_GENERATION_REJECTED",slot);continue;
+            }
             bool allOtherWatching=true;
             for(unsigned i=1;i<MAX_SLOTS;++i)if(i!=slot && (ticket.receipt.mask&(1u<<i)) && !watchers[i])allOtherWatching=false;
             if((hello.mode==1 && seen[slot]) ||
