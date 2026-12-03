@@ -37,6 +37,8 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "Common/BuildAssistant.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/ContainModule.h"
+#include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/PartitionManager.h"
 #include <cmath>
@@ -3451,6 +3453,95 @@ static void privateSalvageArtilleryProof()
     checkpointTrace(line);
 }
 
+static void privateSalvageCrewProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_CREW_TEST",nullptr,0) ||
+       !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
+    const unsigned frame=TheGameLogic->getFrame();
+    if(frame!=180 && frame!=245 && frame!=300 && frame!=750 && frame!=850 &&
+       frame!=900 && frame!=950 && frame!=980 && frame!=1000 && frame!=1450 && frame!=1500)return;
+    static ObjectID tankID=INVALID_ID, buildingID=INVALID_ID, recruitID=INVALID_ID;
+    static unsigned oilBefore=0;
+    Object *heroes[3]={};int count=0;
+    Object *tank=TheGameLogic->findObjectByID(tankID),*building=TheGameLogic->findObjectByID(buildingID);
+    Object *lotus=nullptr,*oil=nullptr,*troop=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject()){
+        if(o->isDestroyed() || o->isEffectivelyDead())continue;
+        if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()) && count<3){
+            heroes[count++]=o;
+            if(o->getName().startsWithNoCase("salvage_hero_lotus"))lotus=o;
+        }
+        if(frame==180 && !tank && o->getTemplate()->getName().compareNoCase("AmericaTankCrusader")==0 &&
+           o->getContain() && o->getAI())tank=o;
+        if(frame==900 && !building && o->getContain() && o->getContain()->isGarrisonable() &&
+           o->getContain()->getContainMax()>=3 && o->getContain()->getContainCount()==0)building=o;
+        if(o->getTemplate()->getName().compareNoCase("TechOilDerrick")==0)oil=o;
+        if(!troop && o->isKindOf(KINDOF_INFANTRY) && !o->isKindOf(KINDOF_HERO) &&
+           !o->isKindOf(KINDOF_IMMUNE_TO_CAPTURE) && o->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER)troop=o;
+    }
+    if(count<2){checkpointTrace("SALVAGE_CREW_FAIL no_heroes");return;}
+    if(frame==180){
+        if(!tank){checkpointTrace("SALVAGE_CREW_FAIL no_tank");return;}
+        tankID=tank->getID();
+        Coord3D pos=*heroes[0]->getPosition();pos.x+=45; tank->setPosition(&pos);
+        tank->getAI()->aiIdle(CMD_FROM_SCRIPT);tank->setDisabled(DISABLED_UNMANNED);
+        for(int i=0;i<count;++i){pos.x-=10;heroes[i]->setPosition(&pos);heroes[i]->getAI()->aiEnter(tank,CMD_FROM_SCRIPT);}
+        if(lotus && lotus->getCurrentWeapon()){
+            char line[200];snprintf(line,sizeof(line),"SALVAGE_LOTUS_WEAPON %s",lotus->getCurrentWeapon()->getName().str());checkpointTrace(line);
+        }
+    }else if(frame==245 || frame==750){
+        bool pass=tank && tank->getContain() && tank->getContain()->getContainCount()==count &&
+            tank->isCaptured() && !tank->isDisabledByType(DISABLED_UNMANNED);
+        for(int i=0;i<count;++i)pass=pass && heroes[i]->getContainedBy()==tank;
+        checkpointTrace(pass?(frame==245?"SALVAGE_CREW_BOARD_PASS":"SALVAGE_CREW_RESTORE_PASS"):"SALVAGE_CREW_FAIL passenger_state");
+    }else if(frame==300){
+        if(!oil){checkpointTrace("SALVAGE_CREW_FAIL no_oil");return;}
+        auto *owner=heroes[0]->getControllingPlayer();oilBefore=owner->getMoney()->countMoney();
+        oil->setTeam(owner->getDefaultTeam());
+        oil->setCaptured(true);
+    }else if(frame==850){
+        char line[200];snprintf(line,sizeof(line),"SALVAGE_OIL_CAPTURE before=%u after=%u",oilBefore,heroes[0]->getControllingPlayer()->getMoney()->countMoney());checkpointTrace(line);
+        if(tank && tank->getContain())tank->getContain()->removeAllContained();
+        checkpointTrace(tank && tank->isDisabledByType(DISABLED_UNMANNED)?"SALVAGE_CREW_EXIT_PASS":"SALVAGE_CREW_FAIL exit");
+    }else if(frame==900){
+        if(!building){checkpointTrace("SALVAGE_GARRISON_FAIL no_building");return;}
+        buildingID=building->getID();
+        Coord3D pos=*building->getPosition();pos.x+=18;
+        for(int i=0;i<count;++i){heroes[i]->setPosition(&pos);heroes[i]->getAI()->aiEnter(building,CMD_FROM_SCRIPT);}
+        if(lotus && troop)checkpointTrace(TheActionManager->canCaptureBuilding(lotus,troop,CMD_FROM_SCRIPT)?"SALVAGE_LOTUS_RECRUIT_TARGET_PASS":"SALVAGE_LOTUS_RECRUIT_TARGET_REJECTED");
+    }else if(frame==950){
+        bool pass=building && building->getContain() && building->getContain()->getContainCount()==count;
+        for(int i=0;i<count;++i)pass=pass && heroes[i]->getContainedBy()==building;
+        checkpointTrace(pass?"SALVAGE_GARRISON_PASS":"SALVAGE_GARRISON_FAIL shared");
+    }else if(frame==980){
+        if(building && building->getContain())building->getContain()->removeAllContained();
+    }else if(frame==1000){
+        if(lotus && troop && tank){
+            Coord3D pos=*tank->getPosition();pos.x+=15;lotus->setPosition(&pos);
+            pos.x+=25;troop->setPosition(&pos);troop->getAI()->aiIdle(CMD_FROM_SCRIPT);
+            troop->setDisabledUntil(DISABLED_PARALYZED,frame+450);
+            recruitID=troop->getID();
+            auto *power=lotus->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+            if(power && TheActionManager->canCaptureBuilding(lotus,troop,CMD_FROM_SCRIPT))
+                lotus->doSpecialPowerAtObject(power->getSpecialPowerTemplate(),troop,0);
+            else checkpointTrace("SALVAGE_LOTUS_RECRUIT_FAIL target");
+        }
+    }else if(frame==1450){
+        Object *recruited=TheGameLogic->findObjectByID(recruitID);
+        checkpointTrace(lotus && recruited && recruited->getControllingPlayer()==lotus->getControllingPlayer()?
+            "SALVAGE_LOTUS_RECRUIT_PASS":"SALVAGE_LOTUS_RECRUIT_FAIL ownership");
+    }else if(frame==1500){
+        for(int i=0;i<count;++i){
+            DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
+            dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000.0f;dmg.in.m_kill=TRUE;
+            heroes[i]->attemptDamage(&dmg);
+        }
+        bool pass=true;for(int i=0;i<count;++i)pass=pass && heroes[i]->isDisabledByType(DISABLED_SCRIPT_DISABLED);
+        checkpointTrace(pass?"SALVAGE_TEAM_DOWNED_PASS":"SALVAGE_TEAM_DOWNED_FAIL");
+    }
+}
+
 static void privateSalvageBaseTrace()
 {
     // Isolated QA profiles only. Report building progress without changing the simulation.
@@ -5560,7 +5651,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageCrewProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

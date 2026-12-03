@@ -188,7 +188,9 @@ Bool TransportContain::isValidContainerFor(const Object* rider, Bool checkCapaci
 //		return false;
 
 // no... actually, only OUR OWN units can be transported.
-	if (rider->getControllingPlayer() != getObject()->getControllingPlayer())
+	if (rider->getControllingPlayer() != getObject()->getControllingPlayer() &&
+        !(operationSalvageParticipant(rider->getControllingPlayer()) &&
+          rider->getRelationship(getObject())==ALLIES))
 		return false;
 
 	Int transportSlotCount = rider->getTransportSlotCount();
@@ -376,6 +378,13 @@ void TransportContain::onRemoving( Object *rider )
 	// when we are empty again, clear the model condition for loaded
 	if( getContainCount() == 0 )
 	{
+        // A captured vehicle is a crew-operated vehicle. When the last hero
+        // exits, leave it unmanned and ready to take another infantry driver.
+        if(getObject()->isCaptured() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
+           getObject()->isKindOf(KINDOF_VEHICLE) && !getObject()->isKindOf(KINDOF_AIRCRAFT) &&
+           !getObject()->isEffectivelyDead() && !getObject()->isDestroyed())
+            getObject()->setDisabled(DISABLED_UNMANNED);
+
 		Drawable *draw = getObject()->getDrawable();
 
 		if( draw )

@@ -520,7 +520,13 @@ Bool SpecialAbilityUpdate::initiateIntentToDoSpecialPower( const SpecialPowerTem
   //Determine whether we are triggering a command (rather than executing special at location or target)
   m_noTargetCommand = !targetObj && !targetPos;
 
-  if( data->m_unpackTime == 0 || (m_noTargetCommand && data->m_skipPackingWithNoTarget) )
+  if( data->m_unpackTime == 0 || (m_noTargetCommand && data->m_skipPackingWithNoTarget) ||
+      (operationSalvageOpeningEnabled() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
+      (data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK ||
+       (getObject()->getName().startsWithNoCase("salvage_hero_kell") &&
+        (data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_TIMED_CHARGES ||
+         data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES ||
+         data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BOOBY_TRAP)))) )
   {
     //Only unpack if we need to -- setting it to unpacked will skip step 2 in the update
     m_packingState = STATE_UNPACKED;
@@ -694,6 +700,21 @@ Bool SpecialAbilityUpdate::handlePackingProcessing()
 }
 
 //-------------------------------------------------------------------------------------------------
+static bool salvageInstantCharge(const Object *object, const SpecialAbilityUpdateModuleData *data)
+{
+    return operationSalvageOpeningEnabled() && operationSalvageParticipant(object->getControllingPlayer()) &&
+        object->getName().startsWithNoCase("salvage_hero_kell") &&
+        (data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_TIMED_CHARGES ||
+         data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES ||
+         data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BOOBY_TRAP);
+}
+
+static bool salvageQuickLotus(const Object *object, const SpecialAbilityUpdateModuleData *data)
+{
+    return operationSalvageOpeningEnabled() && operationSalvageParticipant(object->getControllingPlayer()) &&
+        data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK;
+}
+
 Bool SpecialAbilityUpdate::needToPack() const
 {
   const SpecialAbilityUpdateModuleData* data = getSpecialAbilityUpdateModuleData();
@@ -703,7 +724,7 @@ Bool SpecialAbilityUpdate::needToPack() const
     {
       return false;
     }
-    if( data->m_packTime )
+    if( data->m_packTime && !salvageInstantCharge(getObject(),data) && !salvageQuickLotus(getObject(),data) )
     {
       return true;
     }
@@ -721,7 +742,7 @@ Bool SpecialAbilityUpdate::needToUnpack() const
     {
       return false;
     }
-    if( data->m_unpackTime )
+    if( data->m_unpackTime && !salvageInstantCharge(getObject(),data) && !salvageQuickLotus(getObject(),data) )
     {
       return true;
     }
@@ -984,6 +1005,8 @@ void SpecialAbilityUpdate::startPreparation()
 
   //Set the preparation timer
   m_prepFrames = data->m_preparationFrames;
+  if(salvageInstantCharge(getObject(),data)) m_prepFrames=0;
+  else if(salvageQuickLotus(getObject(),data)) m_prepFrames=3*LOGICFRAMES_PER_SECOND;
 
   switch( spTemplate->getSpecialPowerType() )
   {
@@ -1480,6 +1503,17 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
         TheEva->setShouldPlay( EVA_BuildingStolen );
       }
 
+      if (!target->isKindOf(KINDOF_STRUCTURE))
+      {
+        if (spTemplate->getSpecialPowerType() != SPECIAL_BLACKLOTUS_CAPTURE_BUILDING ||
+            !operationSalvageParticipant(object->getControllingPlayer()) ||
+            !object->getName().startsWithNoCase("salvage_hero_lotus") ||
+            !target->isKindOf(KINDOF_INFANTRY) || target->isKindOf(KINDOF_HERO) ||
+            target->isContained() || target->isDestroyed() || target->isEffectivelyDead() ||
+            object->getRelationship(target) != ENEMIES)
+          return;
+        if (target->getAI()) target->getAI()->aiIdle(CMD_FROM_SCRIPT);
+      }
       target->defect( object->getControllingPlayer()->getDefaultTeam(), 1); // one frame of flash!
 
       SpecialPowerModuleInterface *spmInterface = getMySPM();

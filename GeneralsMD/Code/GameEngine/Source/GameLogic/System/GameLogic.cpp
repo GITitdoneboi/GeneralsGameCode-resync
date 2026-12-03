@@ -639,12 +639,17 @@ struct SalvageRoadAgent {
 };
 static std::vector<std::vector<Coord3D>> salvageRoadRoutes;
 static std::vector<SalvageRoadAgent> salvageRoadAgents;
+static UnsignedInt salvageBuildRetryFrame[13]={};
 
 // A patrol's route, direction and stall timer influence the simulation.
 // Carry all of them (and generated AI construction sites) in the authority snapshot.
-static void xferSalvageScenarioState(Xfer *xfer)
+static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
+    if(rebuildTimers)
+        for(auto &retry:salvageBuildRetryFrame)xfer->xferUnsignedInt(&retry);
+    else if(load)
+        for(auto &retry:salvageBuildRetryFrame)retry=0;
 	UnsignedInt count=(UnsignedInt)salvagePreviewPoints.size();
 	xfer->xferUnsignedInt(&count);if(count>4096)throw SC_INVALID_DATA;
 	if(load)salvagePreviewPoints.resize(count);
@@ -1903,6 +1908,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	if(salvageCampaign)
 	{
 		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
+        for(auto &retry:salvageBuildRetryFrame)retry=0;
 	}
 	// Campaign mission INI overrides are not part of the Salvage rules.
 	if (!salvageCampaign)
@@ -4552,9 +4558,45 @@ bool operationSalvageCaptureTarget(const Object *target)
 			!target->testStatus(OBJECT_STATUS_SOLD) &&
 			(!contain || contain->getContainCount() == 0);
 	}
-	return (target->isKindOf(KINDOF_VEHICLE) || target->isKindOf(KINDOF_DOZER)) &&
-		(std::strncmp(target->getName().str(), "salvage_capture_", 16) == 0 ||
-			target->isDisabledByType(DISABLED_UNMANNED));
+	return false; // Vehicles require an infantry crew, never a capture countdown.
+}
+
+bool operationSalvageCanBoardVehicle(const Object *actor,const Object *target)
+{
+    if(!actor || !target || !operationSalvageOpeningEnabled() ||
+       !operationSalvageParticipant(actor->getControllingPlayer()) ||
+       !actor->isKindOf(KINDOF_INFANTRY) || actor->isDisabled() ||
+       actor->isEffectivelyDead() || actor->isDestroyed() || actor->isContained() ||
+       !target->isKindOf(KINDOF_VEHICLE) || target->isKindOf(KINDOF_AIRCRAFT) ||
+       target->isEffectivelyDead() || target->isDestroyed() || target->isContained() ||
+       !target->getContain() || !target->getAI())return false;
+    const Player *owner=actor->getControllingPlayer();
+    const ContainModuleInterface *contain=target->getContain();
+    const bool vacant=target->isDisabledByType(DISABLED_UNMANNED) ||
+        target->getControllingPlayer()==ThePlayerList->getNeutralPlayer();
+    const bool friendly=owner->getRelationship(target->getTeam())==ALLIES;
+    if(vacant && contain->getContainCount()==0)
+        return actor->getTransportSlotCount()>0 && actor->getTransportSlotCount()<=contain->getContainMax();
+    return friendly && contain->isValidContainerFor(actor,TRUE);
+}
+
+bool operationSalvageBoardVehicle(Object *actor,Object *target)
+{
+    if(!operationSalvageCanBoardVehicle(actor,target))return false;
+    ContainModuleInterface *contain=target->getContain();
+    if(target->isDisabledByType(DISABLED_UNMANNED) ||
+       target->getControllingPlayer()==ThePlayerList->getNeutralPlayer())
+    {
+        if(contain->getContainCount()!=0)return false;
+        if(!operationSalvageParticipant(target->getControllingPlayer()))
+            target->setTeam(actor->getControllingPlayer()->getDefaultTeam());
+        target->clearDisabled(DISABLED_UNMANNED);
+        target->setCaptured(true);
+        actor->getControllingPlayer()->getDefaultTeam()->setActive();
+    }
+    if(!contain->isValidContainerFor(actor,TRUE))return false;
+    contain->addToContain(actor);
+    return actor->getContainedBy()==target;
 }
 
 Real operationSalvageCaptureRadius(const Object *target)
@@ -4792,6 +4834,12 @@ static void operationSalvageReviveTick()
 		}
 		if (!deadline)
 		{
+			// Native detection deadlines are serialized, so both rescuer and
+			// casualty stay exposed through the full revive and normal stealth delay.
+			if (StealthUpdate *stealth = helper->getStealth())
+				stealth->markAsDetected(10*LOGICFRAMES_PER_SECOND + stealth->getStealthDelay());
+			if (StealthUpdate *stealth = down->getStealth())
+				stealth->markAsDetected(10*LOGICFRAMES_PER_SECOND + stealth->getStealthDelay());
 			down->setDisabledUntil(DISABLED_PARALYZED, frame + 10*LOGICFRAMES_PER_SECOND + 1);
 			continue;
 		}
@@ -4968,7 +5016,7 @@ static void operationSalvageEnemyBaseTick()
 			if(obj->getName().startsWithNoCase("salvage_scout_dozer_"))continue;
 			++dozers;
 			DozerAIInterface *tasks = obj->getAI() ? obj->getAI()->getDozerAIInterface() : nullptr;
-			if (tasks && !tasks->isAnyTaskPending() && !obj->isDisabled())
+			if (tasks && !tasks->isAnyTaskPending() && !obj->isDisabled() && (!hard || obj->getAI()->isIdle()))
 				dozer = obj;
 		}
 		else if (name.compareNoCase("AmericaInfantryRanger") == 0) ++rangers;
@@ -4977,12 +5025,15 @@ static void operationSalvageEnemyBaseTick()
 		else if (name.compareNoCase("AmericaInfantryMissileDefender") == 0) ++missiles;
 		else if (name.compareNoCase("AmericaVehicleHumvee") == 0) ++humvees;
 	}
+    if(hard)
+        for(Int i=0;i<planCount;++i)
+            if(buildings[i])salvageBuildRetryFrame[i]=frame+(i>=10?60:30)*LOGICFRAMES_PER_SECOND;
 	if (dozers < (hard?2:1))
 		operationSalvageQueueUnit(hq, "AmericaVehicleDozer");
 
 	// Build one structure at a time, waiting for dependencies and the dozer.
 	// Missing or destroyed structures are rebuilt only if we have resources.
-	if (dozer && (!building || hard))
+	if (dozer && !building)
 	{
 		// Establish the main economy first, then a forward outpost before
 		// filling out the rear base. Preserve each site's identity on rebuild.
@@ -4990,7 +5041,7 @@ static void operationSalvageEnemyBaseTick()
 		for (Int step = 0; step < planCount; ++step)
 		{
 			const Int i=hard?priority[step]:step;
-			if (buildings[i] || (i>=10 && frame<90*LOGICFRAMES_PER_SECOND))
+			if (buildings[i] || (hard && frame<salvageBuildRetryFrame[i]) || (i>=10 && frame<90*LOGICFRAMES_PER_SECOND))
 				continue;
 			const ThingTemplate *plan = TheThingFactory->findTemplate(AsciiString(plans[i].object));
 			Coord3D origin;
@@ -5023,6 +5074,13 @@ static void operationSalvageEnemyBaseTick()
 					BuildAssistant::CLEAR_PATH,dozer,owner);
 				if(TheTerrainVisual)TheTerrainVisual->removeAllBibs();
 				if(legal!=LBC_OK){if((Int)legal<8)++rejected[(Int)legal];return false;}
+                // A dozer must travel to the intended site before construction.
+                if(hard && salvageRoadDistance(*dozer->getPosition(),pos)>160.0f*160.0f)
+                {
+                    if(!TheAI->pathfinder()->clientSafeQuickDoesPathExist(dozer->getAI()->getLocomotorSet(),dozer->getPosition(),&pos))return false;
+                    dozer->getAI()->aiMoveToPosition(&pos,CMD_FROM_AI);
+                    return true;
+                }
 				if(Object *started=TheBuildAssistant->buildObjectNow(dozer,plan,&pos,0.0f,owner))
 				{
 					if(hard)started->setName(AsciiString(plans[i].waypoint));
@@ -6844,7 +6902,7 @@ void GameLogic::xfer( Xfer *xfer )
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
-    const XferVersion currentVersion = salvageCheckpoint ? 13 : checkpoint ? 12 : ordinaryVersion;
+    const XferVersion currentVersion = salvageCheckpoint ? 14 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -7271,7 +7329,7 @@ void GameLogic::xfer( Xfer *xfer )
         }
     }
     if(version>=13)
-        xferSalvageScenarioState(xfer);
+        xferSalvageScenarioState(xfer,version>=14);
     else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
         throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }

@@ -20,12 +20,26 @@ Use the same test ZIP and matching game version/data on every PC.
    The host rejects duplicate heroes or an invalid roster.
 7. WASD pans the camera; legacy WASD hotkeys use Ctrl+Alt+WASD.
    Right-click a neutral capturable tech building to claim it with any
-   hero. Capture a vehicle only after neutralizing its crew. Garrison alerts, escorts, and base snipers make this a tougher test.
+   hero. Captured oil derricks add cash to the shared treasury.
+   Ground vehicles cannot be captured from a distance. Neutralize their crew,
+   then order an infantry unit to board. Board allied vehicles together, and
+   use Evacuate to dismount. An empty captured vehicle needs a new driver.
+   Allied heroes can share a garrison or vehicle if it has free seats.
+   Lotus has a close-range knife, and her Capture Building power can also
+   recruit exposed enemy infantry. Her vehicle-disable hack takes 3 seconds
+   to activate. Jarmen can place timed or remote charges and booby traps without a setup
+   countdown; the explosives retain their usual fuse.
+   Revive a downed teammate with the existing 10-second action (progress bar,
+   no numerical counter). Both heroes are exposed during the revive.
+   Garrison alerts, escorts, and base snipers make this a tougher test.
    Fog is disabled for human commanders during this preview only.
 
-Start fresh matches with this version; earlier USA 5 checkpoints omit
-patrol state and cannot safely restore. Recovery now preserves the USA 5
-scenario and patrol routes. The launcher returns to a clean main menu if
+Start fresh matches with this version; earlier USA 5 checkpoints do not
+contain compatible crew and construction state. Recovery preserves the USA 5
+scenario and patrol routes. Cosmetic GenericDebris is suppressed in this
+LAN preview to avoid the destruction-debris synchronization fault.
+Enemy rebuilding uses available dozers, travel and construction, with a
+cooldown after structures are lost rather than an instant replacement. The launcher returns to a clean main menu if
 a future recovery fails. Standalone save/rejoin remains experimental.
 Allow LAN traffic on your private Windows network if prompted. Do not expose
 the game to the public internet. LAN/VPN discovery depends on your network.

@@ -1309,6 +1309,12 @@ protected:
 
 		if (m_names.size() <= 0)
 			return nullptr;
+		extern bool operationSalvageCampaignPreview();
+		// Generic model debris is visual, and has per-client LOD/physics inputs.
+		// Do not instantiate it as network game objects in this scenario.
+		if (!m_nameAreObjects && m_putInContainer.isEmpty() &&
+			TheGameLogic->isInLanGame() && operationSalvageCampaignPreview())
+			return nullptr;
 
 		if (m_requiresLivePlayer && (!sourceObj || !sourceObj->getControllingPlayer() || !sourceObj->getControllingPlayer()->isPlayerActive()))
 			return nullptr; // don't spawn useful objects for dead players.  Avoid the zombie units from Yuri's.

@@ -6240,11 +6240,14 @@ void AIEnterState::loadPostProcess()
 extern bool operationSalvageCaptureTarget(const Object *target);
 extern Real operationSalvageCaptureRadius(const Object *target);
 extern bool operationSalvageCanRevive(const Object *actor, const Object *target);
+extern bool operationSalvageCanBoardVehicle(const Object *actor,const Object *target);
+extern bool operationSalvageBoardVehicle(Object *actor,Object *target);
 static bool isSalvageHeroEntry(Object *actor, Object *goal)
 {
-	return actor && actor->isKindOf(KINDOF_HERO) &&
-		operationSalvageParticipant(actor->getControllingPlayer()) &&
-		(operationSalvageCaptureTarget(goal) || operationSalvageCanRevive(actor, goal));
+	return operationSalvageCanBoardVehicle(actor,goal) ||
+        (actor && actor->isKindOf(KINDOF_HERO) &&
+        operationSalvageParticipant(actor->getControllingPlayer()) &&
+        (operationSalvageCaptureTarget(goal) || operationSalvageCanRevive(actor, goal)));
 }
 
 StateReturnType AIEnterState::onEnter()
@@ -6346,6 +6349,8 @@ StateReturnType AIEnterState::update()
 		const Real radius = operationSalvageCaptureTarget(goal) ? operationSalvageCaptureRadius(goal) : 40.0f;
 		if (dx*dx + dy*dy < radius*radius)
 		{
+            if(operationSalvageCanBoardVehicle(obj,goal))
+                return operationSalvageBoardVehicle(obj,goal)?STATE_SUCCESS:STATE_FAILURE;
 			ai->setLocomotorGoalNone();
 			ai->friend_endingMove();
 			return STATE_CONTINUE;

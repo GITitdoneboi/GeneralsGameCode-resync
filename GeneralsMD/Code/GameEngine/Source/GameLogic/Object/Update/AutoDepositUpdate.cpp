@@ -120,7 +120,8 @@ void AutoDepositUpdate::awardInitialCaptureBonus( Player *player )
 	if(!player || !m_awardInitialCaptureBonus || getAutoDepositUpdateModuleData()->m_initialCaptureBonus <= 0)
 		return;
 
-	player->getMoney()->deposit( getAutoDepositUpdateModuleData()->m_initialCaptureBonus );
+	player->getMoney()->deposit( getAutoDepositUpdateModuleData()->m_initialCaptureBonus, TRUE, TRUE,
+        getObject()->getTemplate()->getName().compareNoCase("TechOilDerrick")==0 );
 	player->getScoreKeeper()->addMoneyEarned( getAutoDepositUpdateModuleData()->m_initialCaptureBonus );
 
 	//Display cash income floating over the blacklotus
@@ -165,7 +166,8 @@ UpdateSleepTime AutoDepositUpdate::update()
 
 		if( modData->m_isActualMoney )
 		{
-			getObject()->getControllingPlayer()->getMoney()->deposit( moneyAmount );
+			getObject()->getControllingPlayer()->getMoney()->deposit( moneyAmount, TRUE, TRUE,
+            getObject()->getTemplate()->getName().compareNoCase("TechOilDerrick")==0 );
 			getObject()->getControllingPlayer()->getScoreKeeper()->addMoneyEarned( modData->m_depositAmount);
 		}
 

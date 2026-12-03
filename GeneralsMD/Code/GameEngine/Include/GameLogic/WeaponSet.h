@@ -145,6 +145,7 @@ public:
 	const WeaponSetFlags& friend_getWeaponSetFlags() const { return m_types; }	// only for WeaponSet::xfer
 
 	void clear();
+	void initSalvageKnife(const ThingTemplate *owner, const WeaponTemplate *knife) { clear(); m_thingTemplate = owner; m_template[PRIMARY_WEAPON] = knife; }
 	void parseWeaponTemplateSet( INI* ini, const ThingTemplate* tt );
 	Bool testWeaponSetFlag( WeaponSetType wst ) const;
 	Bool isSharedReloadTime() const { return m_isReloadTimeShared; }

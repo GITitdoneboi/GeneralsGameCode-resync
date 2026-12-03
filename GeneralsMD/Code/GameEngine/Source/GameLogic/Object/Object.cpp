@@ -99,6 +99,7 @@
 #include "GameLogic/Module/UpgradeModule.h"
 
 #include "GameLogic/Object.h"
+#include "GameLogic/Module/TransportContain.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/PolygonTrigger.h"
 #include "GameLogic/ScriptEngine.h"
@@ -298,7 +299,11 @@ Object::Object( const ThingTemplate *tt, const ObjectStatusMaskType &objectStatu
 	// this at or near the end of the drawable construction so that we have
 	// all the valid data about the thing when we create the module
 	//
-	Int totalModules = tt->getBehaviorModuleInfo().getCount() + NUM_SLEEP_HELPERS;  // need to take into account all the helper modules
+	extern bool operationSalvageCampaignPreview();
+    const bool crewVehicle=TheGameLogic->isInLanGame() && operationSalvageCampaignPreview() &&
+        tt->isKindOf(KINDOF_VEHICLE) && !tt->isKindOf(KINDOF_AIRCRAFT) &&
+        !tt->isKindOf(KINDOF_DRONE) && !tt->isKindOf(KINDOF_IMMOBILE) && tt->isKindOf(KINDOF_SELECTABLE);
+    Int totalModules = tt->getBehaviorModuleInfo().getCount() + NUM_SLEEP_HELPERS + (crewVehicle?1:0);  // need to take into account all the helper modules
 
 	// allocate the publicModule arrays
 // pool[]ify
@@ -449,6 +454,21 @@ Object::Object( const ThingTemplate *tt, const ObjectStatusMaskType &objectStatu
 		}
 	}
 
+    if(crewVehicle && !m_contain && m_ai)
+    {
+        static TransportContainModuleData crewData;
+        crewData.setModuleTagNameKey(NAMEKEY("ModuleTag_SalvageCrew"));
+        crewData.m_slotCapacity=3;
+        crewData.m_allowInsideKindOf=MAKE_KINDOF_MASK(KINDOF_INFANTRY);
+        crewData.m_allowAlliesInside=TRUE;
+        crewData.m_allowEnemiesInside=FALSE;
+        crewData.m_allowNeutralInside=FALSE;
+        crewData.m_passengersAllowedToFire=FALSE;
+        crewData.m_damagePercentageToUnits=0.0f;
+        TransportContain *crew=newInstance(TransportContain)(this,&crewData);
+        *curB++=crew;
+        m_contain=crew;
+    }
 	*curB = nullptr;
 
 	AIUpdateInterface *ai = getAIUpdateInterface();

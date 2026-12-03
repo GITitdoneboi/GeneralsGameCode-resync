@@ -293,6 +293,19 @@ void ControlBar::populateCommand( Object *obj )
 	if( obj->getContain()  &&  obj->getContain()->isDisplayedOnControlBar() )
 		doTransportInventoryUI( obj, commandSet );
 
+	Int crewExitSlot = -1;
+#if RTS_ZEROHOUR
+	if (obj->isKindOf(KINDOF_VEHICLE) && obj->getContain() &&
+		obj->getContain()->getContainCount() > 0 && operationSalvageParticipant(obj->getControllingPlayer()))
+	{
+		for (Int n = 0; n < MAX_COMMANDS_PER_SET; ++n)
+		{
+			const CommandButton *existing = commandSet->getCommandButton(n);
+			if (existing && existing->getCommandType() == GUI_COMMAND_EVACUATE) { crewExitSlot = -1; break; }
+			if (!existing && m_commandWindows[n] && crewExitSlot < 0) crewExitSlot = n;
+		}
+	}
+#endif
 	// populate the button with commands defined
 	const CommandButton *commandButton;
 	for( i = 0; i < MAX_COMMANDS_PER_SET; i++ )
@@ -302,6 +315,7 @@ void ControlBar::populateCommand( Object *obj )
 
 		// get command button
 		commandButton = commandSet->getCommandButton(i);
+		if (i == crewExitSlot && !commandButton) commandButton = findCommandButton("Command_Evacuate");
 
 		// if button is not present, just hide the window
 		if( commandButton == nullptr )

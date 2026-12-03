@@ -882,7 +882,10 @@ void OpenContain::onCollide( Object *other, const Coord3D *loc, const Coord3D *n
 		++it;
 
 		// call it
-		if( rider->getControllingPlayer() != other->getControllingPlayer() )
+		if( rider->getControllingPlayer() != other->getControllingPlayer() &&
+            !(operationSalvageParticipant(rider->getControllingPlayer()) &&
+              operationSalvageParticipant(other->getControllingPlayer()) &&
+              rider->getRelationship(other)==ALLIES) )
 		{
 			if( rider->getAI() )
 			{

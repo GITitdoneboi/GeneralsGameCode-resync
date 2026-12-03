@@ -324,3 +324,24 @@ mode aggregates 60 render updates per row in salvage-camera-trace.tsv:
 mean and maximum frame timing, count of clamped scroll frames, and camera
 world-space input step magnitudes. These measurements exclude terrain pivot
 adjustments. Build succeeded; actual visual feel needs interactive testing.
+
+
+## USA 5 crew, hero and rebuild update
+
+- Salvage ground vehicles require a live infantry passenger to reclaim an
+  unmanned or neutral vehicle. Additional allied passengers can board within
+  capacity; an empty captured vehicle is unmanned. Native containment is
+  serialized for recovery.
+- Lotus gets the installed Burton knife as her primary weapon in the preview.
+  Her existing capture power also accepts exposed hostile non-hero infantry;
+  ordinary attack orders use the knife. Vehicle capture remains crew-only.
+- Jarmen's charge/trap setup is instant, retaining existing explosive fuses.
+  Lotus's vehicle-disable preparation is three seconds.
+- The ten-second revival is unchanged, with a progress bar but no text.
+  Rescuer and casualty are detected during rescue plus their native stealth delay.
+- Captured oil derricks have shared capture bonuses and recurring income.
+- The enemy construction manager waits on available builders, travel and
+  replacement cooldowns. Forward expansion still uses authored site regions,
+  with native dozer pathfinding and construction.
+- Cosmetic non-object debris is omitted only from the Salvage LAN simulation.
+  Real objects/wrecks are not removed. Use a fresh match after updating.

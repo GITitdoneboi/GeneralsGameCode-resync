@@ -530,6 +530,7 @@ Bool ActionManager::canResumeConstructionOf( const Object *obj,
 
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
+extern bool operationSalvageCanBoardVehicle(const Object *actor,const Object *target);
 Bool ActionManager::canEnterObject( const Object *obj, const Object *objectToEnter, CommandSourceType commandSource, CanEnterType mode )
 {
 
@@ -580,6 +581,7 @@ Bool ActionManager::canEnterObject( const Object *obj, const Object *objectToEnt
 		return FALSE;
 	}
 
+    if(operationSalvageCanBoardVehicle(obj,objectToEnter))return TRUE;
 	// Special case for unmanned vehicles. Any infantry unit can take over any unmanned vehicle!
 	if( obj->isKindOf( KINDOF_INFANTRY ) && objectToEnter->isDisabledByType( DISABLED_UNMANNED ) )
 	{
@@ -690,7 +692,8 @@ Bool ActionManager::canEnterObject( const Object *obj, const Object *objectToEnt
 		Int nonStealthContainCount = containCount - stealthContainCount;
 
 		// not ours... must do special checks.
-		if (objectToEnter->getControllingPlayer() != obj->getControllingPlayer())
+		if (objectToEnter->getControllingPlayer() != obj->getControllingPlayer() &&
+            !(operationSalvageParticipant(obj->getControllingPlayer()) && obj->getRelationship(objectToEnter)==ALLIES))
 		{
 			// not empty... can't do it.
 			if (nonStealthContainCount > 0)
@@ -1050,8 +1053,13 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 		return FALSE;
 	}
 
-	// Make sure we are targeting a building!
-	if( !objectToCapture->isKindOf( KINDOF_STRUCTURE ) )
+	// Lotus can recruit exposed hostile infantry through her native capture ability.
+	const bool recruit = isOwnerBlackLotus && operationSalvageParticipant(obj->getControllingPlayer()) &&
+		obj->getName().startsWithNoCase("salvage_hero_lotus") &&
+		objectToCapture->isKindOf(KINDOF_INFANTRY) && !objectToCapture->isKindOf(KINDOF_HERO) &&
+		!objectToCapture->isContained() && !objectToCapture->isDestroyed() &&
+		obj->getRelationship(objectToCapture) == ENEMIES;
+	if( !objectToCapture->isKindOf( KINDOF_STRUCTURE ) && !recruit )
 	{
 		return FALSE;
 	}
