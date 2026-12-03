@@ -345,3 +345,7 @@ adjustments. Build succeeded; actual visual feel needs interactive testing.
   with native dozer pathfinding and construction.
 - Cosmetic non-object debris is omitted only from the Salvage LAN simulation.
   Real objects/wrecks are not removed. Use a fresh match after updating.
+
+### Native transport re-entry hotfix
+
+The native collision boarding callback re-enables crew-operated allied vehicles after an infantry passenger enters. It clears only the unmanned disable; real EMP and hacking effects are preserved. The Humvee fixture repeats boarding after dismount and checks native drive and evacuation.

@@ -281,6 +281,22 @@ void TransportContain::onContaining( Object *rider, Bool wasSelected )
 {
 	OpenContain::onContaining( rider, wasSelected );
 
+	// Physics collision can add a rider before AIEnterState runs its custom
+	// Salvage boarding step. Re-enable the actual occupied vehicle here too,
+	// including native transports such as Humvees. Never clear EMP, hacking,
+	// or other unrelated disables, and never revive a dead vehicle.
+	Object *vehicle = getObject();
+	if (vehicle->isCaptured() && vehicle->isKindOf(KINDOF_VEHICLE) &&
+		!vehicle->isKindOf(KINDOF_AIRCRAFT) && !vehicle->isEffectivelyDead() &&
+		!vehicle->isDestroyed() && vehicle->isDisabledByType(DISABLED_UNMANNED) &&
+		rider->isKindOf(KINDOF_INFANTRY) &&
+		operationSalvageParticipant(vehicle->getControllingPlayer()) &&
+		operationSalvageParticipant(rider->getControllingPlayer()) &&
+		rider->getRelationship(vehicle) == ALLIES)
+	{
+		vehicle->clearDisabled(DISABLED_UNMANNED);
+	}
+
 	// objects inside a transport are held
 	rider->setDisabled( DISABLED_HELD );
 

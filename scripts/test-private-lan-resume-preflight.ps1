@@ -275,7 +275,7 @@ public static class ResumePickerNativeWindows {
    }until($ready -eq $Players)
    foreach($i in 0..($Players-1)){
     $data=Get-Content "$run\slot$i\startup-trace.txt" -Raw
-    foreach($marker in 'SALVAGE_CREW_BOARD_PASS','SALVAGE_CREW_RESTORE_PASS','SALVAGE_CREW_EXIT_PASS','SALVAGE_GARRISON_PASS','SALVAGE_LOTUS_RECRUIT_PASS','SALVAGE_TEAM_DOWNED_PASS'){
+    foreach($marker in 'SALVAGE_CREW_BOARD_PASS','SALVAGE_CREW_RESTORE_PASS','SALVAGE_CREW_EXIT_PASS','SALVAGE_CREW_REBOARD_PASS','SALVAGE_CREW_DRIVE_PASS','SALVAGE_CREW_EVACUATE_PASS','SALVAGE_GARRISON_PASS','SALVAGE_LOTUS_RECRUIT_PASS','SALVAGE_TEAM_DOWNED_PASS'){
      if($data -notmatch $marker){throw "Missing $marker slot=$i"}
     }
     if($data -notmatch 'SALVAGE_OIL_CAPTURE before=(\d+) after=(\d+)' -or [int]$Matches[2] -le [int]$Matches[1]){throw "Oil capture did not deposit money slot=$i"}

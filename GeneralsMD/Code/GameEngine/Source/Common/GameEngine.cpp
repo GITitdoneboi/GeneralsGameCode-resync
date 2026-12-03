@@ -38,6 +38,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/ContainModule.h"
+#include "GameLogic/Module/OpenContain.h"
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/PartitionManager.h"
@@ -3460,9 +3461,10 @@ static void privateSalvageCrewProof()
        !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
     const unsigned frame=TheGameLogic->getFrame();
     if(frame!=180 && frame!=245 && frame!=300 && frame!=750 && frame!=850 &&
-       frame!=900 && frame!=950 && frame!=980 && frame!=1000 && frame!=1450 && frame!=1500)return;
+       frame!=855 && frame!=860 && frame!=900 && frame!=950 && frame!=960 && frame!=1010 && frame!=1040 && frame!=1060 && frame!=1510 && frame!=1560)return;
     static ObjectID tankID=INVALID_ID, buildingID=INVALID_ID, recruitID=INVALID_ID;
     static unsigned oilBefore=0;
+    static Coord3D reboardStart={};
     Object *heroes[3]={};int count=0;
     Object *tank=TheGameLogic->findObjectByID(tankID),*building=TheGameLogic->findObjectByID(buildingID);
     Object *lotus=nullptr,*oil=nullptr,*troop=nullptr;
@@ -3472,9 +3474,9 @@ static void privateSalvageCrewProof()
             heroes[count++]=o;
             if(o->getName().startsWithNoCase("salvage_hero_lotus"))lotus=o;
         }
-        if(frame==180 && !tank && o->getTemplate()->getName().compareNoCase("AmericaTankCrusader")==0 &&
+        if(frame==180 && !tank && o->getTemplate()->getName().compareNoCase("AmericaVehicleHumvee")==0 &&
            o->getContain() && o->getAI())tank=o;
-        if(frame==900 && !building && o->getContain() && o->getContain()->isGarrisonable() &&
+        if(frame==960 && !building && o->getContain() && o->getContain()->isGarrisonable() &&
            o->getContain()->getContainMax()>=3 && o->getContain()->getContainCount()==0)building=o;
         if(o->getTemplate()->getName().compareNoCase("TechOilDerrick")==0)oil=o;
         if(!troop && o->isKindOf(KINDOF_INFANTRY) && !o->isKindOf(KINDOF_HERO) &&
@@ -3504,19 +3506,45 @@ static void privateSalvageCrewProof()
         char line[200];snprintf(line,sizeof(line),"SALVAGE_OIL_CAPTURE before=%u after=%u",oilBefore,heroes[0]->getControllingPlayer()->getMoney()->countMoney());checkpointTrace(line);
         if(tank && tank->getContain())tank->getContain()->removeAllContained();
         checkpointTrace(tank && tank->isDisabledByType(DISABLED_UNMANNED)?"SALVAGE_CREW_EXIT_PASS":"SALVAGE_CREW_FAIL exit");
+    }else if(frame==855){
+        if(!tank){checkpointTrace("SALVAGE_CREW_FAIL no_humvee_reentry");return;}
+        // Exercise the native collision method directly, before the custom
+        // enter-state tick can clear the disable, as happens during real play.
+        Coord3D pos=*tank->getPosition();pos.x+=55;
+        heroes[0]->setPosition(&pos);
+        heroes[0]->getAI()->aiEnter(tank,CMD_FROM_PLAYER);
+        if(heroes[0]->getAI()->getEnterTarget()!=tank){checkpointTrace("SALVAGE_CREW_FAIL no_native_entry");return;}
+        static_cast<OpenContain*>(tank->getContain())->onCollide(heroes[0],nullptr,nullptr);
+        const bool boarded=heroes[0]->getContainedBy()==tank && tank->getContain()->getContainCount()==1;
+        checkpointTrace(boarded && !tank->isDisabledByType(DISABLED_UNMANNED)?"SALVAGE_CREW_REBOARD_PASS":"SALVAGE_CREW_FAIL native_reboard");
+    }else if(frame==860){
+        if(!tank || tank->isDisabled()){checkpointTrace("SALVAGE_CREW_FAIL disabled_after_reboard");return;}
+        reboardStart=*tank->getPosition();
+        Coord3D dest=reboardStart;dest.x+=45;
+        tank->getAI()->aiMoveToPosition(&dest,CMD_FROM_PLAYER);
     }else if(frame==900){
+        if(!tank){checkpointTrace("SALVAGE_CREW_FAIL no_humvee_move");return;}
+        const Real dx=tank->getPosition()->x-reboardStart.x,dy=tank->getPosition()->y-reboardStart.y;
+        checkpointTrace(dx*dx+dy*dy>64.0f?"SALVAGE_CREW_DRIVE_PASS":"SALVAGE_CREW_FAIL no_movement_after_reboard");
+        tank->getAI()->aiIdle(CMD_FROM_PLAYER);
+        tank->getContain()->orderAllPassengersToExit(CMD_FROM_PLAYER,FALSE);
+    }else if(frame==950){
+        checkpointTrace(tank && tank->getContain()->getContainCount()==0 &&
+            !heroes[0]->isContained() && tank->isDisabledByType(DISABLED_UNMANNED)?
+            "SALVAGE_CREW_EVACUATE_PASS":"SALVAGE_CREW_FAIL evacuate_after_reboard");
+    }else if(frame==960){
         if(!building){checkpointTrace("SALVAGE_GARRISON_FAIL no_building");return;}
         buildingID=building->getID();
         Coord3D pos=*building->getPosition();pos.x+=18;
         for(int i=0;i<count;++i){heroes[i]->setPosition(&pos);heroes[i]->getAI()->aiEnter(building,CMD_FROM_SCRIPT);}
         if(lotus && troop)checkpointTrace(TheActionManager->canCaptureBuilding(lotus,troop,CMD_FROM_SCRIPT)?"SALVAGE_LOTUS_RECRUIT_TARGET_PASS":"SALVAGE_LOTUS_RECRUIT_TARGET_REJECTED");
-    }else if(frame==950){
+    }else if(frame==1010){
         bool pass=building && building->getContain() && building->getContain()->getContainCount()==count;
         for(int i=0;i<count;++i)pass=pass && heroes[i]->getContainedBy()==building;
         checkpointTrace(pass?"SALVAGE_GARRISON_PASS":"SALVAGE_GARRISON_FAIL shared");
-    }else if(frame==980){
+    }else if(frame==1040){
         if(building && building->getContain())building->getContain()->removeAllContained();
-    }else if(frame==1000){
+    }else if(frame==1060){
         if(lotus && troop && tank){
             Coord3D pos=*tank->getPosition();pos.x+=15;lotus->setPosition(&pos);
             pos.x+=25;troop->setPosition(&pos);troop->getAI()->aiIdle(CMD_FROM_SCRIPT);
@@ -3527,11 +3555,11 @@ static void privateSalvageCrewProof()
                 lotus->doSpecialPowerAtObject(power->getSpecialPowerTemplate(),troop,0);
             else checkpointTrace("SALVAGE_LOTUS_RECRUIT_FAIL target");
         }
-    }else if(frame==1450){
+    }else if(frame==1510){
         Object *recruited=TheGameLogic->findObjectByID(recruitID);
         checkpointTrace(lotus && recruited && recruited->getControllingPlayer()==lotus->getControllingPlayer()?
             "SALVAGE_LOTUS_RECRUIT_PASS":"SALVAGE_LOTUS_RECRUIT_FAIL ownership");
-    }else if(frame==1500){
+    }else if(frame==1560){
         for(int i=0;i<count;++i){
             DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
             dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000.0f;dmg.in.m_kill=TRUE;
