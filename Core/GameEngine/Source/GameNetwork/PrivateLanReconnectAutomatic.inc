@@ -304,8 +304,12 @@ struct AutoRejoinJob {
 };
 static std::shared_ptr<AutoRejoinJob> autoRejoinJob;
 static bool autoRejoinEnabled(){
-    return GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) &&
-        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_AUTO",nullptr,0);
+    char enabled[8]={};
+    const bool preview=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_RECONNECT",enabled,sizeof(enabled))==1 &&
+        enabled[0]=='1' && (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_USERDATA",nullptr,0) ||
+                            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0));
+    return preview || (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_AUTO",nullptr,0));
 }
 static void autoRejoinCancel(){
     if(autoRejoinJob)autoRejoinJob->cancelled=true;

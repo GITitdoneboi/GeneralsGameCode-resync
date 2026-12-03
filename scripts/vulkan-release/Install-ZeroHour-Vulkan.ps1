@@ -59,6 +59,11 @@ if(!$GameDirectory){
 if(!(Test-FullInstallation $GameDirectory)){throw 'Select a complete Zero Hour installation with original BIG files and Data\Cursors.'}
 $GameDirectory=(Resolve-Path -LiteralPath $GameDirectory).ProviderPath
 $InstallRoot=[IO.Path]::GetFullPath($InstallRoot)
+$gameBase=$GameDirectory.TrimEnd('\')
+if($InstallRoot.TrimEnd('\').Equals($gameBase,[StringComparison]::OrdinalIgnoreCase) -or
+   $InstallRoot.StartsWith($gameBase+'\',[StringComparison]::OrdinalIgnoreCase)){
+    throw 'Installation folder must be separate from the original game.'
+}
 if((Get-Process generalszh -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq (Join-Path $InstallRoot 'bin\generalszh.exe')})){throw 'Close the currently running Vulkan preview before installing.'}
 $manifest=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 foreach($file in $manifest.files){
@@ -103,7 +108,7 @@ if($VisualAddons -eq 'Widescreen'){
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'generalszh.exe') -Destination (Join-Path $bin 'generalszh.exe.new') -Force
 Move-Item -LiteralPath (Join-Path $bin 'generalszh.exe.new') -Destination (Join-Path $bin 'generalszh.exe') -Force
-foreach($name in 'Launch-ZeroHour-Vulkan.cmd','README.txt','LICENSE.md','THIRD_PARTY_NOTICES.md','manifest.json'){
+foreach($name in 'Launch-ZeroHour-Vulkan.cmd','Launch-ZeroHour-Reconnect-Preview.cmd','README.txt','LICENSE.md','THIRD_PARTY_NOTICES.md','manifest.json'){
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $InstallRoot $name) -Force
 }
 Set-Content -LiteralPath (Join-Path $InstallRoot 'game-directory.txt') -Value ('"'+$GameDirectory+'"') -Encoding Default
@@ -131,6 +136,11 @@ if(!$NoDesktopShortcut){
         $s.WorkingDirectory=$InstallRoot
         $s.IconLocation=(Join-Path $bin 'generalszh.exe')+',0'
         $s.Save()
+        $r=$w.CreateShortcut((Join-Path ($w.SpecialFolders.Item('Desktop')) 'Zero Hour Reconnect Preview.lnk'))
+        $r.TargetPath=Join-Path $InstallRoot 'Launch-ZeroHour-Reconnect-Preview.cmd'
+        $r.WorkingDirectory=$InstallRoot
+        $r.IconLocation=(Join-Path $bin 'generalszh.exe')+',0'
+        $r.Save()
     }catch{Write-Warning 'Desktop shortcut could not be created; use launcher in the installation directory.'}
 }
 Write-Host "Installation complete: $InstallRoot"

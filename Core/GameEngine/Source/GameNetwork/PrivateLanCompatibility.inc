@@ -1031,6 +1031,7 @@ bool privateLanAutoRejoinHold(){return autoRejoinHold();}
 bool privateLanAutoRejoinPrepareNext(){return autoRejoinPrepareNext();}
 void privateLanAutoRejoinComplete(){autoRejoinComplete(TheLAN?TheLAN->GetMyGame():nullptr);}
 void privateLanCancelAutoRejoin(){autoRejoinCancel();}
+bool privateLanReconnectPreviewEnabled(){return autoRejoinEnabled();}
 bool privateLanMenuReconnectAvailable(){
     if(autoRejoinMenuStatus()>0 && autoRejoinMenuStatus()<6)return false;
     autoRejoinMenuRequest.reset();return autoRejoinMenuDiscover();

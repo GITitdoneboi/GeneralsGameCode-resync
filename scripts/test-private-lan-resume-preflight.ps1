@@ -12,9 +12,11 @@ param(
  [ValidateRange(1,4)][int]$RejoinRounds=1,
  [switch]$AlternateRejoinSlot,
  [switch]$NativePicker,
- [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove, [switch]$ExerciseAutoRejoin, [switch]$ExerciseRejoinMenu
+ [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove, [switch]$ExerciseAutoRejoin, [switch]$ExerciseRejoinMenu, [switch]$ExerciseReconnectReleaseGate
 )
 $ErrorActionPreference='Stop'
+if($ExerciseReconnectReleaseGate -and !$ExerciseRejoinMenu){throw 'Release gate requires the menu fixture'}
+if($ExerciseReconnectReleaseGate -and $ExerciseRejoinMove){throw 'Release gate runs replacement with real profile variable; use existing movement fixture for synthetic movement proof'}
 if($ExerciseRejoinMenu -and !$ExerciseAutoRejoin){throw 'Menu requires automatic release verification'}
 if($ExerciseAutoRejoin -and !$ExerciseRejoinRelease){throw 'Automatic rejoin requires release verification'};if($ExerciseRejoinMove -and !$ExerciseRejoinRelease){throw 'Movement requires release fixture'};if($ExerciseRejoinRelease -and $Mode -ne 'RejoinProof'){throw 'Release fixture requires RejoinProof'}
 if($Players+$AIPlayers -gt 8){throw 'Maximum eight total armies'}
@@ -35,7 +37,7 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
+$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK','GENERALS_RESYNC_PRIVATE_RECONNECT','GENERALS_RESYNC_PRIVATE_USERDATA','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
@@ -48,7 +50,8 @@ try {
  $env:GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS="$AIPlayers"
  $env:GENERALS_RESYNC_TEST_REJOIN_HOST=if($Mode -eq 'RejoinProof'){'1'}else{$null}
  if($ExerciseRejoinRelease){
-  if($ExerciseAutoRejoin){$env:GENERALS_RESYNC_TEST_REJOIN_AUTO='1'}
+  if($ExerciseReconnectReleaseGate){$env:GENERALS_RESYNC_PRIVATE_RECONNECT='1'}
+  elseif($ExerciseAutoRejoin){$env:GENERALS_RESYNC_TEST_REJOIN_AUTO='1'}
   else{
    $env:GENERALS_RESYNC_TEST_REJOIN_CONTROL="$run\release-control.txt"
    $env:GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY=[guid]::NewGuid().ToString('N')
@@ -355,12 +358,21 @@ public static class ResumePickerNativeWindows {
       $env:GENERALS_RESYNC_TEST_REJOIN_MATCH=$null
       $env:GENERALS_RESYNC_TEST_REJOIN_LOAD=$null
       $env:GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK='1'
+      if($ExerciseReconnectReleaseGate){
+       $savedTestProfile=$env:GENERALS_RESYNC_TEST_USERDATA
+       $env:GENERALS_RESYNC_PRIVATE_USERDATA=$savedTestProfile
+       $env:GENERALS_RESYNC_TEST_USERDATA=$null
+      }
      }
      $replacement=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
      if($menuAttempt){
       $env:GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK=$null
       $env:GENERALS_RESYNC_TEST_REJOIN_MATCH=$matchId
       $env:GENERALS_RESYNC_PRIVATE_PORT=$savedBase
+      if($ExerciseReconnectReleaseGate){
+       $env:GENERALS_RESYNC_TEST_USERDATA=$savedTestProfile
+       $env:GENERALS_RESYNC_PRIVATE_USERDATA=$null
+      }
      }
      $procs+=$replacement
      $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -496,6 +508,10 @@ public static class ResumePickerNativeWindows {
      $env:GENERALS_RESYNC_TEST_REJOIN_LOAD=$null
      $env:GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK='retry'
      $env:GENERALS_RESYNC_PRIVATE_PORT=$null
+     if($ExerciseReconnectReleaseGate){
+      $env:GENERALS_RESYNC_PRIVATE_USERDATA=$offlineDir
+      $env:GENERALS_RESYNC_TEST_USERDATA=$null
+     }
      $offline=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
      $procs+=$offline;$timer=[Diagnostics.Stopwatch]::StartNew();$offlineLog="$offlineDir\private-rejoin-menu.txt"
      do{

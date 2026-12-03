@@ -735,3 +735,26 @@ messages, and all seven watchers re-armed. Active duplicates, stale
 generation and wrong proof rejected. Two unavailable-host retry attempts
 also passed, with the game process alive and no load. Exit code 0.
 Reproduce with the preceding menu fixture command and -Players 8.
+
+### Opt-in installed reconnect preview
+
+The release uses GENERALS_RESYNC_PRIVATE_RECONNECT=1 only through a separate
+Reconnect Preview launcher, with private isolated userdata. The ordinary
+launcher disables it. All participants must use the preview launcher and
+enable private LAN re-sync. This is not host-crash recovery.
+20261203-144517-RejoinProof-9973134b verified one recovery but the second
+restarted client was blocked by the ordinary single-instance mutex on
+the shared test machine. The fixture-only graphical/peer-role/menu-click
+guard now permits isolated private-profile replacements without enabling
+multi-instance for normal launches.
+Final release-gate run 20261203-144922-RejoinProof-57b2ee58: no test auto
+rejoin flag; replacements use GENERALS_RESYNC_PRIVATE_USERDATA, not
+GENERALS_RESYNC_TEST_USERDATA. Host PID 18364 survived. Slot 2 frame 524
+(PID 2116), slot 1 frame 929 (PID 7488); both 301 identical samples on
+all three peers, authenticated tagged CRC traffic, invalid/stale/duplicate
+proof rejected, both watchers rearmed, and two unavailable-host menu
+retries left process alive without gameplay load. Exit 0. This test
+does not inject movement; the preceding three/eight-player QA runs did.
+Reproduce with -Players 3 -Mode RejoinProof -ExerciseRejoinRelease
+-ExerciseAutoRejoin -ExerciseRejoinMenu -ExerciseReconnectReleaseGate
+-RejoinRounds 2 -AlternateRejoinSlot. Separate computers not yet validated.

@@ -914,7 +914,9 @@ Int APIENTRY WinMain( HINSTANCE hInstance, HINSTANCE hPrevInstance,
 		// TheSuperHackers @refactor The instance mutex now lives in its own class.
 
 		if ((TheGlobalData->m_headless || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GRAPHICAL", nullptr, 0)) &&
-            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) &&
+            (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) ||
+             (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_USERDATA", nullptr, 0) &&
+              GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK", nullptr, 0))) &&
             GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PEER_ROLE", nullptr, 0))
         {
             rts::ClientInstance::setMultiInstance(TRUE);

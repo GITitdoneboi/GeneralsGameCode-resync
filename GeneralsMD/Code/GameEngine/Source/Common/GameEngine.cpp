@@ -3198,8 +3198,10 @@ struct PrivateReconnectBootstrapState {
 static PrivateReconnectBootstrapState privateReconnectBootstrap;
 bool privateLanBeginReconnectBootstrap(const char *options,unsigned localIP,unsigned newPort,unsigned slot,int seed,
     const std::string &path,const unsigned state[6],const unsigned char digest[32],bool menuRequest){
-    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
-        !GetEnvironmentVariableA(menuRequest?"GENERALS_RESYNC_TEST_REJOIN_AUTO":"GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0) || TheLAN || TheNetwork ||
+    extern bool privateLanReconnectPreviewEnabled();
+    if(!(menuRequest?privateLanReconnectPreviewEnabled():
+        (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) &&
+         GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0))) || TheLAN || TheNetwork ||
         !slot || slot>=MAX_SLOTS || newPort<1024 || newPort>=65535 || privateReconnectBootstrap.pending)return false;
     class ReconnectBootstrapLAN : public LANAPI {
     public:
@@ -3229,7 +3231,8 @@ bool privateLanBeginReconnectBootstrap(const char *options,unsigned localIP,unsi
     TheWritableGlobalData->m_pendingFile=game->getMap();
     GameMessage *msg=TheMessageStream->appendMessage(GameMessage::MSG_NEW_GAME);
     msg->appendIntegerArgument(GAME_LAN);
-    TheWritableGlobalData->m_useFpsLimit=false;InitRandom(seed);
+    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0))TheWritableGlobalData->m_useFpsLimit=false;
+    InitRandom(seed);
     privateReconnectBootstrap.path=path;privateReconnectBootstrap.slot=slot; privateReconnectBootstrap.localIP=localIP;privateReconnectBootstrap.newPort=newPort;
     memcpy(privateReconnectBootstrap.state,state,24);memcpy(privateReconnectBootstrap.digest,digest,32);
     SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1"); privateReconnectBootstrap.pending=true;checkpointTrace("REJOIN_BOOTSTRAP scheduled");return true;
@@ -3317,8 +3320,9 @@ static unsigned privateDiscardEpochCommands(GameMessageList *list){
     return count;
 }
 void privateRejoinCRCTrace(int slot,int type,unsigned sample,unsigned crc,bool tagged){
+    extern bool privateLanReconnectPreviewEnabled();
     if(!privateRejoinReleaseFrame || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_CONTROL",nullptr,0) &&
-        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_AUTO",nullptr,0)))return;
+        !privateLanReconnectPreviewEnabled()))return;
     AsciiString path=privateRejoinLogPath("private-rejoin-crc-messages",privateRejoinGeneration);
     if(FILE *out=fopen(path.str(),"a")){
         fprintf(out,"frame=%u slot=%d type=%d sample=%u crc=%08X tagged=%d\n",TheGameLogic->getFrame(),slot,type,sample,crc,tagged);fclose(out);
@@ -3371,14 +3375,13 @@ static void privateIntegratedRejoinTrace(){
         fclose(out);privateRejoinLastTrace=frame;
     }
 }
-// Only the isolated fixture supplies this shared scheduling signal and key.
-// It does not simulate the real authenticated snapshot or UDP game traffic.
-// Production host-to-survivor orchestration is not enabled here.
+// Automatic orchestration uses the signed epoch; manual scheduling is fixture-only.
 static bool privateIntegratedRejoinProbe(){
-    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+    extern bool privateLanReconnectPreviewEnabled();
+    const bool automatic=privateLanReconnectPreviewEnabled();
+    if((!automatic && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0)) ||
         !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || !TheNetwork || !TheLAN)return false;
     static bool attempted=false;
-    const bool automatic=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_AUTO",nullptr,0)!=0;
     if(!automatic && attempted)return false;
     unsigned state[6]={},digest[8]={},sidecar[8]={},missing=0,generation=1;char key[33]={};
     struct WipeKey{char *key;~WipeKey(){SecureZeroMemory(key,33);}} wipe{key};
