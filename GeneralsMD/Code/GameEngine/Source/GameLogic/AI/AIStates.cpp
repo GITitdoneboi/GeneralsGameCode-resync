@@ -6236,6 +6236,14 @@ void AIEnterState::loadPostProcess()
 }
 
 //----------------------------------------------------------------------------------------------------------
+extern bool operationSalvageCaptureTarget(const Object *target);
+static bool isSalvageHeroEntry(Object *actor, Object *goal)
+{
+	return actor && actor->isKindOf(KINDOF_HERO) &&
+		operationSalvageParticipant(actor->getControllingPlayer()) &&
+		operationSalvageCaptureTarget(goal);
+}
+
 StateReturnType AIEnterState::onEnter()
 {
 	m_entryToClear = INVALID_ID;
@@ -6244,13 +6252,14 @@ StateReturnType AIEnterState::onEnter()
 	Object* goal = getMachineGoalObject();
 	if (goal)
 	{
-		if( !TheActionManager->canEnterObject( obj, goal, obj->getAI()->getLastCommandSource(), CHECK_CAPACITY ) )
+		const bool salvageCapture = isSalvageHeroEntry(obj, goal);
+		if( !salvageCapture && !TheActionManager->canEnterObject( obj, goal, obj->getAI()->getLastCommandSource(), CHECK_CAPACITY ) )
 			return STATE_FAILURE;
 
 		m_goalPosition = *goal->getPosition();
 
 		ContainModuleInterface* contain = goal->getContain();
-		if (contain)
+		if (contain && !salvageCapture)
 		{
 			contain->onObjectWantsToEnterOrExit(obj, WANTS_TO_ENTER);
 			m_entryToClear = goal->getID();
@@ -6322,6 +6331,24 @@ StateReturnType AIEnterState::update()
 	// update the goal position to coincide with the GoalObject
 	Object* obj = getMachineOwner();
 	Object* goal = getMachineGoalObject();
+	if (isSalvageHeroEntry(obj, goal))
+	{
+		// Stay in the target-object order while capturing. Any new player
+		// order exits this state and cancels progress, like building capture.
+		if (obj->isDisabled() || obj->isContained())
+			return STATE_FAILURE;
+		AIUpdateInterface *ai = obj->getAI();
+		const Real dx = obj->getPosition()->x - goal->getPosition()->x;
+		const Real dy = obj->getPosition()->y - goal->getPosition()->y;
+		if (dx*dx + dy*dy <= 40.0f*40.0f)
+		{
+			ai->setLocomotorGoalNone();
+			ai->friend_endingMove();
+			return STATE_CONTINUE;
+		}
+		m_goalPosition = *goal->getPosition();
+		return AIInternalMoveToState::update();
+	}
 	if (goal)
 	{
 		// if our goal is contained by something else, give up. this is for the following bug:

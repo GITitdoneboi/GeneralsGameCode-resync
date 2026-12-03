@@ -35,6 +35,7 @@
 #include "Common/CRCDebug.h"
 #include "Common/FramePacer.h"
 #include "Common/GameAudio.h"
+#include "Common/MiscAudio.h"
 #include "Common/GameEngine.h"
 #include "Common/GameLOD.h"
 #include "Common/GameState.h"
@@ -3979,12 +3980,38 @@ bool operationSalvageCaptureTarget(const Object *target)
 			target->isDisabledByType(DISABLED_UNMANNED));
 }
 
+static void operationSalvageAlertEnemies(const Coord3D &position, const Player *commander)
+{
+	// The equipment reclamation creates a local noise event, not a global
+	// reveal. Only existing mobile enemies within hearing range react.
+	const Real hearingRangeSquared = 450.0f * 450.0f;
+	for (Object *enemy = TheGameLogic->getFirstObject(); enemy; enemy = enemy->getNextObject())
+	{
+		const Player *owner = enemy->getControllingPlayer();
+		if (!owner || owner->getPlayerType() != PLAYER_COMPUTER || enemy->isEffectivelyDead() ||
+			enemy->isDestroyed() || enemy->isContained() || enemy->isDisabled() ||
+			enemy->isKindOf(KINDOF_IMMOBILE) ||
+			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)) ||
+			commander->getRelationship(enemy->getTeam()) != ENEMIES)
+			continue;
+		const Real dx = enemy->getPosition()->x - position.x;
+		const Real dy = enemy->getPosition()->y - position.y;
+		AIUpdateInterface *ai = enemy->getAI();
+		// Idle defenders and patrols are drawn to the sound; do not redirect
+		// defenders that are already fighting elsewhere.
+		if (ai && dx*dx + dy*dy <= hearingRangeSquared &&
+			(ai->isIdle() || (std::strncmp(enemy->getName().str(), "salvage_scout_", 14) == 0 && ai->isMoving())))
+			ai->aiAttackMoveToPosition(&position, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
+	}
+}
+
 static void operationSalvageCaptureTick()
 {
 	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
 		return;
 
 	const Real captureRadiusSquared = 40.0f * 40.0f;
+	const UnsignedInt frame = TheGameLogic->getFrame();
 	for (Object *target = TheGameLogic->getFirstObject(); target; target = target->getNextObject())
 	{
 		// Authored abandoned equipment and vehicles whose crews have been removed.
@@ -4002,6 +4029,9 @@ static void operationSalvageCaptureTick()
 				!operationSalvageParticipant(commander) || !commander->isPlayerActive() ||
 				target->getShroudedStatus(commander->getPlayerIndex()) != OBJECTSHROUD_CLEAR)
 				continue;
+			AIUpdateInterface *ai = hero->getAI();
+			if (!ai || ai->getCurrentStateID() != AI_ENTER || ai->getGoalObject() != target || ai->isMoving())
+				continue;
 			const Real dx = hero->getPosition()->x - position.x;
 			const Real dy = hero->getPosition()->y - position.y;
 			const Real distance = dx*dx + dy*dy;
@@ -4011,6 +4041,13 @@ static void operationSalvageCaptureTick()
 				bestDistance = distance;
 				best = hero;
 			}
+		}
+		const UnsignedInt deadline = target->getDisabledUntil(DISABLED_SCRIPT_DISABLED);
+		if (!best)
+		{
+			if (deadline)
+				target->clearDisabled(DISABLED_SCRIPT_DISABLED);
+			continue;
 		}
 		if (best)
 		{
@@ -4030,13 +4067,55 @@ static void operationSalvageCaptureTick()
 					break;
 				}
 			}
-			if (!contested)
+			if (contested)
 			{
+				if (deadline)
+					target->clearDisabled(DISABLED_SCRIPT_DISABLED);
+				continue;
+			}
+			if (!deadline)
+			{
+				// The +1 keeps the serialized deadline alive until the final tick.
+				target->setDisabledUntil(DISABLED_SCRIPT_DISABLED, frame + 20*LOGICFRAMES_PER_SECOND + 1);
+				operationSalvageAlertEnemies(position, commander);
+				continue;
+			}
+			if (deadline - 1 <= frame)
+			{
+				// End each participating capture order before changing owner,
+				// so nobody accidentally boards the newly claimed transport.
+				for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
+				{
+					AIUpdateInterface *ai = hero->getAI();
+					if (hero->isKindOf(KINDOF_HERO) && ai && ai->getCurrentStateID() == AI_ENTER &&
+						ai->getGoalObject() == target)
+						ai->aiIdle(CMD_FROM_SCRIPT);
+				}
+				target->clearDisabled(DISABLED_SCRIPT_DISABLED);
 				target->setTeam(commander->getDefaultTeam());
 				if (target->isDisabledByType(DISABLED_UNMANNED))
 					target->clearDisabled(DISABLED_UNMANNED);
 				target->setCaptured(true);
 				commander->getDefaultTeam()->setActive();
+			}
+			else
+			{
+				// Match the native building-capture feedback: house-color
+				// flash and ticking audio, faster towards completion.
+				const UnsignedInt remaining = deadline - 1 - frame;
+				const UnsignedInt interval = remaining <= 2*LOGICFRAMES_PER_SECOND ? 15 : 30;
+				const Player *local = ThePlayerList->getLocalPlayer();
+				if (remaining % interval == 0 && local && target->getDrawable() &&
+					target->getShroudedStatus(local->getPlayerIndex()) == OBJECTSHROUD_CLEAR)
+				{
+					RGBColor color;
+					color.setFromInt(commander->getPlayerColor());
+					target->getDrawable()->saturateRGB(color, TheGlobalData->m_selectionFlashSaturationFactor);
+					target->getDrawable()->flashAsSelected(&color);
+					AudioEventRTS tick = TheAudio->getMiscAudio()->m_defectorTimerTickSound;
+					tick.setObjectID(target->getID());
+					TheAudio->addAudioEvent(&tick);
+				}
 			}
 		}
 	}
@@ -4781,6 +4860,16 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	}
 	if (operationSalvageOpeningEnabled())
 	{
+		marker = "MARKER:SalvageCapture";
+		xferCRC->xferAsciiString(&marker);
+		for (Object *target = m_objList; target; target = target->getNextObject())
+		{
+			if (!operationSalvageCaptureTarget(target))
+				continue;
+			UnsignedInt id = target->getID(), deadline = target->getDisabledUntil(DISABLED_SCRIPT_DISABLED);
+			xferCRC->xferUnsignedInt(&id);
+			xferCRC->xferUnsignedInt(&deadline);
+		}
 		marker = "MARKER:SalvageRevive";
 		xferCRC->xferAsciiString(&marker);
 		for (Object *hero = m_objList; hero; hero = hero->getNextObject())

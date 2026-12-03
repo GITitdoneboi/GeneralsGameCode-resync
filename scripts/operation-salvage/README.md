@@ -127,3 +127,33 @@ Use scripts/operation-salvage/launch-solo-preview.ps1 with isolated -Binary,
 starts a separate process, without modifying the installed game or sending
 synthetic inputs. The live user playtest loaded at frame zero with the camera
 centred on Burton at (280,260).
+
+## Phase 5: building-style salvage capture
+
+- Only an explicit target-object capture order starts a capture; walking past
+  equipment does nothing. The three heroes retain personal ownership and
+  remain outside the reclaimed vehicle. Normal transport boarding is a
+  separate action after capture.
+- The vehicle is neutral for 20 logic seconds (600 frames), matching the
+  standard infantry building capture preparation time in the installed
+  Zero Hour INIs. No text or numerical overlay is shown. The stock
+  building-capture cursor, commander-colour flash and ticking audio are used.
+- A new order, leaving the capture radius or a contest resets the deadline.
+  A new capture attempt draws eligible existing enemy units within 450
+  world units towards the equipment; no reinforcement is spawned.
+- The AI target order and capture deadline are stored by existing snapshot
+  state; the deadline is included explicitly in the scenario CRC.
+- Patrols follow the original level waypoints and mobilise nearby guards
+  on sightings. Downed personal heroes have an experimental ten-second
+  revival deadline; visual, combat and reconnect testing remains necessary.
+
+Reproduce the opening regression with -ExerciseSalvageMap -Players 3
+-AIPlayers 1 -Mode Export -ExportFrame 1100. The seven opening checks
+include exclusive heroes, rejected foreign selections, no proximity-only
+capture, full countdown, actual capture, and shared command access.
+
+Phase 5 regression: build/resume-lobby-tests/20261203-173953-Export-e890445d.
+All three clients observed 600 frames (start 151, deadline 751), passed
+all seven opening and six economy checks, and matched 301 continuation
+frames following checkpoint export at frame 1100. Alert behavior was
+observed by the user; interrupted capture and revive need dedicated tests.

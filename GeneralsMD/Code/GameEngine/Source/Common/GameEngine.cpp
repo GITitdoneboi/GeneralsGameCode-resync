@@ -3423,6 +3423,7 @@ static void privateSalvageOpeningProof()
     if(!privateSalvageFixtureEnabled() || !operationSalvageOpeningEnabled())return;
     static int step=0;
     static ObjectID builderID=INVALID_ID;
+    static UnsignedInt captureDeadline=0, captureStart=0;
     const unsigned frame=TheGameLogic->getFrame();
     const Player *local=ThePlayerList->getLocalPlayer();
     if(!local)return;
@@ -3478,9 +3479,31 @@ static void privateSalvageOpeningProof()
         }
         step=1;
     }
-    else if(step==1 && frame>=225)
+    else if(step==1 && frame>=140)
     {
         Object *builder=TheGameLogic->findObjectByID(builderID);
+        bool untouched=builder && builder->getControllingPlayer()==ThePlayerList->getNeutralPlayer() &&
+            !builder->getDisabledUntil(DISABLED_SCRIPT_DISABLED);
+        checkpointTrace(untouched?"SALVAGE_OPENING_NO_AUTO_CAPTURE_PASS":"SALVAGE_OPENING_NO_AUTO_CAPTURE_FAIL");
+        if(localSlot==0 && builder)
+        {
+            auto *enter=TheMessageStream->appendMessage(GameMessage::MSG_ENTER);
+            enter->appendObjectIDArgument(INVALID_ID);
+            enter->appendObjectIDArgument(builderID);
+        }
+        step=2;
+    }
+    else if(step==2 && frame>=141)
+    {
+        Object *builder=TheGameLogic->findObjectByID(builderID);
+        if(builder && builder->getControllingPlayer()==ThePlayerList->getNeutralPlayer())
+        {
+            const UnsignedInt deadline=builder->getDisabledUntil(DISABLED_SCRIPT_DISABLED);
+            if(deadline && deadline!=captureDeadline){captureDeadline=deadline;captureStart=frame;}
+            if(frame<950)return;
+        }
+        bool countdown=captureDeadline && frame >= captureDeadline-1 && captureDeadline-1-captureStart >= 20*LOGICFRAMES_PER_SECOND-1;
+        char timerTrace[128];snprintf(timerTrace,sizeof(timerTrace),"SALVAGE_OPENING_COUNTDOWN_%s elapsed=%u start=%u deadline=%u",countdown?"PASS":"FAIL",frame-captureStart,captureStart,captureDeadline);checkpointTrace(timerTrace);
         bool blocked=true;
         for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
             if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()))
@@ -3498,14 +3521,14 @@ static void privateSalvageOpeningProof()
             auto *m=TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
             m->appendBooleanArgument(TRUE);m->appendObjectIDArgument(builderID);
         }
-        step=2;
+        step=3;
     }
-    else if(step==2 && frame>=300)
+    else if(step==3 && frame>=1025)
     {
         Object *builder=TheGameLogic->findObjectByID(builderID);
         bool shared=builder && operationSalvageReservation(builder)==ThePlayerList->getPlayerFromSlotIndex(1);
         checkpointTrace(shared?"SALVAGE_OPENING_SHARED_PASS":"SALVAGE_OPENING_SHARED_FAIL");
-        step=3;
+        step=4;
     }
 }
 

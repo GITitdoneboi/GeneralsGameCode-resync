@@ -16,6 +16,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 if($ExerciseSalvageMap){$ExerciseSalvageOpening=$true}
+if($ExerciseSalvageOpening -and $ExportFrame -lt 1100){throw 'Timed Salvage opening fixture requires ExportFrame >=1100'}
 if(($ExerciseSalvage -or $ExerciseSalvageOpening) -and ($Mode -ne 'Export' -or $Players -ne 3 -or $AIPlayers -lt 1 -or $ExportFrame -lt 400)){throw 'Salvage fixture requires Export, 3 humans, at least 1 AI, ExportFrame >=400'}
 if($ExerciseReconnectReleaseGate -and !$ExerciseRejoinMenu){throw 'Release gate requires the menu fixture'}
 if($ExerciseReconnectReleaseGate -and $ExerciseRejoinMove){throw 'Release gate runs replacement with real profile variable; use existing movement fixture for synthetic movement proof'}
@@ -264,7 +265,7 @@ public static class ResumePickerNativeWindows {
       if($trace -notmatch ("SALVAGE_ECONOMY_"+$phase+"_PASS")){throw "Missing salvage economy phase $phase on peer $i : $run"}
      }
      if($ExerciseSalvageOpening){
-      foreach($phase in 'HEROES','PERSONAL_HEROES','FOREIGN_SELECTION','CAPTURE','SHARED'){
+      foreach($phase in 'HEROES','PERSONAL_HEROES','FOREIGN_SELECTION','NO_AUTO_CAPTURE','COUNTDOWN','CAPTURE','SHARED'){
        if($trace -notmatch ("SALVAGE_OPENING_"+$phase+"_PASS")){throw "Missing opening phase $phase on peer $i : $run"}
       }
      }else{
@@ -274,7 +275,7 @@ public static class ResumePickerNativeWindows {
      }
     }
     Write-Host 'SALVAGE_ECONOMY_PASS peers=3 phases=6'
-    if($ExerciseSalvageOpening){Write-Host 'SALVAGE_OPENING_PASS peers=3 phases=5'}
+    if($ExerciseSalvageOpening){Write-Host 'SALVAGE_OPENING_PASS peers=3 phases=7'}
     else{Write-Host 'SALVAGE_CONTROL_PASS peers=3 phases=6'}
    }
    if($Mode -eq 'LiveRebase'){

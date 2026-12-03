@@ -2450,20 +2450,15 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 #if RTS_ZEROHOUR
 	else if (draw && !TheInGameUI->isInForceAttackMode() && canSelectionReclaimVehicle(obj))
 	{
-		// Use the established synchronized move message. The simulation itself
-		// decides whether the hero is close enough and the salvage uncontested.
+		// The target-object command is synchronized, like normal unit entry.
+		// Salvage heroes interpret neutral equipment as a capture order.
 		if (type == DO_HINT)
 		{
 			GameMessage *hint = TheMessageStream->appendMessage(GameMessage::MSG_CAPTUREBUILDING_HINT);
 			hint->appendObjectIDArgument(obj->getID());
 			return GameMessage::MSG_CAPTUREBUILDING_HINT;
 		}
-		if (type == DO_COMMAND)
-		{
-			GameMessage *move = TheMessageStream->appendMessage(GameMessage::MSG_DO_MOVETO);
-			move->appendLocationArgument(*obj->getPosition());
-		}
-		return GameMessage::MSG_DO_MOVETO;
+		return createEnterMessage(draw, type);
 	}
 #endif
 	else if( draw && !TheInGameUI->isInForceAttackMode() &&
