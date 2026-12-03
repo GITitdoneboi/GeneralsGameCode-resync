@@ -266,13 +266,36 @@ public static class ResumePickerNativeWindows {
      Write-Host "REJOIN_WATCHERS_PASS count=$($Players-1)"
     }
     $last=$Players-1;$guest=$procs[$last];$oldPid=$guest.Id;$hostPid=$procs[0].Id
-    Stop-Process -Id $oldPid -Force;if(!$guest.WaitForExit(15000)){throw 'Original guest did not terminate'}
-    Write-Host "ORIGINAL_GUEST_CRASHED slot=$last pid=$oldPid original_host_pid=$hostPid"
+
     $env:GENERALS_RESYNC_TEST_REJOIN_HOST=$null
     $env:GENERALS_RESYNC_TEST_REJOIN_MATCH=$matchId
     $env:GENERALS_RESYNC_TEST_COMPAT_LOBBY=$null
     $env:GENERALS_RESYNC_TEST_GUI_PLAY=$null
     $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=$null
+    if($ExerciseAutoRejoin){
+     # A valid copied credential must not be able to replace a live original.
+     # Use a separate isolated profile, so no running profile is modified.
+     $dupDir="$run\duplicate-slot$last";New-Item -ItemType Directory $dupDir|Out-Null
+     Copy-Item "$run\slot$last\PrivateResume" "$dupDir\PrivateResume" -Recurse
+     Copy-Item "$run\slot$last\Options.ini" "$dupDir\Options.ini"
+     $env:GENERALS_RESYNC_TEST_USERDATA=$dupDir
+     $env:GENERALS_RESYNC_TEST_SLOT="$last"
+     $env:GENERALS_RESYNC_TEST_REJOIN_LOAD=$null
+     $dup=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
+     $procs+=$dup;$timer=[Diagnostics.Stopwatch]::StartNew()
+     $dupResult="$dupDir\private-rejoin-probe.txt"
+     while(!(Test-Path $dupResult)){
+      if($dup.HasExited -or $guest.HasExited -or $procs[0].HasExited -or $timer.Elapsed.TotalSeconds -gt 40){throw 'Live duplicate did not report'}
+      Start-Sleep -Milliseconds 200
+     }
+     if((Get-Content $dupResult -Raw).Trim() -ne "REJOIN_PROOF_REJECTED slot=$last" -or $guest.HasExited -or $procs[0].HasExited -or
+        (Get-Content $hostLog -Raw) -notmatch "REJOIN_SLOT_STILL_ACTIVE slot=$last" -or
+        (Get-Content $hostLog -Raw) -match 'REJOIN_SNAPSHOT_SENT'){throw 'Live duplicate not safely rejected'}
+     Stop-Process -Id $dup.Id -Force;$dup.WaitForExit(15000)|Out-Null
+     Write-Host "REJOIN_ACTIVE_SLOT_DUPLICATE_REJECTED slot=$last original_pid=$oldPid"
+    }
+    Stop-Process -Id $oldPid -Force;if(!$guest.WaitForExit(15000)){throw 'Original guest did not terminate'}
+    Write-Host "ORIGINAL_GUEST_CRASHED slot=$last pid=$oldPid original_host_pid=$hostPid"
     $env:GENERALS_RESYNC_TEST_USERDATA="$run\slot$last"
     $env:GENERALS_RESYNC_TEST_SLOT="$last"
     $resultFile="$run\slot$last\private-rejoin-probe.txt"
