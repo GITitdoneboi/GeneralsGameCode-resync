@@ -128,6 +128,14 @@ static GameWindow *checkboxLimitSuperweapons = nullptr;
 static GameWindow *comboBoxStartingCash = nullptr;
 static GameWindow *windowMap = nullptr;
 static GameWindow *checkboxResync = nullptr;
+static GameWindow *buttonCheckpoint=nullptr;
+static NameKeyType buttonCheckpointID=NAMEKEY_INVALID;
+#include "Common/GameState.h"
+#include <commdlg.h>
+#pragma comment(lib,"comdlg32.lib")
+extern HWND ApplicationHWnd;
+extern bool privateLanLobbyCheckpointSelected();
+extern bool privateLanLobbySelectCheckpoint(const char *path);
 #include "CameraHeightDropdown.h"
 static GameWindow *cameraHeightDropdown = nullptr;
 static NameKeyType cameraHeightDropdownID = NAMEKEY_INVALID;
@@ -146,10 +154,40 @@ extern bool privateLanLobbyHostRequiresOptIn();
 extern bool applyPrivateLanSessionCode(const char *code);
 extern void privateLanLobbyCompatibilityReset();
 
+static void updateCheckpointControl(){
+    if(!buttonCheckpoint || !TheLAN)return;
+    const bool host=TheLAN->AmIHost();
+    buttonCheckpoint->winHide(!host);
+    buttonCheckpoint->winEnable(host && privateLanLobbyOptedIn());
+    buttonCheckpoint->winSetText(UnicodeString(privateLanLobbyCheckpointSelected()?L"Clear checkpoint":L"Select checkpoint..."));
+}
+static void createCheckpointControl(){
+    if(!buttonStart || !buttonBack || !parentLanGameOptions || !TheLAN->AmIHost())return;
+    GameWindow *parent=buttonStart->winGetParent();
+    if(!parent || parent!=buttonBack->winGetParent())return;
+    Int x,y,w,h,bx,by,bw,bh;buttonStart->winGetPosition(&x,&y);buttonStart->winGetSize(&w,&h);
+    buttonBack->winGetPosition(&bx,&by);buttonBack->winGetSize(&bw,&bh);
+    const Int gap=max(4,w/15),available=bx-x-w-gap*2;
+    if(available<80 || abs(by-y)>h/2)return;
+    const Int width=min(available,w+gap*2),left=x+w+gap+(available-width)/2;
+    buttonCheckpointID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateCheckpointSelect");
+    buttonCheckpoint=TheWindowManager->winGetWindowFromId(parentLanGameOptions,buttonCheckpointID);
+    if(!buttonCheckpoint){
+        buttonCheckpoint=TheWindowManager->gogoGadgetPushButton(parent,
+            WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,left,y,width,h,
+            buttonStart->winGetInstanceData(),buttonStart->winGetFont(),FALSE);
+        if(buttonCheckpoint){
+            buttonCheckpoint->winSetWindowId(buttonCheckpointID);
+            buttonCheckpoint->winSetOwner(parentLanGameOptions);
+            buttonCheckpoint->winSetTooltip(UnicodeString(L"Resume an exported private match. Original players, map and settings must match. Save and metadata transfer automatically."));
+        }
+    }
+    updateCheckpointControl();
+}
 static void updateResyncControls()
 {
     if(!checkboxResync)return;
-    resyncEnabled=privateLanLobbyOptedIn();
+    resyncEnabled=privateLanLobbyOptedIn();updateCheckpointControl();
     if(GadgetCheckBoxIsChecked(checkboxResync)!=resyncEnabled)
     {
         // GadgetCheckBoxSetChecked sends GBM_SELECTED synchronously.
@@ -309,6 +347,34 @@ static void toggleResyncControls()
         TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
     }
     lanUpdateSlotList();
+}
+static void selectCheckpointControl(){
+    if(!buttonCheckpoint || !TheLAN || !TheLAN->AmIHost() || !privateLanLobbyOptedIn())return;
+    char path[32760]={};
+    bool selected=privateLanLobbyCheckpointSelected();
+    if(!selected){
+        bool fixture=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0) &&
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) &&
+            GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PICK_CHECKPOINT",path,sizeof(path));
+        if(!fixture){
+            OPENFILENAMEA dialog={};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=ApplicationHWnd;
+            dialog.lpstrFilter="Private match checkpoint (*.sav)\0*.sav\0All files\0*.*\0\0";
+            dialog.lpstrFile=path;dialog.nMaxFile=sizeof(path);dialog.lpstrTitle="Select private match checkpoint";
+            const AsciiString directory=TheGameState->getSaveDirectory();dialog.lpstrInitialDir=directory.str();
+            dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER|OFN_HIDEREADONLY;
+            if(!GetOpenFileNameA(&dialog))return;
+        }
+    }
+    if(!privateLanLobbySelectCheckpoint(selected?nullptr:path)){
+        if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PICK_CHECKPOINT",nullptr,0))
+            MessageBoxOk(UnicodeString(L"Match checkpoint"),UnicodeString(L"Choose a .sav with its matching .sav.txt metadata file."),nullptr);
+        return;
+    }
+    if(TheLAN->GetMyGame()){
+        TheLAN->GetMyGame()->resetAccepted();
+        TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+    }
+    updateCheckpointControl();lanUpdateSlotList();
 }
 static bool commitResyncControls()
 {
@@ -1013,7 +1079,7 @@ void InitLanGameGadgets()
 
 void DeinitLanGameGadgets()
 {
-    checkboxResync=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;
+    checkboxResync=nullptr;buttonCheckpoint=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;
     superweaponDropdown=nullptr;updatingSuperweaponDropdown=false;
     cameraHeightDropdown=nullptr;updatingCameraHeightDropdown=false;
 	parentLanGameOptions = nullptr;
@@ -1066,7 +1132,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	InitLanGameGadgets();
     createResyncControls();
     createSuperweaponDropdown();
-    createCameraHeightDropdown();
+    createCameraHeightDropdown();createCheckpointControl();
 	EnableSlotListUpdates(TRUE);
 	Int start = 0;
 
@@ -1541,7 +1607,8 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 						TheLAN->RequestPlayerChat(txtInput);
 					}
 				}
-				else if ( controlID == buttonSelectMapID )
+				else if(controlID==buttonCheckpointID){selectCheckpointControl();return MSG_HANDLED;}
+                else if ( controlID == buttonSelectMapID )
 				{
 					//buttonBack->winEnable( false );
 

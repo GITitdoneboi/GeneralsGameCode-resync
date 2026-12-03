@@ -430,3 +430,38 @@ The initial three-peer GUI source export and delayed resume passed, with
 55 distinct simulation signatures and 301 exact source-equivalent samples.
 WrongIdentity and MissingReceipt blocked Start.
 WrongProof also blocked Start on the host even after the substituted guest receipt was locally edited to match the wrong key.
+
+### Lobby picker and authenticated automatic checkpoint transfer (v7)
+
+In a trusted re-sync LAN lobby, host can select a .sav with its matching
+.sav.txt sidecar using the new Select checkpoint button. A second click
+clears it. Selection or clearing rotates the lobby consent epoch and
+resets acceptance; the host must set the original map, roster and game
+options before starting. The selected path remains local. All original
+players must opt in and accept again.
+
+The host hashes both files and starts a bounded background TCP listener on
+the actual LAN IPv4 endpoint. The signed offer binds a fresh preflight
+nonce, original match identity, lengths, SHA-256 hashes and the temporary
+port. A guest checks the original host signature and local receipt, then
+signs a fresh TCP challenge with its original slot key before the host
+sends bytes. Guests independently hash both bounded files before an
+atomic local write in PrivateResume. The host cannot start until all
+guests validate the files and manifest; the load-and-ready barrier still
+runs before simulation. Selection and transfer cancel on abandoned lobby
+or changed verified roster. This is authenticated but NOT encrypted LAN
+traffic; it is not intended for untrusted networks.
+
+QA Picker selected through the real graphical button callback with a
+fixture-supplied file path (the native OS dialog itself was bypassed).
+Only the host had the original save before preflight. Both guests
+received byte-identical save and metadata, and all 301 restored samples
+matched the original movement source including 74 distinct signatures.
+TransferWrongIdentity, TransferWrongProof (locally forged receipt), and
+TransferCorrupt each blocked starting. Neither the rejected guest nor
+corrupt transfer was published as a received checkpoint. Existing v6
+sidecars do not pass a different executable/protocol manifest.
+
+Restoration is now entered by the authenticated resume generation, not
+by guest test file environment variables; production continuation does
+not run the expensive per-frame QA CRC probe.

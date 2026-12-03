@@ -19,6 +19,9 @@
 #include <map>
 #include <string>
 #include <vector>
+#include <memory>
+#include <atomic>
+#include <thread>
 
 extern bool generatePrivateLanSessionCode(char code[33]);
 extern bool applyPrivateLanSessionCode(const char *code);
@@ -28,9 +31,9 @@ using CompatDigest=std::array<unsigned char,32>;
 using CompatManifest=std::map<std::string,CompatDigest>;
 struct CompatSource { std::string label, local; };
 using CompatSources=std::map<std::string,CompatSource>;
-constexpr unsigned COMPAT_VERSION=6, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
+constexpr unsigned COMPAT_VERSION=7, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
 constexpr unsigned COMPAT_ROOT=1, COMPAT_ROOT_REPLY=2, COMPAT_CHUNKS=3, COMPAT_CHUNK_REPLY=4, COMPAT_ERROR=5;
-constexpr unsigned COMPAT_KEY_REQUEST=6, COMPAT_KEY_RESPONSE=7, COMPAT_START=8, COMPAT_KEY_CHALLENGE=9, COMPAT_START_MAGIC=0x4c414e32u;
+constexpr unsigned COMPAT_KEY_REQUEST=6, COMPAT_KEY_RESPONSE=7, COMPAT_START=8, COMPAT_KEY_CHALLENGE=9, COMPAT_CHECKPOINT_OFFER=10, COMPAT_START_MAGIC=0x4c414e32u;
 #pragma pack(push,1)
 struct CompatWire {
     unsigned version,kind,offset,total,count;
@@ -163,7 +166,8 @@ struct CompatMatchBinding {
     CompatDigest resumeSave={},resumeMeta={};
     IdentityReceipt identity;bool identityBound=false;
 };
-static CompatMatchBinding activeMatchBinding;
+#include "PrivateLanCheckpointTransfer.inc"
+static CompatMatchBinding activeMatchBinding;static unsigned privateResumeGeneration=0;
 static std::string compatDigestHex(const CompatDigest &digest) {
     static const char hex[]="0123456789abcdef";
     std::string result;result.reserve(64);
@@ -213,11 +217,13 @@ static bool compatResumeReject(const char *reason) {
 // identity proofs are not yet implemented. Never load a save from preflight.
 static bool compatAddResumeSelection(CompatManifest &m,CompatSources &sources,CompatMatchBinding &binding) {
     char path[32768]={};
-    const DWORD length=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",path,sizeof(path));
+    const std::string selected=!checkpointSelectedPath.empty()?checkpointSelectedPath:checkpointReceivedPath;
+    const DWORD length=selected.empty()?GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",path,sizeof(path)):(DWORD)selected.size();
+    if(!selected.empty() && length<sizeof(path))memcpy(path,selected.c_str(),length+1);
     if(!length)return true;
     binding.resume=true;
-    if(length>=sizeof(path) || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0) ||
-        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0))
+    if(length>=sizeof(path) || (selected.empty() && (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0) ||
+        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0))))
         return compatResumeReject("invalid isolated test selection");
     const std::string metaPath=std::string(path)+".txt";
     FILE *file=fopen(metaPath.c_str(),"rb");
@@ -265,8 +271,8 @@ static bool compatAddResumeSelection(CompatManifest &m,CompatSources &sources,Co
             return compatResumeReject("original host identity roster invalid");
     }
     binding.identityBound=true;
-    binding.resumeStart=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_START",nullptr,0) &&
-        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_PLAY",nullptr,0);
+    binding.resumeStart=!selected.empty() || (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_START",nullptr,0) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_PLAY",nullptr,0));
     binding.resumePath=compatFullPath(path);binding.seed=seed;
     const unsigned state[6]={frame,crc,rng,counter,roster,bytes};
     memcpy(binding.resumeState,state,sizeof(state));binding.resumeSave=save;binding.resumeMeta=meta;
@@ -498,7 +504,7 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
            from!=lobbySession.hostIP||w.offset||w.total||w.count)return;
         unsigned char empty[16]={};if(!memcmp(w.nonce,empty,16))return;
         if(memcmp(w.nonce,lobbySession.challenge,16)){
-            memcpy(lobbySession.challenge,w.nonce,16);
+            checkpointCancelTransfer();memcpy(lobbySession.challenge,w.nonce,16);
             memset(lobbySession.key,0,33);compatGuest=CompatGuest();
             lobbySession.lastRequest=0;lobbySession.requested=false;
         }
@@ -544,6 +550,16 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
         lobbySession.requested=false;return;
     }
     if(!compatToken(token)||!compatVerify(w,token))return;
+    if(w.kind==COMPAT_CHECKPOINT_OFFER){
+        if(TheLAN->AmIHost() || from!=lobbySession.hostIP || !lobbySession.acceptedIntent ||
+            w.count!=CHECKPOINT_OFFER_BYTES || (!lobbySession.preset && memcmp(w.nonce,lobbySession.challenge,16)))return;
+        const int localSlot=game->getLocalSlotNum();
+        if(localSlot<=0 || !checkpointStartGuestTransfer(w.data,w.nonce,(unsigned)localSlot,lobbySession.localIP,from)){
+            CompatWire reply={};reply.kind=COMPAT_ERROR;memcpy(reply.nonce,w.nonce,16);compatSend(reply,from,token,send);
+            compatLog("RESUME_TRANSFER_REJECTED original receipt, key or host proof invalid");
+        }
+        return;
+    }
     if(TheLAN->AmIHost()){
         if(compatHost.status!=1||!compatRosterValid()||memcmp(w.nonce,compatHost.nonce,16))return;
         for(int i=1;i<MAX_SLOTS;++i){
@@ -575,6 +591,19 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
         }
     }else if(from==game->getIP(0)){
         if(w.kind==COMPAT_ROOT){
+            if(w.offset==1){
+                if(!checkpointGuestTransfer || memcmp(checkpointGuestTransfer->attempt.data(),w.nonce,16))return;
+                const int status=checkpointGuestTransfer->status.load();
+                if(status<0){
+                    CompatWire reply={};reply.kind=COMPAT_ERROR;memcpy(reply.nonce,w.nonce,16);compatSend(reply,from,token,send);
+                    compatLog("RESUME_TRANSFER_REJECTED file transfer or digest failed");return;
+                }
+                if(!status)return;
+                if(checkpointReceivedPath.empty()){
+                    checkpointReceivedPath=checkpointGuestTransfer->path;
+                    compatLog("RESUME_TRANSFER_RECEIVED");
+                }
+            }else if(w.offset || !checkpointReceivedPath.empty())return;
             IdentityPublic hostPub={};CompatDigest hostIdentity={};
             if(w.count!=IDENTITY_PROOF_BYTES || !identityCheckProof(COMPAT_ROOT,0,w.nonce,w.data,hostPub,hostIdentity))return;
             if(compatGuest.game!=game||compatGuest.hostIP!=from||compatGuest.map!=game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)){
@@ -607,18 +636,18 @@ template<class Send> static void compatReceive(const LANMessage &msg,unsigned fr
 }
 template<class Send> static void compatTick(Send send) {
     if(!TheLAN||!TheLAN->GetMyGame()||TheLAN->GetMyGame()->isGameInProgress()){
-        if(compatHost.status)compatHost=CompatHost();if(compatGuest.game)compatGuest=CompatGuest();
+        if(compatHost.status)compatHost=CompatHost();if(compatGuest.game)compatGuest=CompatGuest();checkpointResetSelection();
         lobbySession=LobbySession();return;
     }
     if(compatHost.status!=1)return;
     if(GetTickCount()-compatHost.lastSend<200)return;
     compatHost.lastSend=GetTickCount();
-    if(!compatRosterValid()){compatHost.status=3;compatReport(UnicodeString(L"Compatibility check cancelled: lobby, map or re-sync setting changed."));return;}
+    if(!compatRosterValid()){checkpointCancelTransfer();compatHost.status=3;compatReport(UnicodeString(L"Compatibility check cancelled: lobby, map or re-sync setting changed."));return;}
     bool pending=false,failed=false;
     for(int i=1;i<MAX_SLOTS;++i){
         auto &p=compatHost.peers[i];if(!p.ip)continue;
         if(p.status<2){
-            if(GetTickCount()-compatHost.started>(p.status==0?30000:90000)){p.status=4;compatSlotReport(i,"no verified response: enable re-sync, check patch and connection");failed=true;continue;}
+            if(GetTickCount()-compatHost.started>(checkpointHostTransfer?180000u:(p.status==0?30000u:90000u))){p.status=4;compatSlotReport(i,"no verified response: enable re-sync, check patch and connection");failed=true;continue;}
             pending=true;CompatWire w={};memcpy(w.nonce,compatHost.nonce,16);
             if(p.status==0){
                 if(!lobbySession.preset){
@@ -626,6 +655,11 @@ template<class Send> static void compatTick(Send send) {
                     memcpy(c.nonce,compatHost.nonce,16);
                     LANMessage out={};out.messageType=LANMessage::MSG_PRIVATE_COMPAT;
                     memcpy(out.GameOptions.options,&c,sizeof(c));send(out,p.ip);
+                }
+                if(checkpointHostTransfer){
+                    CompatWire offer={};offer.kind=COMPAT_CHECKPOINT_OFFER;offer.count=CHECKPOINT_OFFER_BYTES;
+                    memcpy(offer.nonce,compatHost.nonce,16);memcpy(offer.data,checkpointHostTransfer->wire,CHECKPOINT_OFFER_BYTES);
+                    compatSend(offer,p.ip,compatHost.token,send);w.offset=1;
                 }
                 w.kind=COMPAT_ROOT;w.count=IDENTITY_PROOF_BYTES;memcpy(w.data,compatHost.identityProof,IDENTITY_PROOF_BYTES);
             }else{
@@ -636,7 +670,7 @@ template<class Send> static void compatTick(Send send) {
         }else if(p.status!=2)failed=true;
     }
     if(!pending){
-        compatHost.status=failed?3:2;compatHost.completed=GetTickCount();
+        compatHost.status=failed?3:2;compatHost.completed=GetTickCount();if(checkpointHostTransfer){checkpointHostTransfer->cancelled=true;checkpointHostTransfer.reset();}
         compatReport(UnicodeString(failed?L"Compatibility failed. Resolve the reported differences and try Start again.":L"All players compatible. Press Start again to begin."));
     }
 }
@@ -650,7 +684,7 @@ bool privateLanLobbyBegin() {
     const bool testPreset=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0) &&
         !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY",nullptr,0) &&
         GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",preset,33)==32 && validLobbyKey(preset);
-    lobbySession=LobbySession();compatHost=CompatHost();compatGuest=CompatGuest();
+    lobbySession=LobbySession();compatHost=CompatHost();compatGuest=CompatGuest();checkpointResetSelection();
     auto game=TheLAN?TheLAN->GetMyGame():nullptr;
     if(!game||game->isGameInProgress())return false;
     activeMatchBinding=CompatMatchBinding();
@@ -688,7 +722,7 @@ static void privateLanLobbyReadRequirement(const LANMessage &msg,unsigned from){
     privateLanLobbyBegin();
     if(!lobbyMatches())return;
     const unsigned epoch=msg.GameOptions.privateRecoveryEpoch;
-    if(epoch==lobbySession.hostRecoveryEpoch)return;
+    if(epoch==lobbySession.hostRecoveryEpoch)return;checkpointCancelTransfer();
     lobbySession.hostRecoveryEpoch=epoch;
     // Host reset acceptance when changing its requirement. A guest must be able
     // to change consent and accept again, even if the prior click was in flight.
@@ -722,12 +756,12 @@ bool privateLanLobbySetOptIn(bool enabled) {
     memset(lobbySession.key,0,33);memset(lobbySession.nonce,0,16);memset(lobbySession.challenge,0,16);
     lobbySession.acceptedIntent=false;
     lobbySession.requested=false;lobbySession.lastRequest=0;lobbySession.preset=false;
-    lobbySession.enabled=false;
+    lobbySession.enabled=false;checkpointCancelTransfer();
     if(enabled){
         if(!compatEndpoint(lobbySession.localIP)||!compatEndpoint(lobbySession.hostIP))return false;
         lobbySession.enabled=true;compatLog("AUTO_KEY_OPT_IN");
     }
-    if(TheLAN->AmIHost())lobbySession.hostRecoveryEpoch=newEpoch;
+    if(TheLAN->AmIHost()){lobbySession.hostRecoveryEpoch=newEpoch;if(!enabled)checkpointResetSelection();}
     return true;
 }
 
@@ -738,6 +772,24 @@ void privateLanLobbyRecordAccept(){
     }
 }
 
+bool privateLanLobbyCheckpointSelected(){return !checkpointSelectedPath.empty();}
+bool privateLanLobbySelectCheckpoint(const char *path){
+    if(!lobbyMatches() || !TheLAN->AmIHost() || !lobbySession.enabled)return false;
+    std::string selection;
+    if(path && *path){
+        selection=compatFullPath(path);
+        if(selection.size()<4 || selection.size()>=32760 || _stricmp(selection.c_str()+selection.size()-4,".sav"))return false;
+        DWORD save=GetFileAttributesA(selection.c_str()),meta=GetFileAttributesA((selection+".txt").c_str());
+        if(save==INVALID_FILE_ATTRIBUTES || meta==INVALID_FILE_ATTRIBUTES || (save&FILE_ATTRIBUTE_DIRECTORY) || (meta&FILE_ATTRIBUTE_DIRECTORY))return false;
+    }
+    unsigned epoch=0;
+    if(!privateNewLobbyEpoch(epoch))return false;
+    checkpointCancelTransfer();checkpointSelectedPath=selection;compatHost=CompatHost();compatGuest=CompatGuest();
+    lobbySession.hostRecoveryEpoch=epoch;memset(lobbySession.key,0,sizeof(lobbySession.key));
+    compatReport(UnicodeString(selection.empty()?L"Checkpoint selection cleared. Accept again.":L"Host selected a checkpoint. Set the original map, roster and settings; Accept again."));
+    compatLog(selection.empty()?"RESUME_PICKER_CLEARED":"RESUME_PICKER_SELECTED");
+    return true;
+}
 // First Start initiates verification; second Start begins the verified match.
 bool privateLanLobbyStartCheck() {
     if(lobbySession.enabled && !lobbyMatches())return false;
@@ -750,7 +802,7 @@ bool privateLanLobbyStartCheck() {
         if(compatHost.binding.resume && !compatHost.binding.resumeStart){compatReport(UnicodeString(L"Checkpoint verified; resume start is not enabled in this test build."));return false;}
         return true;
     }
-    if(compatHost.status==1 && compatRosterValid())return false;
+    if(compatHost.status==1 && compatRosterValid())return false;checkpointCancelTransfer();
     compatHost=CompatHost();
     if(!TheLAN||!TheLAN->AmIHost()||!TheLAN->GetMyGame())return false;
     // Rotate on every new preflight, including a roster/map change or retry.
@@ -780,6 +832,15 @@ bool privateLanLobbyStartCheck() {
        !identityMakeProof(COMPAT_ROOT,0,compatHost.nonce,compatHost.root,compatHost.identityProof,compatHost.hostIdentity) ||
        (compatHost.binding.resume && (!compatHost.binding.identityBound || compatHost.binding.identity.host!=compatHost.hostIdentity))){
         compatHost.status=3;compatReport(UnicodeString(L"Compatibility check failed: host could not hash game files or map."));return false;
+    }
+    const bool transfer=compatHost.binding.resume && (!checkpointSelectedPath.empty() || (GetEnvironmentVariableA("GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT",nullptr,0) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0)));
+    if(transfer){
+        unsigned ips[MAX_SLOTS]={};for(int i=1;i<MAX_SLOTS;++i)ips[i]=compatHost.peers[i].ip;
+        if(!checkpointStartHostTransfer(compatHost.binding,compatHost.nonce,lobbySession.localIP,ips)){
+            compatHost.status=3;compatReport(UnicodeString(L"Checkpoint transfer could not start."));return false;
+        }
+        compatLog("RESUME_TRANSFER_OFFERED");
     }
     char line[128];snprintf(line,sizeof(line),"HOST_MANIFEST files=%u bytes=%u",(unsigned)compatHost.manifest.size(),(unsigned)compatHost.body.size());compatLog(line);
     compatHost.status=1;compatHost.started=GetTickCount();return false;
@@ -840,7 +901,7 @@ bool privateLanPrepareStartMessage(LANMessage &msg) {
     CompatWire w={};w.version=COMPAT_VERSION;w.kind=COMPAT_START;w.offset=COMPAT_START_MAGIC;
     memcpy(w.nonce,compatHost.nonce,16);w.count=32;memcpy(w.data,compatHost.root.data(),32);
     if(!identityCommitHost(w,compatHost.binding)||!compatSign(w,token)||!applyPrivateLanSessionCode(token))return false;
-    activeMatchBinding=compatHost.binding;
+    activeMatchBinding=compatHost.binding;if(activeMatchBinding.resumeStart && ++privateResumeGeneration==0)++privateResumeGeneration;
     if(activeMatchBinding.resume)compatHost.game->setSeed(activeMatchBinding.seed);
     else activeMatchBinding.seed=compatHost.game->getSeed();
     memcpy(msg.GameOptions.options,&w,sizeof(w));compatLog("AUTO_KEY_START_COMMITTED");return true;
@@ -848,7 +909,7 @@ bool privateLanPrepareStartMessage(LANMessage &msg) {
 bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
     CompatWire w={};memcpy(&w,msg.GameOptions.options,sizeof(w));
     activeMatchBinding=CompatMatchBinding();
-    if(w.kind!=COMPAT_START||w.offset!=COMPAT_START_MAGIC)return !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",nullptr,0) && applyPrivateLanSessionCode(nullptr);
+    if(w.kind!=COMPAT_START||w.offset!=COMPAT_START_MAGIC)return !privateLanLobbyHostRequiresOptIn() && checkpointReceivedPath.empty() && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",nullptr,0) && applyPrivateLanSessionCode(nullptr);
     CompatDigest setup={};unsigned roster=0;
     char token[33]={};
     if(w.version!=COMPAT_VERSION||!compatEndpoint(from)||(!lobbySession.preset&&!lobbySession.acceptedIntent)||
@@ -863,7 +924,7 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
             UnicodeString(L"Re-sync start rejected: lobby verification or session key missing."),LANAPIInterface::LANCHAT_SYSTEM);
         return false;
     }
-    activeMatchBinding=compatGuest.binding;
+    activeMatchBinding=compatGuest.binding;if(activeMatchBinding.resumeStart && ++privateResumeGeneration==0)++privateResumeGeneration;
     if(activeMatchBinding.resume)compatGuest.game->setSeed(activeMatchBinding.seed);
     else activeMatchBinding.seed=compatGuest.game->getSeed();
     compatLog("AUTO_KEY_START_AUTHENTICATED");return true;
@@ -875,13 +936,16 @@ bool privateLanGetCheckpointBinding(unsigned roster,char rules[65],char setup[65
     memcpy(match,identityHex(activeMatchBinding.identity.match.data(),16).c_str(),33);
     memcpy(identity,compatDigestHex(activeMatchBinding.identity.roster).c_str(),65);return true;
 }
+unsigned privateLanResumeGeneration(){
+    return activeMatchBinding.valid && activeMatchBinding.resume && activeMatchBinding.resumeStart && activeMatchBinding.identityBound ? privateResumeGeneration : 0;
+}
 bool privateLanGetResumeSelection(std::string &path,unsigned state[6],unsigned digest[8],unsigned sidecar[8]) {
     if(!activeMatchBinding.valid || !activeMatchBinding.resume || !activeMatchBinding.resumeStart)return false;
     path=activeMatchBinding.resumePath;memcpy(state,activeMatchBinding.resumeState,24);
     memcpy(digest,activeMatchBinding.resumeSave.data(),32);memcpy(sidecar,activeMatchBinding.resumeMeta.data(),32);return true;
 }
 int privateLanLobbyCompatibilityStatus(){return compatHost.status;}
-void privateLanLobbyCompatibilityReset(){compatHost=CompatHost();compatGuest=CompatGuest();lobbySession=LobbySession();activeMatchBinding=CompatMatchBinding();}
+void privateLanLobbyCompatibilityReset(){checkpointResetSelection();compatHost=CompatHost();compatGuest=CompatGuest();lobbySession=LobbySession();activeMatchBinding=CompatMatchBinding();}
 
 void privateLanLogLobbyReport(const UnicodeString &message,UnsignedInt senderIP) {
     if(!TheLAN || TheLAN->AmIHost() || !TheLAN->GetMyGame() || senderIP!=TheLAN->GetMyGame()->getIP(0))return;

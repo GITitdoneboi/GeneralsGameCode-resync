@@ -2978,6 +2978,7 @@ static void privateExportCheckpointAtBoundary()
 
 extern bool privateLanFreshResumeNetwork(UnsignedInt frame);
 
+extern unsigned privateLanResumeGeneration();
 extern bool privateLanGetResumeSelection(std::string &path,unsigned state[6],unsigned digest[8],unsigned sidecar[8]);
 
 // The resume handshake uses a separate, domain-separated protocol over the
@@ -3112,9 +3113,10 @@ static bool privateFreshResumeProbe()
     const bool synthetic=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) &&
         GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LAN",nullptr,0) &&
         GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RESUME_FILE",nullptr,0);
-    const bool lobby=privateGuiLiveTrial() &&
-        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_START",nullptr,0) &&
-        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",nullptr,0);
+    static unsigned generation=0;
+    const unsigned active=privateLanResumeGeneration();
+    const bool lobby=active!=0;
+    if(active!=generation){generation=active;restored=false;failed=false;first=last=0;}
     if(failed || (!synthetic && !lobby) || !privateDiagnosticsMatch())return false;
     AsciiString resultPath=TheGlobalData->getPath_UserData();resultPath.concat("private-fresh-resume.txt");
     AsciiString framesPath=TheGlobalData->getPath_UserData();framesPath.concat("private-fresh-resume-frames.txt");
@@ -3201,7 +3203,7 @@ static bool privateFreshResumeProbe()
         restored=true;first=frame;last=0;resetPrivateCRCSamples(frame);
     }
     const UnsignedInt frame=TheGameLogic->getFrame();
-    if(frame>=first && frame<=first+300 && frame!=last){
+    if((synthetic || privateGuiLiveTrial()) && frame>=first && frame<=first+300 && frame!=last){
         if(frame==first || frame==first+1)checkpointCRC(frame==first?"fresh-resume-first":"fresh-resume-next");
         if(FILE *out=fopen(framesPath.str(),"a")){
             fprintf(out,"%u %08X %08X %u\n",frame,TheGameLogic->getCRC(CRC_RECALC),
@@ -4435,6 +4437,14 @@ static void runPrivateLanGuiSmoke()
                     game->setMapCRC(it->second.m_CRC);
                     game->setMapSize(it->second.m_filesize);
                     game->resetStartSpots();
+                }
+                if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PICK_CHECKPOINT",nullptr,0)){
+                    GameWindow *pick=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateCheckpointSelect"));
+                    if(!pick || !pick->winGetEnabled()){testWrite("gui-live-setup-error.txt","CHECKPOINT_PICKER_MISSING");stage=7;return;}
+                    TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)pick,pick->winGetWindowId());
+                    extern bool privateLanLobbyCheckpointSelected();
+                    if(!privateLanLobbyCheckpointSelected()){testWrite("gui-live-setup-error.txt","CHECKPOINT_PICKER_FAILED");stage=7;return;}
+                    testWrite("gui-checkpoint-picker.txt","PICKER_SELECTED");
                 }
                 TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
                 testWrite("compat-lobby-ready.txt","HOST_READY");

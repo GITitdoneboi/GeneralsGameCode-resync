@@ -2,7 +2,7 @@
 param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
- [ValidateSet('Export','Verify','MissingGuest','TamperedGuest','MetadataConflict','WrongRoster','WrongSetup','Resume','DelayedResume','FailedLoad','MixedMode','WrongIdentity','MissingReceipt','WrongProof')][string]$Mode='Export',
+ [ValidateSet('Export','Verify','MissingGuest','TamperedGuest','MetadataConflict','WrongRoster','WrongSetup','Resume','DelayedResume','FailedLoad','MixedMode','WrongIdentity','MissingReceipt','WrongProof','Transfer','TransferWrongIdentity','TransferWrongProof','TransferCorrupt','Picker')][string]$Mode='Export',
  [string]$Checkpoint,
  [ValidateRange(2,8)][int]$Players=3,
  [ValidateRange(60,300)][int]$TimeoutSeconds=120,
@@ -22,7 +22,7 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
+$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
@@ -35,7 +35,10 @@ try {
  $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=if($Mode -eq 'Export'){'90'}else{$null}
  $env:GENERALS_RESYNC_PRIVATE_PORT=[string](Get-Random -Minimum 20000 -Maximum 50000)
  if($ExerciseMove){$env:GENERALS_RESYNC_TEST_JOURNAL="1";$env:GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME="90";$env:GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME="160"}
- $restore=$Mode -in 'Resume','DelayedResume','FailedLoad','MixedMode'
+ $transfer=$Mode -in 'Transfer','TransferWrongIdentity','TransferWrongProof','TransferCorrupt','Picker'
+ $restore=$transfer -or $Mode -in 'Resume','DelayedResume','FailedLoad','MixedMode'
+ $env:GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT=if($transfer){'1'}else{$null}
+ $env:GENERALS_RESYNC_TEST_TRANSFER_CORRUPT=if($Mode -eq 'TransferCorrupt'){'1'}else{$null}
  Write-Host "RESUME_LOBBY_RUN mode=$Mode peers=$Players logs=$run"
  for($i=0;$i -lt $Players;$i++){
   $dir=Join-Path $run "slot$i"
@@ -44,11 +47,11 @@ try {
    $sourceRun=Split-Path (Split-Path (Split-Path $Checkpoint -Parent) -Parent) -Parent
    $sourceIdentity=Join-Path $sourceRun "slot$i\PrivateResume"
    Copy-Item -LiteralPath $sourceIdentity -Destination (Join-Path $dir 'PrivateResume') -Recurse
-   if($i -eq $Players-1 -and $Mode -in 'WrongIdentity','WrongProof'){
+   if($i -eq $Players-1 -and $Mode -in 'WrongIdentity','WrongProof','TransferWrongIdentity','TransferWrongProof'){
     $other=Join-Path $sourceRun 'slot1\PrivateResume'
     if($Players -lt 3){throw 'WrongIdentity/WrongProof requires 3 players'}
     Copy-Item -LiteralPath (Join-Path $other 'identity.dpapi') -Destination (Join-Path $dir 'PrivateResume\identity.dpapi') -Force
-    if($Mode -eq 'WrongProof'){
+    if($Mode -in 'WrongProof','TransferWrongProof'){
      # Copy slot 1 fingerprint into slot 2's receipt so local validation passes;
      # the host's original roster must still reject this substituted proof.
      $receipt=Get-ChildItem (Join-Path $dir 'PrivateResume') -Filter 'match-*.bin'|Select-Object -First 1
@@ -71,10 +74,11 @@ try {
   $env:GENERALS_RESYNC_TEST_SLOT="$i"
   $env:GENERALS_RESYNC_TEST_PEER_ROLE=if($i -eq 0){'host'}else{'client'}
   $env:GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE=$null
-  $env:GENERALS_RESYNC_TEST_LOBBY_RESUME_START=if($restore -and !($Mode -eq 'MixedMode' -and $i -eq $Players-1)){'1'}else{$null}
+  $env:GENERALS_RESYNC_TEST_PICK_CHECKPOINT=$null
+  $env:GENERALS_RESYNC_TEST_LOBBY_RESUME_START=if($restore -and $Mode -ne 'Picker' -and !($Mode -eq 'MixedMode' -and $i -eq $Players-1)){'1'}else{$null}
   $env:GENERALS_RESYNC_TEST_RESUME_DELAY_MS=if($Mode -in 'DelayedResume','FailedLoad' -and $i -eq $Players-1){'5000'}else{$null}
   $env:GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD=if($Mode -eq 'FailedLoad' -and $i -eq $Players-1){'1'}else{$null}
-  if($Mode -ne 'Export' -and !($Mode -eq 'MissingGuest' -and $i -eq $Players-1)){
+  if($Mode -ne 'Export' -and (!$transfer -or $i -eq 0) -and !($Mode -eq 'MissingGuest' -and $i -eq $Players-1)){
    $local=Join-Path $dir "selected-$i.sav"
    Copy-Item -LiteralPath $Checkpoint $local
    Copy-Item -LiteralPath ($Checkpoint+'.txt') ($local+'.txt')
@@ -88,7 +92,7 @@ try {
      [IO.File]::WriteAllText($local+'.txt',$meta,(New-Object Text.UTF8Encoding($false)))
     }
    }
-   $env:GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE=$local
+   if($Mode -eq 'Picker'){$env:GENERALS_RESYNC_TEST_PICK_CHECKPOINT=$local}else{$env:GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE=$local}
   }
   $procs+=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.txt') -RedirectStandardError (Join-Path $dir 'stderr.txt')
   $t=[Diagnostics.Stopwatch]::StartNew()
@@ -105,7 +109,7 @@ try {
   Start-Sleep -Milliseconds 200
  }
  $actual=(Get-Content $result -Raw).Trim()
- $expected=if($Mode -in 'Export','Verify','Resume','DelayedResume','FailedLoad'){'COMPAT_PASS'}else{'COMPAT_BLOCKED'}
+ $expected=if($Mode -in 'Export','Verify','Resume','DelayedResume','FailedLoad','Transfer','Picker'){'COMPAT_PASS'}else{'COMPAT_BLOCKED'}
  if($actual -ne $expected){throw "Expected $expected got $($actual): $run"}
  if($Mode -eq 'Export'){
   $t.Restart()
@@ -142,7 +146,7 @@ try {
     Write-Host "SOURCE_MOVEMENT_STATES=$($states.Count)"
    }
    Write-Host "SOURCE_CONTINUATION_PASS peers=$Players matching_frames=301 hash=$hash"
-}elseif($Mode -in 'Resume','DelayedResume','FailedLoad'){
+}elseif($Mode -in 'Resume','DelayedResume','FailedLoad','Transfer','Picker'){
    $t.Restart()
    do{
     $count=@(0..($Players-1)|Where-Object {
@@ -193,6 +197,15 @@ try {
       throw "Source-equivalence failed slot=$i row=$first expected=$($sourceLines[$first]) actual=$($actualLines[$first])"
      }
     }
+    if($Mode -in 'Transfer','Picker'){
+     foreach($i in 1..($Players-1)){
+      $received=Get-ChildItem "$run\slot$i\PrivateResume" -Filter 'received-*.sav'|Select-Object -First 1
+      if(!$received -or (Get-FileHash $received.FullName).Hash -ne (Get-FileHash $Checkpoint).Hash -or (Get-FileHash ($received.FullName+'.txt')).Hash -ne (Get-FileHash ($Checkpoint+'.txt')).Hash){throw "Guest $i transfer differs"}
+      if((Get-Content "$run\slot$i\private-compatibility.txt" -Raw) -notmatch 'RESUME_TRANSFER_RECEIVED'){throw "Guest $i transfer not logged"}
+     }
+     if($Mode -eq 'Picker' -and (!(Test-Path "$run\slot0\gui-checkpoint-picker.txt") -or (Get-Content "$run\slot0\gui-checkpoint-picker.txt" -Raw) -notmatch 'PICKER_SELECTED')){throw 'Lobby picker callback did not select the checkpoint'}
+     Write-Host "RESUME_TRANSFER_PASS guests=$($Players-1) save_and_sidecar_sha256=True"
+    }
     Write-Host "RESUME_BARRIER_PASS mode=$Mode peers=$Players all_verified_before_release=True frames=301 source_equivalence=True"
    }
   }else{
@@ -211,9 +224,13 @@ try {
    if($hostLog -notmatch '@resume-checkpoint'){throw 'Missing checkpoint diagnosis absent'}
 }elseif($Mode -eq 'MetadataConflict'){
    if($hostLog -notmatch '@resume-metadata'){throw 'Different metadata diagnosis absent'}
+  }elseif($Mode -in 'TransferWrongIdentity','TransferWrongProof','TransferCorrupt'){
+   $guest=Get-Content "$run\slot$($Players-1)\private-compatibility.txt" -Raw
+   if($guest -notmatch 'RESUME_TRANSFER_REJECTED'){throw 'Transfer rejection reason missing'}
+   if(Get-ChildItem "$run\slot$($Players-1)\PrivateResume" -Filter 'received-*.sav'){throw 'Rejected transfer left a checkpoint'}
   }elseif($Mode -in 'WrongIdentity','MissingReceipt'){
    if((Get-Content "$run\slot$($Players-1)\private-compatibility.txt" -Raw) -notmatch 'RESUME_PREFLIGHT_REJECTED original (match identity receipt/key missing|player identity or match receipt differs)'){throw 'Identity rejection reason missing'}
-  }elseif($Mode -eq 'WrongProof'){
+  }elseif($Mode -in 'WrongProof','TransferWrongProof'){
    if($hostLog -notmatch 'original player identity proof rejected'){throw 'Host proof rejection reason missing'}
   }elseif($Mode -eq 'MixedMode'){
    if($hostLog -notmatch '@resume-mode'){throw 'Resume mode disagreement diagnosis absent'}
