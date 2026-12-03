@@ -4391,6 +4391,8 @@ static void privateGuiRecoveryObserver()
 
 static void runPrivateLanGuiSmoke()
 {
+    extern bool privateLanTestReconnectProof();
+    if(privateLanTestReconnectProof())return;
     const bool compatTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0)!=0;
     const bool guiPlay=privateGuiLiveTrial();
     const bool cameraOptionsTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CAMERA_OPTIONS",nullptr,0)!=0;

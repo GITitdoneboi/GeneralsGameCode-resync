@@ -167,6 +167,7 @@ struct CompatMatchBinding {
     IdentityReceipt identity;bool identityBound=false;
 };
 #include "PrivateLanCheckpointTransfer.inc"
+#include "PrivateLanReconnect.inc"
 static CompatMatchBinding activeMatchBinding;static unsigned privateResumeGeneration=0;
 static std::string compatDigestHex(const CompatDigest &digest) {
     static const char hex[]="0123456789abcdef";
@@ -904,7 +905,7 @@ bool privateLanPrepareStartMessage(LANMessage &msg) {
     activeMatchBinding=compatHost.binding;if(activeMatchBinding.resumeStart && ++privateResumeGeneration==0)++privateResumeGeneration;
     if(activeMatchBinding.resume)compatHost.game->setSeed(activeMatchBinding.seed);
     else activeMatchBinding.seed=compatHost.game->getSeed();
-    memcpy(msg.GameOptions.options,&w,sizeof(w));compatLog("AUTO_KEY_START_COMMITTED");return true;
+    rejoinRecordStart(activeMatchBinding,compatHost.game);memcpy(msg.GameOptions.options,&w,sizeof(w));compatLog("AUTO_KEY_START_COMMITTED");return true;
 }
 bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
     CompatWire w={};memcpy(&w,msg.GameOptions.options,sizeof(w));
@@ -927,7 +928,7 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
     activeMatchBinding=compatGuest.binding;if(activeMatchBinding.resumeStart && ++privateResumeGeneration==0)++privateResumeGeneration;
     if(activeMatchBinding.resume)compatGuest.game->setSeed(activeMatchBinding.seed);
     else activeMatchBinding.seed=compatGuest.game->getSeed();
-    compatLog("AUTO_KEY_START_AUTHENTICATED");return true;
+    rejoinRecordStart(activeMatchBinding,compatGuest.game);compatLog("AUTO_KEY_START_AUTHENTICATED");return true;
 }
 bool privateLanGetCheckpointBinding(unsigned roster,char rules[65],char setup[65],int &seed,char match[33],char identity[65]) {
     if(!activeMatchBinding.valid || !activeMatchBinding.identityBound || activeMatchBinding.roster!=roster)return false;
@@ -945,7 +946,7 @@ bool privateLanGetResumeSelection(std::string &path,unsigned state[6],unsigned d
     memcpy(digest,activeMatchBinding.resumeSave.data(),32);memcpy(sidecar,activeMatchBinding.resumeMeta.data(),32);return true;
 }
 int privateLanLobbyCompatibilityStatus(){return compatHost.status;}
-void privateLanLobbyCompatibilityReset(){checkpointResetSelection();compatHost=CompatHost();compatGuest=CompatGuest();lobbySession=LobbySession();activeMatchBinding=CompatMatchBinding();}
+void privateLanLobbyCompatibilityReset(){rejoinCancelProbe();checkpointResetSelection();compatHost=CompatHost();compatGuest=CompatGuest();lobbySession=LobbySession();activeMatchBinding=CompatMatchBinding();}
 
 void privateLanLogLobbyReport(const UnicodeString &message,UnsignedInt senderIP) {
     if(!TheLAN || TheLAN->AmIHost() || !TheLAN->GetMyGame() || senderIP!=TheLAN->GetMyGame()->getIP(0))return;
@@ -953,4 +954,17 @@ void privateLanLogLobbyReport(const UnicodeString &message,UnsignedInt senderIP)
     if(!strncmp(line,"Source:",7)||!strncmp(line,"Compatibility:",14)||!strncmp(line,"Compatibility failed",20)||
        !strncmp(line,"All players compatible",22)||!strncmp(line,"Checking executable",19)||
        !strncmp(line,"Compatibility check",19))compatLog(line);
+}
+
+bool privateLanTestReconnectProof(){
+    char matchText[33]={};
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MATCH",matchText,sizeof(matchText))!=32)return false;
+    static bool tested=false;if(tested)return true;tested=true;
+    IdentityMatch match;RejoinTicket ticket;
+    const bool valid=identityHexRead(matchText,match.data(),16) && rejoinReadTicket(match,ticket);
+    const bool authenticated=valid && rejoinGuestProbe(ticket,GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF",nullptr,0)!=0);
+    const std::string path=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-probe.txt";
+    rejoinLog(path,authenticated?"REJOIN_AUTHENTICATED_NOT_JOINED":valid?"REJOIN_PROOF_REJECTED":"REJOIN_TICKET_REJECTED",ticket.receipt.slot);
+    return true;
 }

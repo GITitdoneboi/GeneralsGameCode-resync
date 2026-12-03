@@ -524,3 +524,25 @@ test with induced faults, not proof of natural mismatch elimination or
 large-unit combat. Genuine multi-computer LAN and live mid-match
 reconnection of a restarted process are still unverified/not implemented
 respectively.
+
+### Direct crash-rejoin prototype: stage 1 (authentication)
+
+At authenticated match start each participant has a per-match
+rejoin-<match-id>.dpapi ticket in PrivateResume, containing the original
+receipt, slot, IPv4 endpoints, original seed, serialized game options
+and executable hash. It is sealed under the Windows user profile and
+contains no shared session key. Reading requires the matching receipt,
+persistent identity key and executable. The experimental TCP challenge
+is deliberately enabled only in isolated QA profiles. Both sides sign
+fresh nonces and the exact match, slot, executable, rule, setup and
+identity-roster digests. The original host pins the joining player's
+fingerprint and source IP. It returns a signed proof of acceptance, not
+a grant of a gameplay slot.
+
+RejoinProof used 3 real graphical LAN clients, 301 identical source
+frames with movement, then forcibly terminated slot 2. On restarting
+the same profile, the invalid signature was rejected by the live
+original host; a second new process with the correct signature was
+authenticated. The host PID remained unchanged. No simulation or UDP
+queue was modified by authentication. No live gameplay rejoin is
+advertised yet.
