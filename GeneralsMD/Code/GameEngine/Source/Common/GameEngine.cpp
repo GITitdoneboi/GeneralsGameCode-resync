@@ -4597,6 +4597,12 @@ bool canSalvageRestart()
         privateRosterMask(cfg)==salvageRestartOpening[4] && !TheNetwork->sawCRCMismatch();
 }
 extern void privateResetRecentCommands();
+void privateResetSalvageScoreHistory()
+{
+    salvageRestartRequested=false;salvageRestartOpeningReady=false;salvageRestartOpeningTried=false;
+    salvageRestartFixtureSent=false;salvageRestartGeneration=0;salvageRestartPath.clear();
+    privateResetPeriodicHistory();resetPrivateCRCSamples(0);privateLastSuccessfulRecovery=0;privateResetRecentCommands();
+}
 static bool privateSalvageRestartTick()
 {
     if(!TheGameLogic->isInGame() || TheGameLogic->isInShellGame() ||

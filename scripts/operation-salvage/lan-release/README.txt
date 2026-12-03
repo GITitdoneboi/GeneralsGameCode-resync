@@ -26,6 +26,11 @@ Use the same test ZIP and matching game version/data on every PC.
    then order an infantry unit to board. Board allied vehicles together, and
    use Evacuate to dismount. An empty captured vehicle needs a new driver.
    Allied heroes can share a garrison or vehicle if it has free seats.
+   Heroes escape destroyed vehicles onto nearby ground, retaining their health.
+   Jarmen automatically selects driver-snipe against eligible enemy vehicles;
+   the ability recharges using its normal timer, shown by a small blue bar
+   above him and a greyed-out ability icon. Valid targets can be sniped again
+   automatically when ready.
    Barracks and other completed production buildings are shared too.
    Release your selection so another commander can select the building
    and queue units using the shared treasury.
@@ -52,7 +57,9 @@ Use the same test ZIP and matching game version/data on every PC.
    no crew, ready for infantry boarding. Enemy crush-capable vehicles can
    down exposed heroes. A surviving teammate can revive them. If no heroes
    remain active, the match shows defeat and exits automatically.
-   The host can select Restart from the in-match menu to restart together.
+   The host can select Restart from the in-match menu or the results screen
+   to restart together with the same roster and hero choices. All players
+   must be on the results screen for the results-screen restart.
    Fog is disabled for human commanders during this preview only.
 
 Start fresh matches with this version; earlier USA 5 checkpoints do not

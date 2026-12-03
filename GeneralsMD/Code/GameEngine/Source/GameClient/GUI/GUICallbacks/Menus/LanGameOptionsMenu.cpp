@@ -1268,6 +1268,10 @@ void DeinitLanGameGadgets()
 //-------------------------------------------------------------------------------------------------
 void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 {
+#if defined(_WIN32)
+    extern bool privateSalvageScoreStarting();
+    if(privateSalvageScoreStarting())return;
+#endif
 	if (TheLAN->GetMyGame() && TheLAN->GetMyGame()->isGameInProgress())
 	{
 		// If we init while the game is in progress, we are really returning to the menu

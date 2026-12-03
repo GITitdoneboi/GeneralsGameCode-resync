@@ -1308,6 +1308,17 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
 			//	obj->getTemplate()->getName().str(), command->getName().str(), (Int)command->getWeaponSlot() ) );
 
 			UnsignedInt now = TheGameLogic->getFrame();
+#if RTS_ZEROHOUR
+            if(w && w->getDamageType()==DAMAGE_KILLPILOT &&
+               obj->getName().startsWithNoCase("salvage_hero_kell") &&
+               operationSalvageParticipant(obj->getControllingPlayer()))
+            {
+                // Disabled controls use the genuine grey image, not the
+                // coloured not-ready clock used by other weapon buttons.
+                return w->getStatus()==READY_TO_FIRE && w->getPossibleNextShotFrame()<=now?
+                    COMMAND_AVAILABLE:COMMAND_RESTRICTED;
+            }
+#endif
 
 			/// @Kris -- We need to show the button as always available for anything with a 0 clip reload time.
 			if( w && w->getClipReloadTime( obj ) == 0 )

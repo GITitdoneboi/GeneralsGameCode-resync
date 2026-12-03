@@ -228,7 +228,12 @@ void LANAPI::OnGameStart()
 		// Time to initialize TheNetwork for this game.
 		TheNetwork = NetworkInterface::createNetwork();
 		TheNetwork->init();
-		TheNetwork->setLocalAddress(m_localIP, 8088);
+#if RTS_ZEROHOUR && defined(_WIN32)
+        extern UnsignedShort privateSalvageScorePort();
+        TheNetwork->setLocalAddress(m_localIP,privateSalvageScorePort());
+#else
+        TheNetwork->setLocalAddress(m_localIP,8088);
+#endif
 		TheNetwork->initTransport();
 
 		TheNetwork->parseUserList(m_currentGame);

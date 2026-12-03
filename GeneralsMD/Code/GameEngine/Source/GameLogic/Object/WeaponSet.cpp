@@ -37,6 +37,7 @@
 #include "GameLogic/WeaponSet.h"
 
 #include "Common/INI.h"
+#include "Common/ActionManager.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
 #include "Common/ThingFactory.h"
@@ -655,6 +656,21 @@ CanAttackResult WeaponSet::getAbleToAttackSpecificObject( AbleToAttackType attac
 //This is formerly the 2nd half of getAbleToAttackSpecificObject
 //This function is responsible for determining if our object is physically capable of attacking the target and it
 //supports both victim or position.
+// Salvage Kell uses the native driver-snipe weapon for normal attacks on
+// eligible occupied hostile vehicles; use the same restrictions as the button.
+static Int salvageKellSnipeSlot(const Object *source,const Object *victim,CommandSourceType command)
+{
+    if(!source || !victim || !source->getName().startsWithNoCase("salvage_hero_kell") ||
+       !operationSalvageParticipant(source->getControllingPlayer()) ||
+       !TheActionManager || !TheActionManager->canSnipeVehicle(source,victim,command))return -1;
+    for(Int i=0;i<WEAPONSLOT_COUNT;++i)
+    {
+        Weapon *w=source->getWeaponInWeaponSlot((WeaponSlotType)i);
+        if(w && w->getDamageType()==DAMAGE_KILLPILOT && w->estimateWeaponDamage(source,victim)>0.0f)return i;
+    }
+    return -1;
+}
+
 CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType attackType, const Object *source, const Object *victim, const Coord3D *pos, CommandSourceType commandSource, WeaponSlotType specificSlot ) const
 {
 	if (operationSalvageHeroDowned(victim))
@@ -693,13 +709,16 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 	// times in odd ways in some cases. hence the getContainedBy() check.
 	//Kris: Dec 28 -- Now we're testing this for ALL objects, but we only abort if the object is immobile. We'll use the
 	//		  information later to determine if the unit must move before firing (cursor reasons).
-	Bool withinAttackRange = FALSE;
+	const Int autoSnipe=specificSlot==(WeaponSlotType)-1?salvageKellSnipeSlot(source,victim,commandSource):-1;
+    const bool kell=source->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageParticipant(source->getControllingPlayer());
+    Bool withinAttackRange = FALSE;
 	const Object *containedBy = source->getContainedBy();
 	Bool hasAWeaponInRange = FALSE;
 	Bool hasAWeapon				 = FALSE;
 	for (Int slot = 0; slot < WEAPONSLOT_COUNT - 1; ++slot)
 	{
-		Weapon *weaponToTestForRange = m_weapons[ m_curWeapon ];
+		Weapon *weaponToTestForRange = m_weapons[autoSnipe>=0?autoSnipe:
+            (kell && !isCurWeaponLocked() && victim && victim->isKindOf(KINDOF_INFANTRY)?PRIMARY_WEAPON:m_curWeapon)];
 		if ( weaponToTestForRange )
 		{
 			hasAWeapon = TRUE;
@@ -759,7 +778,8 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 			return ATTACKRESULT_INVALID_SHOT;
 
 		Int first, last;
-		if( isCurWeaponLocked() )
+        if(autoSnipe>=0){first=last=autoSnipe;}
+		else if( isCurWeaponLocked() )
 		{
 			first = m_curWeapon;
 			last = m_curWeapon;
@@ -783,7 +803,7 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 			{
 				//Kris: Aug 22, 2003
 				//Surgical fix so Jarmen Kell doesn't get a targeting cursor on enemy vehicles unless he is in snipe mode.
-				if( weapon->getDamageType() == DAMAGE_KILLPILOT && source->isKindOf( KINDOF_HERO ) && m_curWeapon == PRIMARY_WEAPON && specificSlot == (WeaponSlotType)-1 )
+				if( weapon->getDamageType() == DAMAGE_KILLPILOT && source->isKindOf( KINDOF_HERO ) && m_curWeapon == PRIMARY_WEAPON && specificSlot == (WeaponSlotType)-1 && autoSnipe<0 )
 				{
 					continue;
 				}
@@ -859,7 +879,13 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
 		then choose the gun and go back to wanting to choose the missile, etc
 	*/
 
-	if( isCurWeaponLocked() )
+	const Int autoSnipe=salvageKellSnipeSlot(obj,victim,cmdSource);
+    if(autoSnipe>=0)
+    {
+        m_curWeapon=(WeaponSlotType)autoSnipe;
+        return TRUE; // wait for the native reload instead of switching to the rifle
+    }
+    if( isCurWeaponLocked() )
 		return TRUE; // I have been forced into choosing a specific weapon, so it is right until someone says otherwise
 
 	if (victim == nullptr)

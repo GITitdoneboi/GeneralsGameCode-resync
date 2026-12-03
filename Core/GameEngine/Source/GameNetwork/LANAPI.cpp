@@ -38,6 +38,9 @@
 
 
 #if RTS_ZEROHOUR && defined(_WIN32)
+#include "GameClient/Shell.h"
+#include "GameClient/WindowLayout.h"
+#include "GameNetwork/NetworkInterface.h"
 #include "PrivateLanCompatibility.inc"
 #endif
 
@@ -410,7 +413,10 @@ void LANAPI::update()
 #if RTS_ZEROHOUR && defined(_WIN32)
             case LANMessage::MSG_PRIVATE_COMPAT:
                 if(m_transport->m_inBuffer[i].length==sizeof(LANMessage))
-                    compatReceive(*msg,senderIP,[this](LANMessage &out,UnsignedInt ip){fillInLANMessage(&out);sendMessage(&out,ip);});
+                {
+                    auto send=[this](LANMessage &out,UnsignedInt ip){fillInLANMessage(&out);sendMessage(&out,ip);};
+                    if(!salvageScoreReceive(*msg,senderIP,send))compatReceive(*msg,senderIP,send);
+                }
                 break;
 #endif
 			case LANMessage::MSG_SET_ACCEPT:					// I'm cool with everything as is.
@@ -460,6 +466,9 @@ void LANAPI::update()
 			break;
 		}
 	}
+#if RTS_ZEROHOUR && defined(_WIN32)
+    salvageScoreTick([this](LANMessage &out,UnsignedInt ip){fillInLANMessage(&out);sendMessage(&out,ip);});
+#endif
 	if(LANbuttonPushed)
 		return;
 #if RTS_ZEROHOUR && defined(_WIN32)

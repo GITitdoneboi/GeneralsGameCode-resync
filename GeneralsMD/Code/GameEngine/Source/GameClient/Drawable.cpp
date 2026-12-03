@@ -2828,7 +2828,33 @@ void Drawable::drawIconUI()
 		}
 
 		//Icons that can be drawn on dead things
-		drawHealthBar( healthBarRegion );
+        drawHealthBar( healthBarRegion );
+        // The driver-snipe recharge is a read-only presentation of the
+        // simulation's weapon timer, just like the revival progress bar.
+        if (obj->getName().startsWithNoCase("salvage_hero_kell") && !obj->isEffectivelyDead() && !obj->getContainedBy())
+        {
+            const Player *viewer=rts::getObservedOrLocalPlayer();
+            if(viewer && (viewer==obj->getControllingPlayer() || viewer->getRelationship(obj->getTeam())==ALLIES))
+            {
+                for(Int slot=0;slot<WEAPONSLOT_COUNT;++slot)
+                {
+                    const Weapon *w=obj->getWeaponInWeaponSlot((WeaponSlotType)slot);
+                    if(!w || w->getDamageType()!=DAMAGE_KILLPILOT || w->getStatus()==READY_TO_FIRE)continue;
+                    const Real progress=w->getPercentReadyToFire();
+                    if(progress>=1.0f)continue;
+                    Coord3D pos=*obj->getPosition();pos.z+=24.0f;
+                    ICoord2D screen;
+                    if(TheTacticalView->worldToScreen(&pos,&screen))
+                    {
+                        const Int x=screen.x,y=screen.y-12;
+                        TheDisplay->drawFillRect(x-14,y,28,4,GameMakeColor(16,16,16,225));
+                        const Int filled=(Int)(progress*26.0f);
+                        if(filled>0)TheDisplay->drawFillRect(x-13,y+1,filled,2,GameMakeColor(90,205,255,255));
+                    }
+                    break;
+                }
+            }
+        }
 		drawEmoticon( healthBarRegion );
 
 		drawCaption( healthBarRegion );

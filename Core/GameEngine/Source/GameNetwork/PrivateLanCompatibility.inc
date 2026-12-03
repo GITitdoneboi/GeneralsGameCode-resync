@@ -698,7 +698,153 @@ template<class Send> static void compatTick(Send send) {
         compatReport(UnicodeString(failed?L"Compatibility failed. Resolve the reported differences and try Start again.":L"All players compatible. Press Start again to begin."));
     }
 }
+
+// Results-screen rematch: require the original roster, authenticated match
+// receipt and a new epoch. Only a host can prepare/commit a rematch.
+enum : unsigned { SCORE_PREPARE=11,SCORE_READY=12,SCORE_GO=13,SCORE_ACK=14 };
+struct SalvageScoreRestart {
+    unsigned phase=0,roster=0,ready=0,epoch=0;
+    DWORD since=0,last=0;
+    unsigned char nonce[16]={};
+};
+static SalvageScoreRestart scoreRestart;
+static unsigned scoreEpoch=0;
+static bool scoreStarting=false;
+static IdentityMatch scoreMatch={};
+static bool scoreHasMatch=false;
+static LANGameInfo *scoreGame(char token[33],unsigned &roster)
+{
+    if(!TheLAN || !TheShell || !TheShell->top() ||
+       !TheShell->top()->getFilename().endsWithNoCase("ScoreScreen.wnd") ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0) ||
+       TheNetwork || TheGameLogic->isInGame())return nullptr;
+    auto game=TheLAN->GetMyGame();
+    if(!game||!game->isGameInProgress()||!game->getMap().endsWithNoCase("MD_USA05.map"))return nullptr;
+    roster=0;
+    for(int i=0;i<MAX_SLOTS;++i)
+    {
+        const auto *s=game->getConstSlot(i);
+        if(s&&s->isHuman())
+        {
+            if(s->disconnected() || !s->getIP())return nullptr;
+            roster|=1u<<i;
+        }
+    }
+    if(!roster || !(roster&1u))return nullptr;
+    if(roster!=1)
+    {
+        if(!activeMatchBinding.valid||!activeMatchBinding.identityBound||
+           activeMatchBinding.roster!=roster||
+           GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",token,33)!=32||!validLobbyKey(token))return nullptr;
+        if(!scoreHasMatch||scoreMatch!=activeMatchBinding.identity.match)
+        {
+            scoreHasMatch=true;scoreMatch=activeMatchBinding.identity.match;scoreEpoch=0;scoreRestart=SalvageScoreRestart();
+        }
+    }
+    return game;
+}
+template<class Send> static void scorePacket(unsigned kind,unsigned ip,const char *token,Send send)
+{
+    CompatWire w={};w.kind=kind;w.offset=scoreRestart.epoch;w.total=scoreRestart.roster;
+    w.count=16;memcpy(w.nonce,scoreRestart.nonce,16);memcpy(w.data,scoreMatch.data(),16);
+    compatSend(w,ip,token,send);
+}
+template<class Send> static bool salvageScoreReceive(const LANMessage &msg,unsigned from,Send send)
+{
+    CompatWire w={};memcpy(&w,msg.GameOptions.options,sizeof(w));
+    if(w.kind<SCORE_PREPARE||w.kind>SCORE_ACK)return false;
+    unsigned roster=0;char token[33]={};auto game=scoreGame(token,roster);
+    if(!game||roster==1||w.version!=COMPAT_VERSION||w.offset!=scoreEpoch+1||
+       w.total!=roster||w.count!=16||memcmp(w.data,scoreMatch.data(),16)||!compatVerify(w,token))return true;
+    if(TheLAN->AmIHost())
+    {
+        if((w.kind!=SCORE_READY&&w.kind!=SCORE_ACK)||memcmp(w.nonce,scoreRestart.nonce,16))return true;
+        for(int i=1;i<MAX_SLOTS;++i)
+            if((roster&(1u<<i))&&game->getIP(i)==from)
+            {
+                if(w.kind==SCORE_READY&&scoreRestart.phase==1)scoreRestart.ready|=1u<<i;
+                if(w.kind==SCORE_ACK&&scoreRestart.phase==2)scoreRestart.ready|=1u<<i;
+            }
+    }
+    else if(from==game->getIP(0))
+    {
+        if(w.kind==SCORE_PREPARE && scoreRestart.phase!=4)
+        {
+            const bool fresh=scoreRestart.phase!=3||memcmp(w.nonce,scoreRestart.nonce,16);
+            if(fresh){scoreRestart=SalvageScoreRestart();scoreRestart.phase=3;scoreRestart.roster=roster;
+                scoreRestart.epoch=w.offset;memcpy(scoreRestart.nonce,w.nonce,16);}
+            scoreRestart.since=GetTickCount();
+            scorePacket(SCORE_READY,from,token,send);
+        }
+        else if(w.kind==SCORE_GO&&(scoreRestart.phase==3||scoreRestart.phase==4)&&!memcmp(w.nonce,scoreRestart.nonce,16))
+        {
+            if(scoreRestart.phase==3){scoreRestart.phase=4;scoreRestart.since=GetTickCount();}
+            scorePacket(SCORE_ACK,from,token,send);
+        }
+    }
+    return true;
+}
+template<class Send> static void salvageScoreTick(Send send)
+{
+    if(!scoreRestart.phase)return;
+    unsigned roster=0;char token[33]={};auto game=scoreGame(token,roster);
+    if(!game||roster!=scoreRestart.roster){scoreRestart=SalvageScoreRestart();return;}
+    const DWORD now=GetTickCount();
+    if(scoreRestart.phase==1)
+    {
+        if(scoreRestart.ready==roster)
+        {scoreRestart.phase=2;scoreRestart.since=now;scoreRestart.last=0;scoreRestart.ready=1;}
+        else if(now-scoreRestart.since>12000)
+        {
+            scoreRestart=SalvageScoreRestart();
+            TheLAN->OnChat(UnicodeString(L"SYSTEM"),TheLAN->GetLocalIP(),
+              UnicodeString(L"Restart cancelled: not all players are at the results screen."),LANAPIInterface::LANCHAT_SYSTEM);
+            return;
+        }
+    }
+    if(scoreRestart.phase==3 && now-scoreRestart.since>15000){scoreRestart=SalvageScoreRestart();return;}
+    if(roster==1 || (scoreRestart.phase!=1&&scoreRestart.phase!=2) || now-scoreRestart.last<200)return;
+    scoreRestart.last=now;
+    for(int i=1;i<MAX_SLOTS;++i)
+        if(roster&(1u<<i))scorePacket(scoreRestart.phase==1?SCORE_PREPARE:SCORE_GO,game->getIP(i),token,send);
+}
 } // namespace
+
+bool privateSalvageScoreStarting(){return scoreStarting;}
+UnsignedShort privateSalvageScorePort(){return scoreStarting?(UnsignedShort)(8100+(scoreEpoch%1000)):8088;}
+bool privateSalvageScoreCanRestart()
+{
+    unsigned roster=0;char token[33]={};
+    return scoreGame(token,roster)&&TheLAN->AmIHost()&&!scoreRestart.phase;
+}
+bool privateSalvageScorePending(){return scoreRestart.phase!=0;}
+bool privateRequestSalvageScoreRestart()
+{
+    unsigned roster=0;char token[33]={};auto game=scoreGame(token,roster);
+    if(!game||!TheLAN->AmIHost()||scoreRestart.phase)return false;
+    scoreRestart=SalvageScoreRestart();
+    if(BCryptGenRandom(nullptr,scoreRestart.nonce,16,BCRYPT_USE_SYSTEM_PREFERRED_RNG)!=0)return false;
+    scoreRestart.roster=roster;scoreRestart.ready=1;scoreRestart.phase=roster==1?2:1;
+    scoreRestart.epoch=scoreEpoch+1;scoreRestart.since=GetTickCount();return true;
+}
+bool privatePollSalvageScoreRestart()
+{
+    unsigned roster=0;char token[33]={};auto game=scoreGame(token,roster);
+    if(!game||(scoreRestart.phase!=2&&scoreRestart.phase!=4)||GetTickCount()-scoreRestart.since<2000)return false;
+    if(scoreRestart.phase==2 && scoreRestart.ready!=roster && GetTickCount()-scoreRestart.since<8000)return false;
+    scoreEpoch=scoreRestart.epoch;scoreRestart=SalvageScoreRestart();
+    scoreStarting=true;
+    TheShell->popImmediate();
+    game->setInGame();game->setGameInProgress(FALSE);
+    for(int i=0;i<MAX_SLOTS;++i)
+        if(auto slot=game->getSlot(i))
+            if(slot->isHuman()){slot->setPort(privateSalvageScorePort());slot->setLastFrameInGame(0);}
+    extern void privateResetSalvageScoreHistory();
+    privateResetSalvageScoreHistory();
+    TheLAN->OnGameStart();
+    scoreStarting=false;
+    return true;
+}
 
 static bool privateNewLobbyEpoch(unsigned &epoch);
 // Fresh menu: never carry a previous match's active key into a new lobby.

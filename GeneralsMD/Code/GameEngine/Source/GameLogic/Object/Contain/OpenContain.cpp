@@ -934,6 +934,55 @@ void OpenContain::onDie( const DamageInfo * damageInfo )
 	if (!getOpenContainModuleData()->m_dieMuxData.isDieApplicable(getObject(), damageInfo))
 		return;
 
+    // Salvage heroes escape a wreck rather than being killed by the
+    // container death's passenger-damage/kill pass. Use the normal removal
+    // path so selection, transport slots, ownership and DISABLED_HELD agree.
+    if (getObject()->isKindOf(KINDOF_VEHICLE))
+    {
+        for (auto it=m_containList.begin();it!=m_containList.end();)
+        {
+            Object *hero=*it++;
+            if (!hero || !hero->isKindOf(KINDOF_HERO) ||
+                !operationSalvageParticipant(hero->getControllingPlayer()) ||
+                !hero->getName().startsWithNoCase("salvage_hero_") ||
+                hero->isEffectivelyDead()) continue;
+            Coord3D origin=*getObject()->getPosition();
+            removeFromContain(hero,TRUE);
+            AIUpdateInterface *ai=hero->getAI();
+            if(ai)
+            {
+                ai->aiIdle(CMD_FROM_SCRIPT);
+                Coord3D exit=origin;
+                exit.x+=getObject()->getGeometryInfo().getBoundingCircleRadius()+15.0f;
+                hero->setLayer(LAYER_GROUND);
+                if(TheAI->pathfinder()->adjustDestination(hero,ai->getLocomotorSet(),&exit))
+                {
+                    exit.z=TheTerrainLogic->getLayerHeight(exit.x,exit.y,LAYER_GROUND);
+                    hero->setPosition(&exit);
+                }
+                else
+                {
+                    // Search outwards for a navigable landing cell, including
+                    // helicopters lost over a river.
+                    for(Int radius=30;radius<=600;radius+=30)
+                    {
+                        bool found=false;
+                        for(Int d=0;d<8;++d)
+                        {
+                            const Real a=d*PI/4.0f;
+                            exit=origin;exit.x+=radius*Cos(a);exit.y+=radius*Sin(a);
+                            if(!TheAI->pathfinder()->validMovementPosition(FALSE,LAYER_GROUND,ai->getLocomotorSet(),&exit))continue;
+                            exit.z=TheTerrainLogic->getLayerHeight(exit.x,exit.y,LAYER_GROUND);
+                            hero->setPosition(&exit);found=true;break;
+                        }
+                        if(found)break;
+                    }
+                }
+            }
+            if(PhysicsBehavior *physics=hero->getPhysics())physics->resetDynamicPhysics();
+        }
+    }
+
 #if !RETAIL_COMPATIBLE_CRC
 	killRidersWhoAreNotFreeToExit();
 #endif

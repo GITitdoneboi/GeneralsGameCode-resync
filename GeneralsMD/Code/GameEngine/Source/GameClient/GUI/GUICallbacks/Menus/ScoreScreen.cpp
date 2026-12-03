@@ -115,6 +115,16 @@ static NameKeyType chatBoxBorderID = NAMEKEY_INVALID;
 static NameKeyType buttonContinueID = NAMEKEY_INVALID;
 static NameKeyType buttonBuddiesID = NAMEKEY_INVALID;
 static NameKeyType buttonSaveReplayID = NAMEKEY_INVALID;
+#if defined(_WIN32)
+static NameKeyType buttonSalvageRestartID=NAMEKEY_INVALID;
+static GameWindow *buttonSalvageRestart=nullptr;
+static bool salvageScoreModal=false;
+extern bool privateSalvageScoreCanRestart();
+extern bool privateSalvageScorePending();
+extern bool privateRequestSalvageScoreRestart();
+extern bool privatePollSalvageScoreRestart();
+extern bool operationSalvageOpeningEnabled();
+#endif
 static NameKeyType backdropID = NAMEKEY_INVALID;
 
 static GameWindow *parent = nullptr;
@@ -228,6 +238,10 @@ void startNextCampaignGame()
 
 void ScoreScreenEnableControls(Bool enable)
 {
+#if defined(_WIN32)
+    salvageScoreModal=!enable;
+    if(buttonSalvageRestart)buttonSalvageRestart->winEnable(enable&&privateSalvageScoreCanRestart());
+#endif
 	// if we are using the button, do the enable thing.
 	if ((buttonOk != nullptr) && (buttonOk->winIsHidden() == FALSE)) {
 		buttonOk->winEnable(enable);
@@ -256,6 +270,9 @@ Bool ReplayWasPressed = FALSE;
 //-------------------------------------------------------------------------------------------------
 void ScoreScreenInit( WindowLayout *layout, void *userData )
 {
+#if defined(_WIN32)
+    buttonSalvageRestart=nullptr;salvageScoreModal=false;
+#endif
 	//Play music after subsystems get reset including the audio...
 	g_playMusic = TRUE;
 
@@ -343,6 +360,34 @@ void ScoreScreenInit( WindowLayout *layout, void *userData )
 		else if( TheGameLogic->isInLanGame())
 		{
 			initLANMultiPlayer();
+#if defined(_WIN32)
+            if(operationSalvageOpeningEnabled()&&buttonSaveReplay&&buttonOk)
+            {
+                GameWindow *container=buttonSaveReplay->winGetParent();
+                if(container&&container==buttonOk->winGetParent())
+                {
+                    Int x,y,w,h,bx,by,bw,bh;
+                    buttonSaveReplay->winGetPosition(&x,&y);buttonSaveReplay->winGetSize(&w,&h);
+                    buttonOk->winGetPosition(&bx,&by);buttonOk->winGetSize(&bw,&bh);
+                    const Int gap=max(4,w/15),available=bx-x-w-gap*2;
+                    if(available>=60 && abs(by-y)<=h/2)
+                    {
+                        const Int width=min(available,bw),left=x+w+gap+(available-width)/2;
+                        buttonSalvageRestartID=TheNameKeyGenerator->nameToKey("ScoreScreen.wnd:SalvageRestart");
+                        buttonSalvageRestart=TheWindowManager->gogoGadgetPushButton(container,
+                          WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,left,y,width,h,buttonOk->winGetInstanceData(),buttonOk->winGetFont(),FALSE);
+                        if(buttonSalvageRestart)
+                        {
+                            buttonSalvageRestart->winSetWindowId(buttonSalvageRestartID);
+                            buttonSalvageRestart->winSetOwner(parent);
+                            GadgetButtonSetText(buttonSalvageRestart,UnicodeString(L"RESTART"));
+                            buttonSalvageRestart->winSetTooltip(UnicodeString(L"Host: restart Operation Salvage with the same players and heroes."));
+                            buttonSalvageRestart->winEnable(FALSE);
+                        }
+                    }
+                }
+            }
+#endif
 			TheTransitionHandler->setGroup("ScoreScreenShow");
 		}
 		else if( TheGameLogic->isInSkirmishGame())
@@ -394,6 +439,9 @@ void FixupScoreScreenMovieWindow()
 //-------------------------------------------------------------------------------------------------
 void ScoreScreenShutdown( WindowLayout *layout, void *userData )
 {
+#if defined(_WIN32)
+    buttonSalvageRestart=nullptr;salvageScoreModal=false;
+#endif
 	DontShowMainMenu = FALSE; //KRIS
 
 	// hide the layout
@@ -410,6 +458,15 @@ void ScoreScreenShutdown( WindowLayout *layout, void *userData )
 //-------------------------------------------------------------------------------------------------
 void ScoreScreenUpdate( WindowLayout * layout, void *userData)
 {
+#if defined(_WIN32)
+    if(buttonSalvageRestart && TheLAN)
+    {
+        TheLAN->update();
+        if(privatePollSalvageScoreRestart())return;
+        buttonSalvageRestart->winEnable(!salvageScoreModal&&privateSalvageScoreCanRestart());
+        GadgetButtonSetText(buttonSalvageRestart,UnicodeString(privateSalvageScorePending()?L"RESTARTING...":L"RESTART"));
+    }
+#endif
 	WindowLayout *popupReplayLayout = TheShell->getPopupReplayLayout();
 	if (popupReplayLayout != nullptr) {
 		if (popupReplayLayout->isHidden() == FALSE) {
@@ -542,6 +599,13 @@ WindowMsgHandledType ScoreScreenSystem( GameWindow *window, UnsignedInt msg,
 
 			GameWindow *control = (GameWindow *)mData1;
 			Int controlID = control->winGetWindowId();
+#if defined(_WIN32)
+            if(buttonSalvageRestart&&controlID==buttonSalvageRestartID)
+            {
+                if(!salvageScoreModal&&privateRequestSalvageScoreRestart())buttonSalvageRestart->winEnable(FALSE);
+                return MSG_HANDLED;
+            }
+#endif
 			if( controlID == buttonOkID )
 			{
 				TheShell->pop();
