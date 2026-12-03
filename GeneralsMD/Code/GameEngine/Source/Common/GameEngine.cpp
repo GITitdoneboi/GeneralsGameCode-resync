@@ -1588,13 +1588,71 @@ struct PrivatePendingCheckpoint {
     HANDLE thread=nullptr;
     ~PrivatePendingCheckpoint(){if(thread){WaitForSingleObject(thread,INFINITE);CloseHandle(thread);}}
     std::vector<unsigned char> bytes;
-    std::string path,logPath,tempPath;
+    std::string path,logPath,tempPath,autoPath;
     char matchRules[65]={},matchSetup[65]={},matchId[33]={},matchIdentities[65]={};int matchSeed=0;
     UnsignedInt metadata[5]={},digest[8]={};
     DWORD started=0,captureMs=0,workerMs=0;
-    bool success=false,corrupt=false;
+    bool success=false,corrupt=false,autoSuccess=false,automatic=false;
 };
 static PrivatePendingCheckpoint privatePending[PRIVATE_HISTORY_SLOTS];
+// Keep two complete rolling autosaves per original match. Never remove
+// manually exported checkpoints, and keep the just-published pair even if
+// the local clock changed.
+static void privateTrimAutoSaves(const std::string &current,const char *matchId){
+    if(strlen(matchId)!=32 || current.empty())return;
+    const size_t slash=current.find_last_of("\\/");
+    if(slash==std::string::npos)return;
+    const std::string dir=current.substr(0,slash+1),prefix=std::string("private-autosave-")+matchId+"-";
+    WIN32_FIND_DATAA data={};HANDLE files=FindFirstFileA((dir+prefix+"*.sav.txt").c_str(),&data);
+    if(files==INVALID_HANDLE_VALUE)return;
+    struct Entry{std::string path;ULONGLONG time;};
+    std::vector<Entry> valid;
+    do{
+        std::string name=data.cFileName;
+        if((data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) || name.compare(0,prefix.size(),prefix) ||
+           name.size()<prefix.size()+8 || name.substr(name.size()-8)!=".sav.txt")continue;
+        std::string path=dir+name.substr(0,name.size()-4);
+        if(GetFileAttributesA(path.c_str())==INVALID_FILE_ATTRIBUTES)continue;
+        // Only remove sidecars that actually identify the same match.
+        FILE *f=fopen((path+".txt").c_str(),"rb");if(!f)continue;
+        char raw[2048]={};size_t n=fread(raw,1,sizeof(raw)-1,f);fclose(f);
+        const std::string marker=std::string("\nmatch_id=")+matchId;
+        if(!n || !strstr(raw,marker.c_str()))continue;
+        ULARGE_INTEGER ft={};ft.LowPart=data.ftLastWriteTime.dwLowDateTime;ft.HighPart=data.ftLastWriteTime.dwHighDateTime;
+        valid.push_back({path,ft.QuadPart});
+    }while(FindNextFileA(files,&data));
+    FindClose(files);
+    std::sort(valid.begin(),valid.end(),[](const Entry &a,const Entry &b){return a.time>b.time;});
+    unsigned retained=1;
+    for(const auto &entry:valid){
+        if(entry.path==current)continue;
+        if(retained<2){++retained;continue;}
+        if(DeleteFileA(entry.path.c_str()))DeleteFileA((entry.path+".txt").c_str());
+    }
+}
+static bool privateWriteNewCheckpointFile(const std::string &path,const void *data,DWORD bytes){
+    const std::string temp=path+".pending";
+    HANDLE file=CreateFileA(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return false;
+    DWORD n=0;bool ok=WriteFile(file,data,bytes,&n,nullptr) && n==bytes && FlushFileBuffers(file);
+    CloseHandle(file);ok=ok && MoveFileExA(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
+    if(!ok)DeleteFileA(temp.c_str());return ok;
+}
+static bool privatePublishAutoSave(PrivatePendingCheckpoint &job){
+    if(job.autoPath.empty() || !job.matchId[0] || job.corrupt)return false;
+    // Reuse the already captured bytes; no second game-state serialization.
+    if(!privateWriteNewCheckpointFile(job.autoPath,job.bytes.data(),(DWORD)job.bytes.size()))return false;
+    char digest[65]={};
+    const unsigned char *hash=reinterpret_cast<const unsigned char*>(job.digest);
+    for(int i=0;i<32;++i)snprintf(digest+2*i,3,"%02x",hash[i]);
+    char meta[2048]={};
+    int size=snprintf(meta,sizeof(meta),"type=LOCAL_PEER_CHECKPOINT_ONLY\nframe=%u\ncrc=%08X\nrng=%08X\nobject_counter=%u\nroster_mask=%02X\nbytes=%zu\nsha256=%s\nrules_sha256=%s\nsetup_sha256=%s\nseed=%d\nmatch_id=%s\nidentity_roster_sha256=%s\n",
+        job.metadata[0],job.metadata[1],job.metadata[2],job.metadata[3],job.metadata[4],job.bytes.size(),digest,
+        job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities);
+    const bool ok=size>0 && (unsigned)size<sizeof(meta) && privateWriteNewCheckpointFile(job.autoPath+".txt",meta,(DWORD)size);
+    if(!ok){DeleteFileA(job.autoPath.c_str());return false;}
+    privateTrimAutoSaves(job.autoPath,job.matchId);return true;
+}
 static DWORD WINAPI privateCheckpointWorker(LPVOID arg)
 {
     auto &job=*static_cast<PrivatePendingCheckpoint*>(arg);
@@ -1625,6 +1683,9 @@ static DWORD WINAPI privateCheckpointWorker(LPVOID arg)
     if(file!=INVALID_HANDLE_VALUE && !CloseHandle(file))ok=false;
     if(ok)ok=MoveFileExA(job.tempPath.c_str(),job.path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
     if(!ok)DeleteFileA(job.tempPath.c_str());
+    if(ok && !job.autoPath.empty()){
+        try{job.autoSuccess=privatePublishAutoSave(job);}catch(...){job.autoSuccess=false;}
+    }
     job.workerMs=GetTickCount()-start;job.success=ok;
     return 0;
 }
@@ -1659,6 +1720,11 @@ static void privateFinishCheckpoint(int index,bool wait,bool publish)
                 ok?"PASS":"FAILED",index,job.metadata[0],job.metadata[1],job.metadata[2],job.metadata[3],job.metadata[4],
                 (unsigned long)job.captureMs,(unsigned long)job.workerMs,(unsigned long)(GetTickCount()-job.started));
             fclose(log);
+        }
+    }
+    if(publish && !job.autoPath.empty()){
+        if(FILE *log=fopen(job.logPath.c_str(),"a")){
+            fprintf(log,"CRASH_AUTOSAVE_%s frame=%u path=%s\n",job.autoSuccess?"PASS":"FAILED",job.metadata[0],job.autoPath.c_str());fclose(log);
         }
     }
     // All allocation and destruction of the buffer occurs on the game thread.
@@ -2909,11 +2975,11 @@ static void privateCompleteManualExport()
             ok=written && MoveFileExA(pending.c_str(),manifest.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
         }else ok=false;
     }
-    if(!ok){DeleteFileA(pending.c_str());DeleteFileA(job.path.c_str());}
+    if(!ok){DeleteFileA(pending.c_str());DeleteFileA(job.path.c_str());}else if(job.automatic)privateTrimAutoSaves(job.path,job.matchId);
     if(FILE *out=fopen(job.logPath.c_str(),"a")){
-        fprintf(out,"MANUAL_CHECKPOINT_%s frame=%u bytes=%zu path=%s\n",ok?"PASS":"FAILED",job.metadata[0],job.bytes.size(),job.path.c_str());fclose(out);
+        fprintf(out,"%s_%s frame=%u bytes=%zu path=%s\n",job.automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",ok?"PASS":"FAILED",job.metadata[0],job.bytes.size(),job.path.c_str());fclose(out);
     }
-    if(TheInGameUI && privateDiagnosticsMatch())
+    if(!job.automatic && TheInGameUI && privateDiagnosticsMatch())
         TheInGameUI->message(UnicodeString(ok?L"Local peer checkpoint exported to Save folder.":L"Local peer checkpoint export failed."));
     job=PrivatePendingCheckpoint();
 }
@@ -2928,6 +2994,17 @@ static void privateExportCheckpointAtBoundary()
             TheGameLogic->getFrame()>=(UnsignedInt)atoi(target)){
             tested=true;PrivateLanRecoveryConfig cfg;
             if(privateLanConfig(cfg) && cfg.host)privateCheckpointExportRequested=true;
+        }
+    }
+    bool automatic=false;
+    if(!privateCheckpointExportRequested && privateDiagnosticsMatch()){
+        PrivateLanRecoveryConfig autoCfg;
+        const UnsignedInt frame=TheGameLogic->getFrame();
+        static UnsignedInt previousAutoFrame=0;
+        if(frame<previousAutoFrame)previousAutoFrame=0;
+        if(frame>=300 && (frame-300)%1800==0 && frame!=previousAutoFrame &&
+           privateLanConfig(autoCfg) && autoCfg.host && autoCfg.humanCount==2){
+            previousAutoFrame=frame;automatic=true;privateCheckpointExportRequested=true;
         }
     }
     if(!privateCheckpointExportRequested)return;
@@ -2949,7 +3026,11 @@ static void privateExportCheckpointAtBoundary()
     try{
         const UnsignedInt frame=TheGameLogic->getFrame(),crc=TheGameLogic->getCRC(CRC_RECALC),
             rng=GetGameLogicRandomSeedCRC(),counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
-        const std::string file=privateTimestampedName("private-match-checkpoint",frame,".sav");
+        job.automatic=automatic;
+        const unsigned mask=privateRosterMask(cfg);
+        if(automatic && !privateLanGetCheckpointBinding(mask,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities))return;
+        const std::string prefix=automatic?std::string("private-autosave-")+job.matchId:"private-match-checkpoint";
+        const std::string file=privateTimestampedName(prefix.c_str(),frame,".sav");
         AsciiString name(file.c_str());
         CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
         job.path=TheGameState->getFilePathInSaveDirectory(name).str();
@@ -3218,7 +3299,7 @@ static void privateExportContinuationProbe()
 {
     if((!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) && !privateGuiLiveTrial()) || !privateDiagnosticsMatch())return;
     static UnsignedInt last=0;
-    char target[16]={};const DWORD len=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_EXPORT_FRAME",target,sizeof(target));
+    char target[16]={};DWORD len=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_EXPORT_FRAME",target,sizeof(target));if(!len)len=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME",target,sizeof(target));
     if(!len || len>=sizeof(target))return;
     const UnsignedInt first=(UnsignedInt)atoi(target),frame=TheGameLogic->getFrame();
     if(!first || frame<first || frame>first+300 || frame==last)return;
@@ -3552,6 +3633,11 @@ static void privatePeriodicCheckpoint()
             const UnsignedInt metadata[5]={frame,crc,rng,counter,roster};
             memcpy(job.metadata,metadata,sizeof(metadata));
             job.started=start;job.captureMs=GetTickCount()-start;
+            if(cfg.host && !TheNetwork->sawCRCMismatch() && privateLanGetCheckpointBinding(roster,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities)){
+                const std::string prefix=std::string("private-autosave-")+job.matchId;
+                const std::string autosave=privateTimestampedName(prefix.c_str(),frame,".sav");
+                job.autoPath=TheGameState->getFilePathInSaveDirectory(AsciiString(autosave.c_str())).str();
+            }
             char corrupt[16]={};
             job.corrupt=accelerated && frame==240 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT",corrupt,sizeof(corrupt)) &&
                 atoi(corrupt)==cfg.localSlot;
@@ -4426,6 +4512,10 @@ static void runPrivateLanGuiSmoke()
             }
             if(testSlot==0){
                 for(int n=1;n<testCount;++n)if(!game->getLANSlot(n)->isHuman())game->getLANSlot(n)->setState(SLOT_OPEN);
+                char aiText[16]={};GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS",aiText,sizeof(aiText));
+                const int aiCount=atoi(aiText);
+                if(aiCount<0 || testCount+aiCount>MAX_SLOTS){testWrite("gui-live-setup-error.txt","INVALID_TEST_AI_COUNT");stage=7;return;}
+                for(int n=testCount;n<testCount+aiCount;++n)game->getLANSlot(n)->setState(SLOT_BRUTAL_AI);
                 game->setMap(AsciiString("Maps\\Twilight Flame\\Twilight Flame.map"));
                 if(guiPlay){
                     AsciiString mapKey=game->getMap();
@@ -4438,7 +4528,7 @@ static void runPrivateLanGuiSmoke()
                     game->setMapSize(it->second.m_filesize);
                     game->resetStartSpots();
                 }
-                if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PICK_CHECKPOINT",nullptr,0)){
+                if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PICK_CHECKPOINT",nullptr,0) || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_NATIVE_PICKER",nullptr,0)){
                     GameWindow *pick=TheWindowManager->winGetWindowFromId(options,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:PrivateCheckpointSelect"));
                     if(!pick || !pick->winGetEnabled()){testWrite("gui-live-setup-error.txt","CHECKPOINT_PICKER_MISSING");stage=7;return;}
                     TheWindowManager->winSendSystemMsg(options,GBM_SELECTED,(WindowMsgData)pick,pick->winGetWindowId());

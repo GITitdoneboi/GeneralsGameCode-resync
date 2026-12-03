@@ -465,3 +465,51 @@ sidecars do not pass a different executable/protocol manifest.
 Restoration is now entered by the authenticated resume generation, not
 by guest test file environment variables; production continuation does
 not run the expensive per-frame QA CRC probe.
+
+### Durable rolling crash checkpoints
+
+In authenticated re-sync matches the host writes a timestamped
+private-autosave-<match-id>-<date>-<time>-p<pid>-f<frame>.sav and its
+matching .sav.txt metadata to the game's Save folder. First capture is
+frame 300, then every 1800 logic frames (nominally 60 game seconds).
+For three or more humans this reuses existing periodic checkpoint bytes:
+there is no second game-state serialization; the worker writes the durable
+copy after the ordinary periodic checkpoint. For two humans the existing
+isolated export path captures the same state on that schedule. It is not
+enabled for ordinary non-re-sync games. Both files must be present and
+verify before a new lobby can restore them. Keep the newest two complete
+autosaves per original match; manually exported checkpoints are not
+pruned. A partial or corrupt pair cannot pass preflight. Only the verified
+host can select a checkpoint; the original player identities and setup
+are still required. This is a recovery to a checkpoint in a new lobby,
+not live replacement of a disconnected process and not rollback-free
+rejoining. Unsaved progress after the checkpoint can be lost.
+
+QA ExportCrash (3 graphical LAN processes, loopback) generated the
+automatic save at frame 300, compared 301 samples of the original moving
+game (73 distinct signatures), forcibly terminated the coordinator, and
+verified that both files retained their SHA-256 hashes. Picker then
+restarted all three original profiles, automatically distributed the
+checkpoint to both guests, waited for all peers to verify and load, and
+matched all 301 original simulation samples.
+
+The eight-slot fixture (3 humans + 5 Brutal AI configured in the lobby)
+ran to frame 4200. At frame 3900 its third autosave was published, the
+oldest was pruned, and both newest autosaves remained after forced host
+termination. The source had 43 distinct continuation signatures after
+scheduled movement. All 301 source samples matched across the three
+processes and on resume from the frame 3900 checkpoint. Both guests
+received byte-identical files. The deliberate FailedLoad regression
+with the same setup released zero peers and advanced zero frames.
+The AI setup did not produce large-army combat during this fixture:
+CRC, RNG and object counter were unchanged between 300 and 2100.
+This is not a late-game combat stress result.
+
+Two-player ExportCrash also passed at frame 300 (63 distinct movement
+signatures, 301 identical source samples); the recovered pair matched
+all 301 samples after the host was terminated.
+
+The actual Win32 file picker was also exercised with a two-player
+checkpoint, using window handles scoped to the isolated host PID to
+enter the filename and click Open. The lobby reported PICKER_SELECTED;
+the guest received both exact files and all 301 resumed samples matched.
