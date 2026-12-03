@@ -88,6 +88,7 @@
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/StealthUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/CreateModule.h"
 #include "GameLogic/Module/DestroyModule.h"
@@ -4035,6 +4036,11 @@ static void operationSalvageCaptureTick()
 			const Real dx = hero->getPosition()->x - position.x;
 			const Real dy = hero->getPosition()->y - position.y;
 			const Real distance = dx*dx + dy*dy;
+			// A hero working on noisy equipment is temporarily detectable.
+			// Use the existing serialized detection expiry; no permanent
+			// uncloaking and no bypass of the enemy's fog of war.
+			if (distance < captureRadiusSquared && hero->getStealth())
+				hero->getStealth()->markAsDetected(2*LOGICFRAMES_PER_SECOND);
 			if (distance < bestDistance ||
 				(distance == bestDistance && best && hero->getID() < best->getID()))
 			{
@@ -4176,6 +4182,62 @@ static void operationSalvageReviveTick()
 			body->setIndestructible(FALSE);
 			down->attemptHealing(body->getMaxHealth()*0.5f - body->getHealth(), helper);
 		}
+	}
+}
+
+static void operationSalvageEngagementTick()
+{
+	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
+		return;
+
+	// Moving towards a report is not the same as acquiring a combat target.
+	// Give actual attack orders when a hostile unit is in the fighter's own
+	// vision and is detectable. Do not overwrite an ongoing attack.
+	for (Object *enemy = TheGameLogic->getFirstObject(); enemy; enemy = enemy->getNextObject())
+	{
+		Player *owner = enemy->getControllingPlayer();
+		AIUpdateInterface *ai = enemy->getAI();
+		if (!owner || owner->getPlayerType() != PLAYER_COMPUTER || !ai ||
+			enemy->isEffectivelyDead() || enemy->isDestroyed() || enemy->isContained() ||
+			enemy->isDisabled() || !enemy->isAbleToAttack() ||
+			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)) ||
+			(ai->isAttacking() && ai->getCurrentVictim()))
+			continue;
+
+		const Real sight = enemy->getVisionRange();
+		if (sight <= 0.0f)
+			continue;
+		PartitionFilterPlayerAffiliation affiliation(owner, ALLOW_ENEMIES, true);
+		PartitionFilterOnMap onMap;
+		PartitionFilter *filters[] = { &affiliation, &onMap, nullptr };
+		SimpleObjectIterator *iter = ThePartitionManager->iterateObjectsInRange(
+			enemy->getPosition(), sight, FROM_CENTER_2D, filters, ITER_FASTEST);
+		MemoryPoolObjectHolder hold(iter);
+		Object *best = nullptr;
+		Real bestDistance = sight*sight;
+		for (Object *target = iter->first(); target; target = iter->next())
+		{
+			if (!operationSalvageParticipant(target->getControllingPlayer()) ||
+				target->isEffectivelyDead() || target->isDestroyed() || target->isContained() ||
+				!(target->isKindOf(KINDOF_STRUCTURE) || target->isKindOf(KINDOF_INFANTRY) || target->isKindOf(KINDOF_VEHICLE)) ||
+				(target->isKindOf(KINDOF_HERO) && target->isDisabledByType(DISABLED_SCRIPT_DISABLED)) ||
+				target->getShroudedStatus(owner->getPlayerIndex()) != OBJECTSHROUD_CLEAR ||
+				(target->testStatus(OBJECT_STATUS_STEALTHED) && !target->testStatus(OBJECT_STATUS_DETECTED)))
+				continue;
+			const CanAttackResult canAttack = enemy->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET, target, CMD_FROM_AI);
+			if (canAttack != ATTACKRESULT_POSSIBLE && canAttack != ATTACKRESULT_POSSIBLE_AFTER_MOVING)
+				continue;
+			const Real dx = enemy->getPosition()->x - target->getPosition()->x;
+			const Real dy = enemy->getPosition()->y - target->getPosition()->y;
+			const Real d = dx*dx + dy*dy;
+			if (d < bestDistance || (d == bestDistance && best && target->getID() < best->getID()))
+			{
+				best = target;
+				bestDistance = d;
+			}
+		}
+		if (best)
+			ai->aiAttackObject(best, NO_MAX_SHOTS_LIMIT, CMD_FROM_AI);
 	}
 }
 
@@ -4324,6 +4386,7 @@ void GameLogic::update()
 	operationSalvageReviveTick();
 	operationSalvageCaptureTick();
 	operationSalvageScoutTick();
+	operationSalvageEngagementTick();
 
 	// Note - TerrainLogic update needs to happen after ScriptEngine update, but before object updates.  jba.
 	// This way changes in bridges are noted in the script engine before being cleared in TerrainLogic->update

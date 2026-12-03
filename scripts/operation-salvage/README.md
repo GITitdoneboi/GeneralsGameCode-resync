@@ -157,3 +157,13 @@ All three clients observed 600 frames (start 151, deadline 751), passed
 all seven opening and six economy checks, and matched 301 continuation
 frames following checkpoint export at frame 1100. Alert behavior was
 observed by the user; interrupted capture and revive need dedicated tests.
+
+## Phase 6: enemy engagement
+
+Capture work renews the hero's existing serialized detection timer for
+two seconds, making the hero targetable while working and briefly afterward.
+All mobile enemy fighters periodically acquire the closest valid hostile
+in their own vision, using ordinary weapon eligibility and fog/stealth
+checks. Investigation without sight still uses attack-move. Existing
+attack orders are not replaced, and downed heroes are not new targets.
+Compiled; live engagement and three-client regression remain to be tested.
