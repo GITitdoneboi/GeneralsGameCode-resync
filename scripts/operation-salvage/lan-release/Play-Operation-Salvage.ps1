@@ -45,6 +45,10 @@ foreach($f in 'INIZH.big','MapsZH.big','W3DZH.big','WindowZH.big','TerrainZH.big
 $GameDirectory|Set-Content -LiteralPath $remember -Encoding UTF8
 $profile=Join-Path $ProfileRoot 'UserData'
 New-Item -ItemType Directory -Force -Path $profile|Out-Null
+# Title art is installed only inside the isolated preview profile.
+$textureFolder=Join-Path $profile 'Textures'
+New-Item -ItemType Directory -Force $textureFolder|Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageTitle.tga') -Destination (Join-Path $textureFolder 'SalvageTitle.tga') -Force
 $options=Join-Path $profile 'Options.ini'
 $lines=if(Test-Path $options){@(Get-Content -LiteralPath $options)}else{@('IdealStaticGameLOD = High','StaticGameLOD = High')}
 if(!$Windowed){

@@ -69,6 +69,13 @@
 #include "W3DDevice/GameClient/W3DGadget.h"
 
 #include "GameClient/GUICallbacks.h"
+#include "W3DDevice/GameClient/W3DGUICallbacks.h"
+#include "GameClient/Image.h"
+#include "GameClient/DisplayString.h"
+#include "GameClient/GameFont.h"
+#include "Common/FileSystem.h"
+#include "Common/GlobalData.h"
+#include <cstdlib>
 
 //-----------------------------------------------------------------------------
 // DEFINES ////////////////////////////////////////////////////////////////////
@@ -146,9 +153,79 @@ static void advancePosition(GameWindow *window, const Image *image, UnsignedInt 
 
 }
 
+// Original artwork is read only from the isolated Salvage profile.
+// The reversed horizontal UVs mirror the image without altering its source.
+static bool salvageTitleActive()
+{
+	if(!std::getenv("GENERALS_SALVAGE_LAN_PREVIEW") || !TheGlobalData || !TheFileSystem)return false;
+	AsciiString path;
+	path.format(USER_TGA_DIR_PATH, TheGlobalData->getPath_UserData().str());
+	path.concat("SalvageTitle.tga");
+	return TheFileSystem->doesFileExist(path.str());
+}
+static void salvageTitleText(WinInstanceData *instData, Int x, Int y, Int pointSize, Color color)
+{
+	DisplayString *str=instData->getTextDisplayString();
+	if(!str)return;
+	GameFont *font=TheFontLibrary->getFont("Arial",pointSize,TRUE);
+	if(font!=str->getFont())str->setFont(font);
+	str->draw(x,y,color,GameMakeColor(8,11,15,240),1,2);
+}
+static void W3DSalvageBackdropDraw(GameWindow *window, WinInstanceData *instData)
+{
+	const Int w=TheDisplay->getWidth(),h=TheDisplay->getHeight();
+	const Image *image=TheMappedImageCollection->findImageByName("OperationSalvageTitle");
+	if(!image)
+	{
+		Image *created=newInstance(Image);
+		created->setName("OperationSalvageTitle");
+		created->setFilename("SalvageTitle.tga");
+		created->setTextureWidth(2048);created->setTextureHeight(1024);
+		ICoord2D size={2048,1024};created->setImageSize(&size);
+		Region2D uv;uv.lo.x=1;uv.lo.y=0;uv.hi.x=0;uv.hi.y=1;
+		created->setUV(&uv);TheMappedImageCollection->addImage(created);image=created;
+	}
+	TheDisplay->drawImage(image,0,0,w,h,0xFFFFFFFF,Display::DRAW_IMAGE_SOLID);
+	// Subtle dark menu panel. Keep the three portraits unobscured.
+	const Int x=w*66/100;
+	TheDisplay->drawFillRect(x-12,0,w-x+12,h,GameMakeColor(9,15,21,92));
+	salvageTitleText(instData,x,h*27/1000,(std::max)(12,h*26/1000),GameMakeColor(219,173,106,255));
+	TheDisplay->drawLine(x,h*166/1000,w*96/100,h*166/1000,2,GameMakeColor(196,145,78,220));
+}
+static void W3DSalvageLogoDraw(GameWindow *window, WinInstanceData *instData)
+{
+	const Int w=TheDisplay->getWidth(),h=TheDisplay->getHeight();
+	salvageTitleText(instData,w*66/100,h*66/1000,(std::max)(22,(std::min)(h*60/1000,w*53/1000)),GameMakeColor(242,239,229,255));
+}
+static void W3DSalvageButtonDraw(GameWindow *window, WinInstanceData *instData)
+{
+	ICoord2D pos,size;window->winGetScreenPosition(&pos.x,&pos.y);window->winGetSize(&size.x,&size.y);
+	const bool enabled=BitIsSet(window->winGetStatus(),WIN_STATUS_ENABLED);
+	const bool hover=enabled && BitIsSet(instData->getState(),WIN_STATE_HILITED);
+	TheDisplay->drawFillRect(pos.x,pos.y,size.x,size.y,hover?GameMakeColor(77,61,40,235):GameMakeColor(19,28,34,215));
+	TheDisplay->drawOpenRect(pos.x,pos.y,size.x,size.y,1,hover?GameMakeColor(219,173,106,255):GameMakeColor(96,110,113,210));
+	TheDisplay->drawFillRect(pos.x,pos.y, (std::max)(3,size.x/100),size.y,hover?GameMakeColor(229,184,108,255):GameMakeColor(120,109,82,255));
+	drawText(window,instData);
+}
+static void salvageMenuStyleButtons(GameWindow *window)
+{
+	for(GameWindow *child=window->winGetChild();child;child=child->winGetNext())
+	{
+		if(BitIsSet(child->winGetStyle(),GWS_PUSH_BUTTON))
+		{
+			child->winSetDrawFunc(W3DSalvageButtonDraw);
+			const Color shadow=GameMakeColor(9,13,17,255);
+			child->winSetEnabledTextColors(GameMakeColor(230,232,228,255),shadow);
+			child->winSetHiliteTextColors(GameMakeColor(255,224,173,255),shadow);
+			child->winSetDisabledTextColors(GameMakeColor(125,135,136,255),shadow);
+		}
+		salvageMenuStyleButtons(child);
+	}
+}
+
 void W3DShellMenuSchemeDraw( GameWindow *window, WinInstanceData *instData )
 {
-	if(TheShell && TheShell->isShellActive())
+	if(TheShell && TheShell->isShellActive() && !salvageTitleActive())
 		TheShell->getShellMenuSchemeManager()->draw();
 }
 
@@ -993,6 +1070,24 @@ void W3DMainMenuInit( WindowLayout *layout, void *userData )
 	clipRegion.hi.y = y + height + 10;
 */
 	MainMenuInit( layout, userData );
+	if(salvageTitleActive())
+	{
+		GameWindow *parent=TheWindowManager->winGetWindowFromId(nullptr,TheNameKeyGenerator->nameToKey("MainMenu.wnd:MainMenuParent"));
+		if(parent)
+		{
+			parent->winGetInstanceData()->setText(UnicodeString(L"OPERATION"));
+			parent->winSetDrawFunc(W3DSalvageBackdropDraw);
+			GameWindow *logo=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey("MainMenu.wnd:Logo"));
+			if(logo)
+			{
+				logo->winGetInstanceData()->setText(UnicodeString(L"SALVAGE"));
+				logo->winSetDrawFunc(W3DSalvageLogoDraw);
+			}
+			GameWindow *ruler=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey("MainMenu.wnd:MainMenuRuler"));
+			if(ruler)ruler->winSetDrawFunc(W3DNoDraw);
+			salvageMenuStyleButtons(parent);
+		}
+	}
 }
 
 void W3DCreditsMenuDraw( GameWindow *window, WinInstanceData *instData )
