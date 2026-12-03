@@ -651,3 +651,31 @@ The wall-clock wait takes place after the initial source-state comparison,
 rather than altering process clocks or the simulated frame counter.
 
 Negative gameplay-settings regression: 20261203-135821-WrongSetup-02e93430, 3 peers, changed starting cash; RESUME_PREFLIGHT_WRONGSETUP_PASS actual=COMPAT_BLOCKED, exit code 0. The earlier overlapping attempt could not join slot 1 and was not counted.
+
+### Direct crash-rejoin prototype: stage 5 (repeated recovery)
+
+The generation-aware automatic QA path consumes each signed grant once,
+allocates four distinct ports per recovery (barrier, watcher, final UDP,
+temporary bootstrap), and generates a fresh key. The generation is
+included in signed proof and grant. All players atomically persist the
+next DPAPI ticket before READY; after the authenticated release the
+original host starts the next listener and each living guest (including
+the restarted guest) re-establishes its mutually authenticated watcher.
+The original match/slot identity and original setup/rules remain bound.
+No replay or control file is used. Separate per-epoch continuation, CRC
+and release logs preserve evidence. Maximum 32 recovery generations
+within the bounded port range. A failure during destructive rebase is
+still fail-closed, and a crash before a new watcher authenticates is
+not covered by this prototype.
+
+20261203-140705-RejoinProof-44d78079: three graphical Windows/Vulkan
+peers on one PC. Original host PID 2292 stayed alive. Three consecutive
+recoveries in one match: slot 2 frame 499 (replacement PID 10708),
+slot 1 frame 910 (PID 22680), slot 2 again frame 1319 (PID 18892).
+Each epoch had 301/301 exact continuation samples, authenticated tagged
+CRC messages, verified replacement unit movement (73, 73, 64 distinct
+state signatures respectively), signed snapshots, rejection of an active
+duplicate and invalid proof, and successful watcher re-arm on distinct
+ports. Exit code 0, REPEATED_CRASH_REJOIN_PASS rounds=3.
+Reproduce with -Mode RejoinProof -Players 3 -ExerciseRejoinRelease
+-ExerciseRejoinMove -ExerciseAutoRejoin -RejoinRounds 3 -AlternateRejoinSlot.

@@ -1024,9 +1024,10 @@ void privateLanPublishReconnectSnapshot(std::vector<unsigned char> &bytes,unsign
     job->snapshot.frame=frame;job->snapshot.crc=crc;job->snapshot.rng=rng;job->snapshot.counter=counter;
     job->snapshot.bytes=(unsigned)bytes.size();job->payload.swap(bytes);job->snapshotState=1;
 }
-bool privateLanGetAutoRejoinEpoch(unsigned state[6],unsigned digest[8],unsigned epochDigest[8],char key[33],unsigned &missing){
-    return autoRejoinGetEpoch(state,digest,epochDigest,key,missing);
+bool privateLanGetAutoRejoinEpoch(unsigned state[6],unsigned digest[8],unsigned epochDigest[8],char key[33],unsigned &missing,unsigned &generation){
+    return autoRejoinGetEpoch(state,digest,epochDigest,key,missing,generation);
 }
 bool privateLanAutoRejoinHold(){return autoRejoinHold();}
-void privateLanAutoRejoinComplete(){autoRejoinComplete();}
+bool privateLanAutoRejoinPrepareNext(){return autoRejoinPrepareNext();}
+void privateLanAutoRejoinComplete(){autoRejoinComplete(TheLAN?TheLAN->GetMyGame():nullptr);}
 void privateLanCancelAutoRejoin(){autoRejoinCancel();}

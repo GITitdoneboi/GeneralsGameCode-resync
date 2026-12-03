@@ -1,7 +1,8 @@
 // First-stage crash-rejoin credentials and authenticated proof.
 // Snapshot staging is QA-only; no UDP session key or gameplay admission is granted.
+static constexpr unsigned REJOIN_MAX_GENERATIONS=32;
 struct RejoinTicket {
-    unsigned version=1,localIP=0,hostIP=0,port=0,optionsBytes=0;
+    unsigned version=2,localIP=0,hostIP=0,port=0,optionsBytes=0,generation=0;
     int seed=0;
     IdentityReceipt receipt={};
     CompatDigest executable={};
@@ -12,9 +13,9 @@ static std::string rejoinPath(const IdentityMatch &match) {
 }
 static bool rejoinValidTicket(const RejoinTicket &t,const IdentityMatch &match) {
     IdentityReceipt receipt;IdentityKey key;CompatDigest exe;
-    return t.version==1 && t.receipt.match==match && t.receipt.slot<MAX_SLOTS &&
+    return t.version==2 && t.generation<=REJOIN_MAX_GENERATIONS && t.receipt.match==match && t.receipt.slot<MAX_SLOTS &&
         (t.receipt.mask&(1u<<t.receipt.slot)) && (t.receipt.mask&1u) &&
-        compatEndpoint(t.localIP) && compatEndpoint(t.hostIP) && t.port>=1024 && t.port<=65535 &&
+        compatEndpoint(t.localIP) && compatEndpoint(t.hostIP) && t.port>=1025+4*t.generation && t.port<=65533 &&
         t.optionsBytes>0 && t.optionsBytes<sizeof(t.options) && t.options[t.optionsBytes]==0 &&
         strlen(t.options)==t.optionsBytes &&
         identityReadReceipt(match,receipt) && !memcmp(&receipt,&t.receipt,sizeof(receipt)) &&
@@ -43,6 +44,15 @@ static bool rejoinCheckSetupAndRules(const RejoinTicket &t){
     return compatSetupDigest(&game,setup,roster) && setup==t.receipt.setup && roster==t.receipt.mask &&
         compatBuildRulesManifest(game.getMap(),manifest,sources,rules) && rules==t.receipt.rules;
 }
+static bool rejoinWriteTicket(const RejoinTicket &t) {
+    DATA_BLOB input={sizeof(t),(BYTE*)&t},output={};
+    if(!CryptProtectData(&input,L"Private LAN reconnect ticket",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&output))return false;
+    const std::string path=rejoinPath(t.receipt.match),temp=path+".pending-"+std::to_string(GetCurrentProcessId());
+    bool ok=output.cbData<8192 && identityWriteNew(temp,output.pbData,output.cbData);
+    LocalFree(output.pbData);
+    if(ok){ok=MoveFileExA(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;if(!ok)DeleteFileA(temp.c_str());}
+    return ok;
+}
 static bool rejoinStoreTicket(const CompatMatchBinding &binding,LANGameInfo *game,RejoinTicket &t) {
     if(!binding.valid || !binding.identityBound || !game)return false;
     const int slot=game->getLocalSlotNum();
@@ -51,18 +61,11 @@ static bool rejoinStoreTicket(const CompatMatchBinding &binding,LANGameInfo *gam
     t.localIP=game->getConstLANSlot(slot)->getIP();t.hostIP=game->getConstLANSlot(0)->getIP();
     unsigned base=38088;char portText[16]={};DWORD len=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_PORT",portText,sizeof(portText));
     if(len){if(len>=sizeof(portText))return false;char *end=nullptr;base=strtoul(portText,&end,10);if(*end)return false;}
-    if(base<1024 || base>=65535)return false;t.port=base+1;
+    if(base<1024 || base>65532)return false;t.port=base+1;
     AsciiString opts=GameInfoToAsciiString(game);
     if(opts.isEmpty() || opts.getLength()>=sizeof(t.options))return false;
     t.optionsBytes=opts.getLength();memcpy(t.options,opts.str(),t.optionsBytes);
-    if(!compatDiskExe(t.executable) || !rejoinValidTicket(t,t.receipt.match))return false;
-    DATA_BLOB input={sizeof(t),(BYTE*)&t},output={};
-    if(!CryptProtectData(&input,L"Private LAN reconnect ticket",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&output))return false;
-    const std::string path=rejoinPath(t.receipt.match),temp=path+".pending-"+std::to_string(GetCurrentProcessId());
-    bool ok=output.cbData<8192 && identityWriteNew(temp,output.pbData,output.cbData);
-    LocalFree(output.pbData);
-    if(ok){ok=MoveFileExA(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;if(!ok)DeleteFileA(temp.c_str());}
-    return ok;
+    return compatDiskExe(t.executable) && rejoinValidTicket(t,t.receipt.match) && rejoinWriteTicket(t);
 }
 #pragma pack(push,1)
 struct RejoinHello {

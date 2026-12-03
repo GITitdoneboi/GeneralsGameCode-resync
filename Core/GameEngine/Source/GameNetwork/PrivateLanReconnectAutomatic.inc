@@ -6,7 +6,7 @@
 #pragma pack(push,1)
 struct AutoRejoinHello {
     RejoinHello base;
-    unsigned mode=0; // 1 original watcher, 2 restarted guest
+    unsigned mode=0,generation=0; // 1 watcher, 2 restarted guest
     IdentityPublic identity={},exchange={};
 };
 struct AutoRejoinProof {
@@ -15,7 +15,7 @@ struct AutoRejoinProof {
     IdentitySignature signature={};
 };
 struct AutoRejoinEpoch {
-    unsigned version=1,missing=0,mask=0,port=0;
+    unsigned version=2,missing=0,mask=0,port=0,generation=0;
     IdentityMatch match={},nonce={};
     RejoinSnapshot snapshot;
 };
@@ -28,7 +28,7 @@ struct AutoRejoinGrant {
 struct AutoRejoinPlan {
     unsigned state[6]={},digest[8]={},epochDigest[8]={};
     char key[33]={};
-    unsigned missing=0;
+    unsigned missing=0,generation=0;
 };
 struct AutoRejoinECDH {
     BCRYPT_ALG_HANDLE alg=nullptr;
@@ -112,7 +112,7 @@ static bool autoRejoinClientProof(AutoRejoinChannel &channel,const RejoinTicket 
     bool wrong,const std::atomic<bool> &cancelled){
     AutoRejoinECDH ephemeral;AutoRejoinHello hello;AutoRejoinProof proof;
     if(!ephemeral.open())return false;
-    hello.mode=mode;hello.identity=key.pub;hello.exchange=ephemeral.pub;
+    hello.mode=mode;hello.generation=t.generation;hello.identity=key.pub;hello.exchange=ephemeral.pub;
     hello.base.slot=t.receipt.slot;hello.base.match=t.receipt.match;hello.base.rules=t.receipt.rules;
     hello.base.setup=t.receipt.setup;hello.base.roster=t.receipt.roster;hello.base.executable=t.executable;
     CompatDigest hash={},fingerprint={};IdentitySignature sig;SOCKET sock=channel.socket.value;
@@ -133,7 +133,7 @@ static bool autoRejoinClientProof(AutoRejoinChannel &channel,const RejoinTicket 
 }
 static bool autoRejoinMakePlan(const AutoRejoinEpoch &epoch,const RejoinTicket &t,const char *key,AutoRejoinPlan &plan){
     const auto &s=epoch.snapshot;
-    if(epoch.version!=1 || epoch.match!=t.receipt.match || epoch.mask!=t.receipt.mask ||
+    if(epoch.version!=2 || t.generation>=REJOIN_MAX_GENERATIONS || epoch.generation!=t.generation+1 || epoch.match!=t.receipt.match || epoch.mask!=t.receipt.mask ||
         epoch.missing==0 || epoch.missing>=MAX_SLOTS || !(epoch.mask&(1u<<epoch.missing)) ||
         epoch.port!=t.port+1 || epoch.port>=65535 || s.version!=1 || !s.frame ||
         s.frame>0x7fffffffu-4096u || s.bytes<16 || s.bytes>CHECKPOINT_TRANSFER_LIMIT ||
@@ -141,7 +141,7 @@ static bool autoRejoinMakePlan(const AutoRejoinEpoch &epoch,const RejoinTicket &
     unsigned char raw[16]={};if(!identityHexRead(key,raw,16))return false;
     SecureZeroMemory(raw,sizeof(raw));
     plan.state[0]=s.frame;plan.state[1]=s.crc;plan.state[2]=s.rng;plan.state[3]=s.counter;
-    plan.state[4]=epoch.mask;plan.state[5]=epoch.port;plan.missing=epoch.missing;
+    plan.state[4]=epoch.mask;plan.state[5]=epoch.port;plan.missing=epoch.missing;plan.generation=epoch.generation;
     memcpy(plan.digest,s.sha.data(),32);memcpy(plan.key,key,33);
     CompatDigest hash={};
     if(!compatDigest(&epoch,sizeof(epoch),hash))return false;
@@ -180,13 +180,14 @@ struct AutoRejoinWinsock {
     ~AutoRejoinWinsock(){if(ready)WSACleanup();}
 };
 struct AutoRejoinJob {
-    RejoinTicket ticket;
+    RejoinTicket ticket,nextTicket;
     unsigned ips[MAX_SLOTS]={};
     std::string log;
     std::shared_ptr<IdentityKey> key;
     std::atomic<bool> cancelled{false};
     std::atomic<unsigned> snapshotRequest{0};
     std::atomic<int> snapshotState{0},status{0};
+    bool nextPersisted=false; // main-thread only
     AutoRejoinPlan plan;
     RejoinSnapshot snapshot;
     std::vector<unsigned char> payload;
@@ -203,6 +204,7 @@ struct AutoRejoinJob {
         }
         if(!channel){rejoinLog(log,"REJOIN_WATCH_FAILED",ticket.receipt.slot);status=-1;return;}
         rejoinLog(log,"REJOIN_WATCH_READY",ticket.receipt.slot);
+        if(FILE *f=fopen(log.c_str(),"a")){fprintf(f,"REJOIN_WATCH_EPOCH slot=%u generation=%u port=%u\n",ticket.receipt.slot,ticket.generation,ticket.port);fclose(f);}
         AutoRejoinEpoch epoch;
         if(!autoRejoinReceiveGrant(*channel,ticket,epoch,plan,cancelled) || epoch.missing==ticket.receipt.slot){
             if(!cancelled.load())rejoinLog(log,"REJOIN_WATCH_CLOSED",ticket.receipt.slot);status=-1;return;
@@ -217,6 +219,7 @@ struct AutoRejoinJob {
         if(listener.value==INVALID_SOCKET || bind(listener.value,(sockaddr*)&address,sizeof(address)) ||
             listen(listener.value,MAX_SLOTS)){rejoinLog(log,"REJOIN_LISTENER_FAILED",0);status=-1;return;}
         rejoinLog(log,"REJOIN_PROBE_LISTENING",0);
+        if(FILE *f=fopen(log.c_str(),"a")){fprintf(f,"REJOIN_LISTENER_EPOCH generation=%u port=%u\n",ticket.generation,ticket.port);fclose(f);}
         std::unique_ptr<AutoRejoinChannel> watchers[MAX_SLOTS];bool seen[MAX_SLOTS]={};
         // A crash may occur hours into a match. The listener is owned by the
         // active match, and is cancelled on match/lobby teardown, not a clock.
@@ -238,7 +241,7 @@ struct AutoRejoinJob {
             if(channel->socket.value==INVALID_SOCKET || !checkpointSocketTimeout(channel->socket.value))continue;
             AutoRejoinHello hello;
             if(!checkpointTransferBytes(channel->socket.value,&hello,sizeof(hello),false,cancelled) ||
-                !rejoinHelloMatches(hello.base,ticket) || ips[hello.base.slot]!=ntohl(from.sin_addr.s_addr) ||
+                !rejoinHelloMatches(hello.base,ticket) || hello.generation!=ticket.generation || ips[hello.base.slot]!=ntohl(from.sin_addr.s_addr) ||
                 (hello.mode!=1 && hello.mode!=2)){
                 rejoinLog(log,"REJOIN_HELLO_REJECTED",hello.base.slot);continue;
             }
@@ -254,6 +257,7 @@ struct AutoRejoinJob {
             }
             if(hello.mode==1){
                 watchers[slot]=std::move(channel);seen[slot]=true;rejoinLog(log,"REJOIN_WATCH_AUTHENTICATED",slot);
+                if(FILE *f=fopen(log.c_str(),"a")){fprintf(f,"REJOIN_WATCH_AUTH_EPOCH slot=%u generation=%u port=%u\n",slot,ticket.generation,ticket.port);fclose(f);}
                 continue;
             }
             rejoinLog(log,"REJOIN_AUTHENTICATED_NOT_JOINED",slot);
@@ -262,7 +266,7 @@ struct AutoRejoinJob {
             snapshotRequest=slot;const DWORD requested=GetTickCount();
             while(!cancelled.load() && snapshotState.load()==0 && GetTickCount()-requested<30000u)Sleep(10);
             AutoRejoinEpoch epoch;epoch.missing=slot;epoch.mask=ticket.receipt.mask;epoch.port=ticket.port+1;
-            epoch.match=ticket.receipt.match;
+            epoch.match=ticket.receipt.match;epoch.generation=ticket.generation+1;
             unsigned char random[16]={};char newKey[33]={};
             bool ok=!cancelled.load() && snapshotState.load()==1 && payload.size()==snapshot.bytes &&
                 compatDigest(payload.data(),snapshot.bytes,snapshot.sha) &&
@@ -286,7 +290,7 @@ struct AutoRejoinJob {
             SecureZeroMemory(newKey,sizeof(newKey));
             if(ok){rejoinLog(log,"REJOIN_EPOCH_DISTRIBUTED",slot);status=1;}
             else{rejoinLog(log,"REJOIN_SNAPSHOT_FAILED",slot);status=-1;}
-            return; // one epoch per match in this initial automatic QA path
+            return; // main thread re-arms only after the verified barrier completes
         }
         status=-1;
     }
@@ -325,24 +329,42 @@ static bool autoRejoinGuest(const RejoinTicket &t,bool wrong,std::string &receiv
         "type=REJOIN_PROBE_ONLY\nframe=%u\ncrc=%08X\nrng=%08X\nobject_counter=%u\nbytes=%u\nsha256=%s\n",
         snap.frame,snap.crc,snap.rng,snap.counter,snap.bytes,identityHex(snap.sha.data(),32).c_str());
     if(n<=0 || (unsigned)n>=sizeof(meta) || !identityWriteNew(path+".txt",meta,n)){DeleteFileA(path.c_str());return false;}
-    autoRejoinCancel();auto job=std::make_shared<AutoRejoinJob>();job->ticket=t;job->plan=plan;job->status=1;
+    autoRejoinCancel();auto job=std::make_shared<AutoRejoinJob>();job->ticket=t;job->plan=plan;job->status=1;job->log=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt";
     SecureZeroMemory(plan.key,sizeof(plan.key));autoRejoinJob=job;
     receivedPath=path;receivedSnapshot=snap;
     rejoinLog(std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt","REJOIN_SIGNED_EPOCH_RECEIVED",t.receipt.slot);
     return true;
 }
 // Main thread copies a plan only after the worker's release publication.
-static bool autoRejoinGetEpoch(unsigned state[6],unsigned digest[8],unsigned epochDigest[8],char key[33],unsigned &missing){
+static bool autoRejoinGetEpoch(unsigned state[6],unsigned digest[8],unsigned epochDigest[8],char key[33],unsigned &missing,unsigned &generation){
     auto job=autoRejoinJob;
     if(!job || job->cancelled.load() || job->status.load()!=1)return false;
     memcpy(state,job->plan.state,24);memcpy(digest,job->plan.digest,32);memcpy(epochDigest,job->plan.epochDigest,32);
-    memcpy(key,job->plan.key,33);missing=job->plan.missing;return true;
+    memcpy(key,job->plan.key,33);missing=job->plan.missing;generation=job->plan.generation;return true;
 }
 static bool autoRejoinHold(){
     auto job=autoRejoinJob;
     return job && !job->ticket.receipt.slot && !job->cancelled.load() &&
         job->snapshotState.load()==1 && job->status.load()==0;
 }
-static void autoRejoinComplete(){
-    auto job=autoRejoinJob;if(job){SecureZeroMemory(job->plan.key,sizeof(job->plan.key));job->status=2;}
+// Before READY, persist the next epoch ticket atomically. This prevents a
+// successful release from leaving a restarted player with only the old port.
+// A crash during the barrier itself is still a fail-closed QA failure.
+static bool autoRejoinPrepareNext(){
+    auto job=autoRejoinJob;
+    if(!job || job->status.load()!=1 || job->cancelled.load())return false;
+    if(job->plan.generation!=job->ticket.generation+1)return false;
+    if(job->plan.generation>=REJOIN_MAX_GENERATIONS || job->ticket.port>65529u)return true;
+    RejoinTicket next=job->ticket;next.generation=job->plan.generation;next.port+=4;
+    if(!rejoinValidTicket(next,next.receipt.match) || !rejoinWriteTicket(next)){
+        rejoinLog(job->log,"REJOIN_NEXT_TICKET_FAILED",next.receipt.slot);return false;
+    }
+    job->nextTicket=next;job->nextPersisted=true;
+    if(FILE *f=fopen(job->log.c_str(),"a")){fprintf(f,"REJOIN_NEXT_TICKET_SAVED slot=%u generation=%u port=%u\n",next.receipt.slot,next.generation,next.port);fclose(f);}
+    return true;
+}
+static void autoRejoinComplete(LANGameInfo *game){
+    auto job=autoRejoinJob;if(!job)return;
+    SecureZeroMemory(job->plan.key,sizeof(job->plan.key));job->status=2;
+    if(job->nextPersisted && game)autoRejoinStart(job->nextTicket,game,job->log);
 }

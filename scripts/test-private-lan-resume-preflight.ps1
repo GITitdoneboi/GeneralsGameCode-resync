@@ -9,6 +9,8 @@ param(
  [ValidateRange(1,18000)][int]$ExportFrame=90,
  [ValidateRange(0,6)][int]$AIPlayers=0,
  [ValidateRange(0,600)][int]$RejoinDelaySeconds=0,
+ [ValidateRange(1,4)][int]$RejoinRounds=1,
+ [switch]$AlternateRejoinSlot,
  [switch]$NativePicker,
  [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove, [switch]$ExerciseAutoRejoin
 )
@@ -16,6 +18,8 @@ $ErrorActionPreference='Stop'
 if($ExerciseAutoRejoin -and !$ExerciseRejoinRelease){throw 'Automatic rejoin requires release verification'};if($ExerciseRejoinMove -and !$ExerciseRejoinRelease){throw 'Movement requires release fixture'};if($ExerciseRejoinRelease -and $Mode -ne 'RejoinProof'){throw 'Release fixture requires RejoinProof'}
 if($Players+$AIPlayers -gt 8){throw 'Maximum eight total armies'}
 if($RejoinDelaySeconds -and !$ExerciseAutoRejoin){throw 'Late reconnect delay requires automatic mode'}
+if($RejoinRounds -gt 1 -and !$ExerciseAutoRejoin){throw 'Repeated rejoin requires automatic mode'}
+if($AlternateRejoinSlot -and ($Players -lt 3 -or $RejoinRounds -lt 2)){throw 'Alternating crashed slots requires three players and multiple rounds'}
 if($NativePicker -and $Mode -ne 'Picker'){throw 'NativePicker is only valid for Picker'}
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
 $Runtime=(Resolve-Path -LiteralPath $Runtime).Path
@@ -275,7 +279,30 @@ public static class ResumePickerNativeWindows {
      }
      Write-Host "REJOIN_LATE_MATCH_WAIT_PASS seconds=$RejoinDelaySeconds"
     }
-    $last=$Players-1;$guest=$procs[$last];$oldPid=$guest.Id;$hostPid=$procs[0].Id
+    $live=@($procs[0..($Players-1)]);$hostPid=$live[0].Id;$previousFrame=$ExportFrame+300
+    for($round=1;$round -le $RejoinRounds;$round++){
+    $last=if($AlternateRejoinSlot -and ($round%2 -eq 0)){$Players-2}else{$Players-1}
+    $guest=$live[$last];$oldPid=$guest.Id
+    $suffix=if($round -eq 1){''}else{"-epoch$round"}
+    $port=[int]$env:GENERALS_RESYNC_PRIVATE_PORT+1+4*($round-1)
+    $priorGuest=Get-Content "$run\slot$last\private-rejoin.txt" -Raw
+    $priorHost=Get-Content $hostLog -Raw
+    $beforeSnapshots=@(Get-ChildItem "$run\slot$last\PrivateResume" -Filter 'rejoin-live-*.sav'|ForEach-Object FullName)
+    if($ExerciseAutoRejoin){
+     $watchTimer=[Diagnostics.Stopwatch]::StartNew()
+     do {
+      if(@($live|Where-Object {$_.HasExited}).Count -or $watchTimer.Elapsed.TotalSeconds -gt 30){throw "Epoch $round watchers not ready"}
+      $watchLog=Get-Content $hostLog -Raw
+      $watchCount=@(1..($Players-1)|Where-Object {
+       $watchLog -match "REJOIN_WATCH_AUTH_EPOCH slot=$_ generation=$($round-1) port=$port"
+      }).Count
+      Start-Sleep -Milliseconds 200
+     }until($watchCount -eq $Players-1)
+     foreach($i in 1..($Players-1)){
+      if((Get-Content "$run\slot$i\private-rejoin.txt" -Raw) -notmatch "REJOIN_WATCH_EPOCH slot=$i generation=$($round-1) port=$port"){throw "Guest did not verify new watcher channel $i"}
+     }
+     Write-Host "REJOIN_EPOCH_WATCHERS_PASS generation=$($round-1) port=$port count=$watchCount"
+    }
 
     $env:GENERALS_RESYNC_TEST_REJOIN_HOST=$null
     $env:GENERALS_RESYNC_TEST_REJOIN_MATCH=$matchId
@@ -285,7 +312,7 @@ public static class ResumePickerNativeWindows {
     if($ExerciseAutoRejoin){
      # A valid copied credential must not be able to replace a live original.
      # Use a separate isolated profile, so no running profile is modified.
-     $dupDir="$run\duplicate-slot$last";New-Item -ItemType Directory $dupDir|Out-Null
+     $dupDir="$run\duplicate-slot$last-epoch$round";New-Item -ItemType Directory $dupDir|Out-Null
      Copy-Item "$run\slot$last\PrivateResume" "$dupDir\PrivateResume" -Recurse
      Copy-Item "$run\slot$last\Options.ini" "$dupDir\Options.ini"
      $env:GENERALS_RESYNC_TEST_USERDATA=$dupDir
@@ -299,8 +326,8 @@ public static class ResumePickerNativeWindows {
       Start-Sleep -Milliseconds 200
      }
      if((Get-Content $dupResult -Raw).Trim() -ne "REJOIN_PROOF_REJECTED slot=$last" -or $guest.HasExited -or $procs[0].HasExited -or
-        (Get-Content $hostLog -Raw) -notmatch "REJOIN_SLOT_STILL_ACTIVE slot=$last" -or
-        (Get-Content $hostLog -Raw) -match 'REJOIN_SNAPSHOT_SENT'){throw 'Live duplicate not safely rejected'}
+        ((Get-Content $hostLog -Raw).Substring($priorHost.Length)) -notmatch "REJOIN_SLOT_STILL_ACTIVE slot=$last" -or
+        ((Get-Content $hostLog -Raw).Substring($priorHost.Length)) -match 'REJOIN_SNAPSHOT_SENT'){throw 'Live duplicate not safely rejected'}
      Stop-Process -Id $dup.Id -Force;$dup.WaitForExit(15000)|Out-Null
      Write-Host "REJOIN_ACTIVE_SLOT_DUPLICATE_REJECTED slot=$last original_pid=$oldPid"
     }
@@ -309,6 +336,8 @@ public static class ResumePickerNativeWindows {
     $env:GENERALS_RESYNC_TEST_USERDATA="$run\slot$last"
     $env:GENERALS_RESYNC_TEST_SLOT="$last"
     $resultFile="$run\slot$last\private-rejoin-probe.txt"
+    $oldLoad="$run\slot$last\private-rejoin-load.txt"
+    if(Test-Path $oldLoad){Move-Item $oldLoad "$run\slot$last\private-rejoin-load-before-epoch$round.txt"}
     foreach($wrong in @($true,$false)){
      if(Test-Path $resultFile){Remove-Item -LiteralPath $resultFile}
      $env:GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF=if($wrong){'1'}else{$null}
@@ -336,10 +365,10 @@ public static class ResumePickerNativeWindows {
       if($ExerciseRejoinRelease){
        if($loaded -notmatch 'frame=(\d+) crc=([A-F0-9]{8}) rng=([A-F0-9]{8}) counter=(\d+)'){throw 'Missing verified state'}
        $releaseFrame=[int]$Matches[1];$crc=$Matches[2];$rng=$Matches[3];$counter=[int]$Matches[4]
-       $snap=@(Get-ChildItem "$run\slot$last\PrivateResume" -Filter 'rejoin-live-*.sav')
+       $snap=@(Get-ChildItem "$run\slot$last\PrivateResume" -Filter 'rejoin-live-*.sav'|Where-Object {$_.FullName -notin $beforeSnapshots})
        if($snap.Count -ne 1){throw 'Missing signed snapshot'}
        $sha=(Get-FileHash $snap[0].FullName).Hash
-       $mask=('{0:X}' -f ((1 -shl $Players)-1));$newPort=[int]$env:GENERALS_RESYNC_PRIVATE_PORT+2
+       $mask=('{0:X}' -f ((1 -shl $Players)-1));$newPort=$port+1
        if(!$ExerciseAutoRejoin){
         "$releaseFrame $crc $rng $counter $mask $newPort $sha"|Set-Content "$run\release-control.tmp" -Encoding ascii
         Move-Item "$run\release-control.tmp" "$run\release-control.txt"
@@ -349,63 +378,82 @@ public static class ResumePickerNativeWindows {
        }
        $timer.Restart()
        do {
-        if($replacement.HasExited -or @($procs[0..($last-1)]|Where-Object {$_.HasExited}).Count){throw 'A surviving peer or replacement exited during release'}
-        $complete=@(0..$last|Where-Object {
-         $trace="$run\slot$_\private-rejoin-continuation.txt"
+        if($replacement.HasExited -or @(0..($Players-1)|Where-Object {$_ -ne $last -and $live[$_].HasExited}).Count){throw 'A surviving peer or replacement exited during release'}
+        $complete=@(0..($Players-1)|Where-Object {
+         $trace="$run\slot$_\private-rejoin-continuation$suffix.txt"
          (Test-Path $trace) -and @(Get-Content $trace).Count -eq 301
         }).Count
         if($timer.Elapsed.TotalSeconds -gt 90){throw 'Live rejoin continuation incomplete'}
         Start-Sleep -Milliseconds 200
        }until($complete -eq $Players)
-       $ready=@();$release=@();$firstHash=(Get-FileHash "$run\slot0\private-rejoin-continuation.txt").Hash
+       $ready=@();$release=@();$firstHash=(Get-FileHash "$run\slot0\private-rejoin-continuation$suffix.txt").Hash
        for($i=0;$i -lt $Players;$i++){
-        $trace=Get-Content "$run\slot$i\private-rejoin-release.txt" -Raw
+        $trace=Get-Content "$run\slot$i\private-rejoin-release$suffix.txt" -Raw
         $wasReplacement=[int]($i -eq $last)
-        if($trace -notmatch "REJOIN_RELEASE_PASS slot=$i frame=$releaseFrame prepared=1 ready=1 released=1 replacement=$wasReplacement"){throw "Release incomplete for slot $i"}
+                if($trace -notmatch "REJOIN_RELEASE_PASS slot=$i frame=$releaseFrame prepared=1 ready=1 released=1 replacement=$wasReplacement"){throw "Release incomplete for slot $i"}
+        if($trace -notmatch "generation=$round udp_port=$newPort"){throw "Wrong epoch UDP port on slot $i"}
         if($trace -notmatch 'RESUME_LOCAL_READY slot=\d+ tick=(\d+)'){throw 'Ready evidence missing'};$ready+=[uint64]$Matches[1]
         if($trace -notmatch 'RESUME_BARRIER_RELEASE slot=\d+ tick=(\d+)'){throw 'Release evidence missing'};$release+=[uint64]$Matches[1]
-        $continuation="$run\slot$i\private-rejoin-continuation.txt"
+        $continuation="$run\slot$i\private-rejoin-continuation$suffix.txt"
         $frames=@(Get-Content $continuation|ForEach-Object {[int]($_ -split ' ',2)[0]})
         if(($frames -join ',') -ne (($releaseFrame..($releaseFrame+300)) -join ',') -or (Get-FileHash $continuation).Hash -ne $firstHash){throw "Post-rejoin divergence slot $i"}
        }
        if(($release|Measure-Object -Minimum).Minimum -lt ($ready|Measure-Object -Maximum).Maximum){throw 'Released before all players ready'}
-       foreach($i in 0..$last){
-        $crcLog="$run\slot$i\private-rejoin-crc-messages.txt"
+       foreach($i in 0..($Players-1)){
+        $crcLog="$run\slot$i\private-rejoin-crc-messages$suffix.txt"
         if(!(Test-Path $crcLog) -or @(Get-Content $crcLog).Count -lt $Players -or (Select-String -Path $crcLog -Pattern 'tagged=0' -Quiet)){throw "Invalid post-release CRC messages slot $i"}
        }
        if($ExerciseRejoinMove){
         $move=Get-Content "$run\slot$last\startup-trace.txt" -Raw
-        if($move -notmatch 'REJOIN_MOVE_PASS frame=\d+ unit=\d+ dx=.* dy=.*'){throw 'Missing replacement unit movement evidence'}
-        $dynamic=@(Get-Content "$run\slot0\private-rejoin-continuation.txt"|ForEach-Object {($_ -split ' ',2)[1]}|Sort-Object -Unique).Count
+                $moveProof=@([regex]::Matches($move,'REJOIN_MOVE_PASS frame=(\d+) unit=\d+ dx=.* dy=.*')|Where-Object {[int]$_.Groups[1].Value -ge $releaseFrame -and [int]$_.Groups[1].Value -le ($releaseFrame+300)})
+        if(!$moveProof.Count){throw 'Missing replacement unit movement evidence in this epoch'}
+        $dynamic=@(Get-Content "$run\slot0\private-rejoin-continuation$suffix.txt"|ForEach-Object {($_ -split ' ',2)[1]}|Sort-Object -Unique).Count
         if($dynamic -lt 2){throw 'No simulation state change after movement'}
         Write-Host "REJOIN_MOVE_PASS unique_simulation_states=$dynamic"
        }
        if($ExerciseAutoRejoin){
-        $hostEvidence=Get-Content $hostLog -Raw
+        $hostEvidence=(Get-Content $hostLog -Raw).Substring($priorHost.Length)
         if($hostEvidence -notmatch "REJOIN_ORIGINAL_CONNECTION_LOST slot=$last" -or $hostEvidence -notmatch "REJOIN_EPOCH_DISTRIBUTED slot=$last"){throw 'Host connection loss/epoch evidence missing'}
-        foreach($i in 1..$last){
+        foreach($i in 1..($Players-1)){
          if((Get-Content "$run\slot$i\private-rejoin.txt" -Raw) -notmatch "REJOIN_SIGNED_EPOCH_RECEIVED slot=$i"){throw "No signed epoch evidence slot $i"}
-         if((Get-Content "$run\slot$i\private-rejoin-release.txt" -Raw) -notmatch 'automatic=1'){throw "Not automatic release slot $i"}
+         if((Get-Content "$run\slot$i\private-rejoin-release$suffix.txt" -Raw) -notmatch 'automatic=1'){throw "Not automatic release slot $i"}
         }
-        if((Get-Content "$run\slot0\private-rejoin-release.txt" -Raw) -notmatch 'automatic=1'){throw 'Host not automatic release'}
+        if((Get-Content "$run\slot0\private-rejoin-release$suffix.txt" -Raw) -notmatch 'automatic=1'){throw 'Host not automatic release'}
        }
        Write-Host "DIRECT_CRASH_REJOIN_PASS fixture_coordinated=$(!$ExerciseAutoRejoin) host_pid=$hostPid replacement_pid=$($replacement.Id) slot=$last frame=$releaseFrame matching_frames=301 sha256=$firstHash"
       }
      }
-     Stop-Process -Id $replacement.Id -Force;$replacement.WaitForExit(15000)|Out-Null
+     if($wrong){Stop-Process -Id $replacement.Id -Force;$replacement.WaitForExit(15000)|Out-Null}
+     else{$live[$last]=$replacement}
     }
-    $rejoinGuestLog=Get-Content "$run\slot$last\private-rejoin.txt" -Raw
+    $rejoinGuestLog=(Get-Content "$run\slot$last\private-rejoin.txt" -Raw).Substring($priorGuest.Length)
     if(@([regex]::Matches($rejoinGuestLog,"REJOIN_SETUP_RULES_VERIFIED slot=$last")).Count -ne 2){throw 'Restarted setup and rule digest validation missing'}
-    $hostEvidence=Get-Content $hostLog -Raw
+    $hostEvidence=(Get-Content $hostLog -Raw).Substring($priorHost.Length)
     if($hostEvidence -notmatch "REJOIN_IDENTITY_REJECTED slot=$last" -or $hostEvidence -notmatch "REJOIN_AUTHENTICATED_NOT_JOINED slot=$last"){throw 'Host proof logs missing'}
     Write-Host "CRASH_REJOIN_AUTHENTICATION_PASS original_host_pid=$hostPid slot=$last gameplay_rejoined=$ExerciseRejoinRelease"
-    $received=@(Get-ChildItem "$run\slot$last\PrivateResume" -Filter 'rejoin-live-*.sav')
+    $received=@(Get-ChildItem "$run\slot$last\PrivateResume" -Filter 'rejoin-live-*.sav'|Where-Object {$_.FullName -notin $beforeSnapshots})
     if($received.Count -ne 1){throw "Expected one verified live snapshot, got $($received.Count)"}
     $meta=Get-Content ($received[0].FullName+'.txt') -Raw
-    if($meta -notmatch '(?m)^frame=(\d+)' -or [int]$Matches[1] -le ($ExportFrame+300)){throw 'Snapshot not taken from live match after original trace'}
+    if($meta -notmatch '(?m)^frame=(\d+)' -or [int]$Matches[1] -le $previousFrame){throw 'Snapshot not taken from live match after original trace'}
     $frame=[int]$Matches[1];$sha=(Get-FileHash $received[0].FullName).Hash
     if($meta -notmatch "(?im)^sha256=$sha" -or $hostEvidence -notmatch "(?im)REJOIN_SNAPSHOT_SENT slot=$last frame=$frame .+ sha256=$sha"){throw 'Snapshot host/guest hash or frame differs'}
-    Write-Host "LIVE_REJOIN_SNAPSHOT_PASS frame=$frame sha256=$sha gameplay_rejoined=$ExerciseRejoinRelease"
+        Write-Host "LIVE_REJOIN_SNAPSHOT_PASS frame=$frame sha256=$sha gameplay_rejoined=$ExerciseRejoinRelease"
+    $previousFrame=$frame+300
+    if($ExerciseAutoRejoin){
+     $nextPort=$port+4;$rearmTimer=[Diagnostics.Stopwatch]::StartNew()
+     do {
+      if(@($live|Where-Object {$_.HasExited}).Count -or $rearmTimer.Elapsed.TotalSeconds -gt 30){throw "Re-arm failed after epoch $round"}
+      $rearmLog=Get-Content $hostLog -Raw
+      $rearmed=@(1..($Players-1)|Where-Object {$rearmLog -match "REJOIN_WATCH_AUTH_EPOCH slot=$_ generation=$round port=$nextPort"}).Count
+      Start-Sleep -Milliseconds 200
+     }until($rearmed -eq $Players-1)
+     foreach($i in 0..($Players-1)){
+      if((Get-Content "$run\slot$i\private-rejoin.txt" -Raw) -notmatch "REJOIN_NEXT_TICKET_SAVED slot=$i generation=$round port=$nextPort"){throw "Next ticket missing slot $i"}
+     }
+     Write-Host "REJOIN_REARM_PASS generation=$round next_port=$nextPort authenticated_watchers=$rearmed"
+    }
+    }
+    if($RejoinRounds -gt 1){Write-Host "REPEATED_CRASH_REJOIN_PASS rounds=$RejoinRounds original_host_pid=$hostPid alternating_slots=$AlternateRejoinSlot"}
    }
    if($Mode -eq 'ExportCrash'){
     $saveHash=(Get-FileHash $file).Hash;$metaHash=(Get-FileHash $sidecar.FullName).Hash
