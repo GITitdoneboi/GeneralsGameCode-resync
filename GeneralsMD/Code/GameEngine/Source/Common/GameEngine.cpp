@@ -3315,6 +3315,39 @@ void privateRejoinCRCTrace(int slot,int type,unsigned sample,unsigned crc,bool t
         fprintf(out,"frame=%u slot=%d type=%d sample=%u crc=%08X tagged=%d\n",TheGameLogic->getFrame(),slot,type,sample,crc,tagged);fclose(out);
     }
 }
+static void privateIntegratedRejoinMove(){
+    if(!privateRejoinReleaseFrame || !privateReconnectBootstrap.ready ||
+        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MOVE",nullptr,0))return;
+    static bool sent=false,verified=false;
+    static ObjectID unitID=INVALID_ID;
+    static Coord3D origin={};
+    unsigned frame=TheGameLogic->getFrame();
+    if(frame<privateRejoinReleaseFrame+40 || verified)return;
+    if(!sent){
+        sent=true;
+        auto player=ThePlayerList->getLocalPlayer();
+        Object *unit=nullptr;
+        if(player && ThePlayerList->getSlotIndex(player->getPlayerIndex())==(int)privateReconnectBootstrap.slot){
+            for(Object *obj=TheGameLogic->getFirstObject();obj;obj=obj->getNextObject()){
+                if(obj->getControllingPlayer()==player && obj->getAIUpdateInterface() && !obj->isEffectivelyDead() &&
+                    (obj->isKindOf(KINDOF_VEHICLE)||obj->isKindOf(KINDOF_INFANTRY))){unit=obj;break;}
+            }
+        }
+        if(!unit){checkpointTrace("REJOIN_MOVE_FAILED no local controllable unit");TheGameEngine->setQuitting(TRUE);return;}
+        unitID=unit->getID();origin=*unit->getPosition();Coord3D destination=origin;destination.x+=45.0f;
+        GameMessage *select=TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+        select->appendBooleanArgument(TRUE);select->appendObjectIDArgument(unitID);
+        GameMessage *move=TheMessageStream->appendMessage(GameMessage::MSG_DO_MOVETO);move->appendLocationArgument(destination);
+        char audit[160];snprintf(audit,sizeof(audit),"REJOIN_MOVE_SENT frame=%u unit=%u player=%d",frame,(unsigned)unitID,move->getPlayerIndex());checkpointTrace(audit);
+    }else if(frame>=privateRejoinReleaseFrame+180){
+        verified=true;Object *unit=nullptr;
+        for(Object *obj=TheGameLogic->getFirstObject();obj;obj=obj->getNextObject())if(obj->getID()==unitID){unit=obj;break;}
+        Real dx=unit?unit->getPosition()->x-origin.x:0.0f,dy=unit?unit->getPosition()->y-origin.y:0.0f;
+        bool moved=unit && dx*dx+dy*dy>1.0f;
+        char audit[160];snprintf(audit,sizeof(audit),"REJOIN_MOVE_%s frame=%u unit=%u dx=%.2f dy=%.2f",moved?"PASS":"FAILED",frame,(unsigned)unitID,dx,dy);checkpointTrace(audit);
+        if(!moved)TheGameEngine->setQuitting(TRUE);
+    }
+}
 static void privateIntegratedRejoinTrace(){
     if(!privateRejoinReleaseFrame)return;
     unsigned frame=TheGameLogic->getFrame();
@@ -4970,7 +5003,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();
