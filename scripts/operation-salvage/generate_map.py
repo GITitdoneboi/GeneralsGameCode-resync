@@ -102,8 +102,8 @@ def ground(x, y):
     z = 32 + 2.2 * math.sin(x / 107) * math.cos(y / 97)
     for cx, cy, sx, sy, amp in ridges:
         z += amp * math.exp(-((x-cx)/sx)**2 - ((y-cy)/sy)**2)
-    for cx, cy, r in ((800, 600, 230), (800, 1740, 175)):
-        t = min(1., math.hypot(x-cx, y-cy)/r)
+    for cx, cy, core, edge in ((800, 600, 0, 230), (800, 1740, 280, 150)):
+        t = min(1., max(0., (math.hypot(x-cx, y-cy)-core)/edge))
         blend = t*t*(3-2*t)
         z = 32 + (z-32)*blend
     return min(220, max(18, round(z)))
@@ -159,7 +159,7 @@ def generate(solo=False):
     for name,template,x,y in SALVAGE:
         objs.append(m.obj(template,x,y,{"objectName":"salvage_capture_"+name,"originalOwner":"team"}))
     if solo:
-        for template,(x,y) in zip(("AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","GLAInfantryJarmenKell"),STARTS[:3]):
+        for template,(x,y) in zip(("AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","Demo_GLAInfantryJarmenKell"),STARTS[:3]):
             objs.append(m.obj(template,x,y,{"objectName":"salvage_hero_"+template,"originalOwner":"teamSalvageCommander"}))
         objs.append(m.obj("AmericaCommandCenter",*STARTS[3],{"objectName":"salvage_enemy_hq","originalOwner":"teamSalvageEnemy"}))
         objs.append(m.obj("AmericaVehicleDozer",700,1660,{"objectName":"salvage_enemy_dozer","originalOwner":"teamSalvageEnemy"}))

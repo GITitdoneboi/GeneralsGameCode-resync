@@ -3355,7 +3355,7 @@ static void privateSalvageBaseTrace()
     for (Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
     {
         Player *owner=o->getControllingPlayer();
-        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || o->isEffectivelyDead() || o->isDestroyed()) continue;
+        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayableSide() || o->isEffectivelyDead() || o->isDestroyed()) continue;
         cash=owner->getMoney()->countMoney();
         const AsciiString &n=o->getTemplate()->getName();
         if(n.compareNoCase("AmericaVehicleDozer")==0) ++dozer;
@@ -3461,7 +3461,7 @@ static void privateSalvageOpeningProof()
     const int localSlot=ThePlayerList->getSlotIndex(local->getPlayerIndex());
     if(step==0 && frame>=25)
     {
-        static const char *const names[]={"AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","GLAInfantryJarmenKell"};
+        static const char *const names[]={"AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","Demo_GLAInfantryJarmenKell"};
         int count[3]={}, heroes[3]={};
         Object *personalHero[3]={};
         Object *hostHero=nullptr,*builder=nullptr;

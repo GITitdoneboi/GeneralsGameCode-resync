@@ -88,6 +88,7 @@
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/Module/StealthUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/ProductionUpdate.h"
@@ -555,7 +556,7 @@ static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, P
 	if (operationSalvageOpeningEnabled() && operationSalvageParticipant(pPlayer))
 	{
 		static const char *const heroes[] = {
-			"AmericaInfantryColonelBurton", "ChinaInfantryBlackLotus", "GLAInfantryJarmenKell"
+			"AmericaInfantryColonelBurton", "ChinaInfantryBlackLotus", "Demo_GLAInfantryJarmenKell"
 		};
 		if (slotNum >= 0 && slotNum < 3)
 		{
@@ -4355,7 +4356,8 @@ static void operationSalvageEnemyBaseTick()
 		if (name.compareNoCase("AmericaVehicleDozer") == 0)
 		{
 			++dozers;
-			if (obj->getAI() && obj->getAI()->isIdle() && !obj->isDisabled())
+			DozerAIInterface *tasks = obj->getAI() ? obj->getAI()->getDozerAIInterface() : nullptr;
+			if (tasks && !tasks->isAnyTaskPending() && !obj->isDisabled())
 				dozer = obj;
 		}
 		else if (name.compareNoCase("AmericaInfantryRanger") == 0) ++rangers;
@@ -4378,7 +4380,12 @@ static void operationSalvageEnemyBaseTick()
 			if (!site || !plan || TheBuildAssistant->canMakeUnit(dozer, plan) != CANMAKE_OK)
 				break;
 			const Coord3D origin = *site->getLocation();
-			static const Int offsets[][2] = {{0,0},{40,0},{-40,0},{0,40},{0,-40},{60,60},{-60,60},{60,-60},{-60,-60}};
+			static const Int offsets[][2] = {
+				{0,0},{40,0},{-40,0},{0,40},{0,-40},{60,60},{-60,60},{60,-60},{-60,-60},
+				{100,0},{-100,0},{0,100},{0,-100},{100,100},{-100,100},{100,-100},{-100,-100},
+				{160,0},{-160,0},{0,160},{0,-160},{160,100},{-160,100},{160,-100},{-160,-100},
+				{220,0},{-220,0},{0,220},{0,-220},{200,160},{-200,160},{200,-160},{-200,-160}
+			};
 			for (const auto &offset : offsets)
 			{
 				Coord3D pos = origin;

@@ -1382,7 +1382,22 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
       if ( r == ALLIES)
         return;
 
-      //Disable the target for a specified amount of time.
+      // Salvage: a successful vehicle hack cuts an airborne aircraft's controls.
+      // Use normal attributed fatal damage so its native crash and kill credit run.
+      if (spTemplate->getSpecialPowerType() == SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK &&
+          operationSalvageOpeningEnabled() && operationSalvageParticipant(object->getControllingPlayer()) &&
+          r == ENEMIES && target->isKindOf(KINDOF_AIRCRAFT) && target->isAirborneTarget() &&
+          !target->isEffectivelyDead())
+      {
+        DamageInfo damage;
+        damage.in.m_damageType = DAMAGE_UNRESISTABLE;
+        damage.in.m_deathType = DEATH_NORMAL;
+        damage.in.m_sourceID = object->getID();
+        damage.in.m_amount = target->getBodyModule()->getMaxHealth() * 2.0f;
+        target->attemptDamage(&damage);
+        break;
+      }
+      // Ground vehicles and landed aircraft retain the ordinary temporary disable.
       target->setDisabledUntil( DISABLED_HACKED, TheGameLogic->getFrame() + data->m_effectDuration );
 
       UnsignedInt durationInterleaveFactor = 1;

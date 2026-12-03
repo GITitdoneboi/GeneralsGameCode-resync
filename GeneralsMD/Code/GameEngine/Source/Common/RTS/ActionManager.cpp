@@ -1143,10 +1143,12 @@ Bool ActionManager::canDisableVehicleViaHacking( const Object *obj, const Object
 		return FALSE;
 	}
 
-	if( objectToHack->isKindOf( KINDOF_AIRCRAFT ) || objectToHack->isAirborneTarget() )
-	{
-		return false;
-	}
+	// Only Salvage Lotus may hack aircraft. Other airborne targets remain excluded.
+	const bool salvageAircraft = operationSalvageOpeningEnabled() &&
+		operationSalvageParticipant(obj->getControllingPlayer()) &&
+		objectToHack->isKindOf(KINDOF_AIRCRAFT);
+	if ((objectToHack->isKindOf(KINDOF_AIRCRAFT) || objectToHack->isAirborneTarget()) && !salvageAircraft)
+		return FALSE;
 
 	// if the target is in the shroud, we can't do anything
 	if (isObjectShroudedForAction(obj, objectToHack, commandSource))
@@ -1158,8 +1160,8 @@ Bool ActionManager::canDisableVehicleViaHacking( const Object *obj, const Object
 	if( r == ENEMIES )
 	{
 
-		//Make sure we are targeting a building!
-		if( !objectToHack->isKindOf( KINDOF_VEHICLE ) )
+		// Aircraft are eligible even if their template does not carry VEHICLE.
+		if( !objectToHack->isKindOf( KINDOF_VEHICLE ) && !salvageAircraft )
 		{
 			return FALSE;
 		}
