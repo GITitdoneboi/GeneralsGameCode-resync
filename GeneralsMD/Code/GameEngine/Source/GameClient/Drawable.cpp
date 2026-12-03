@@ -2766,6 +2766,8 @@ Bool Drawable::drawsAnyUIText()
 	* that we should overlay on the screen any 2D elements for purposes of user interface
 	* information (such as a heatlh bar, veterency levels, etc.) */
 // ------------------------------------------------------------------------------------------------
+extern bool operationSalvageHeroDowned(const Object *hero);
+
 void Drawable::drawIconUI()
 {
 	if( TheGameLogic->getDrawIconUI() && (TheScriptEngine->getFade()==ScriptEngine::FADE_NONE) )
@@ -2780,6 +2782,72 @@ void Drawable::drawIconUI()
 		// we only draw icons drawables with objects, so one bail here -------------------------
 		if ( ! obj )
 			return;
+
+		// A rescuable hero gets a dedicated, persistent medical marker instead
+		// of the normal health/status icons. Only the owning team sees it.
+		if (operationSalvageHeroDowned(obj))
+		{
+			const Player *viewer = rts::getObservedOrLocalPlayer();
+			if (!viewer || (viewer != obj->getControllingPlayer() && viewer->getRelationship(obj->getTeam()) != ALLIES))
+				return;
+			ICoord2D screen;
+			Coord3D pos = *obj->getPosition();
+			pos.z += 18.0f;
+			if (!TheTacticalView->worldToScreen(&pos, &screen))
+				return;
+
+			const Int x = screen.x;
+			const Int y = screen.y - 16;
+			const Color dark = GameMakeColor(16, 16, 16, 225);
+			const Color red = GameMakeColor(255, 55, 55, 255);
+			const Color white = GameMakeColor(255, 255, 255, 255);
+			TheDisplay->drawFillRect(x - 11, y - 11, 22, 22, dark);
+			TheDisplay->drawOpenRect(x - 11, y - 11, 22, 22, 1.0f, red);
+			TheDisplay->drawFillRect(x - 8, y - 3, 16, 6, red);
+			TheDisplay->drawFillRect(x - 3, y - 8, 6, 16, red);
+
+			// The authoritative revival deadline is serialized and synchronized.
+			// A missing deadline means no active rescuer; show only the cross.
+			const UnsignedInt deadline = obj->getDisabledUntil(DISABLED_PARALYZED);
+			const UnsignedInt frame = TheGameLogic->getFrame();
+			if (deadline > frame + 1)
+			{
+				const UnsignedInt duration = 10 * LOGICFRAMES_PER_SECOND;
+				UnsignedInt remaining = deadline - frame - 1;
+				if (remaining > duration)
+					remaining = duration;
+				const UnsignedInt seconds = (remaining + LOGICFRAMES_PER_SECOND - 1) / LOGICFRAMES_PER_SECOND;
+
+				// Heroes cannot be under construction. Reuse the existing
+				// drawable-owned display string; normal rendering frees it on revival.
+				if (!m_constructDisplayString)
+				{
+					m_constructDisplayString = TheDisplayStringManager->newDisplayString();
+					m_constructDisplayString->setFont(TheFontLibrary->getFont(TheInGameUI->getDrawableCaptionFontName(),
+						TheGlobalLanguageData->adjustFontSize(TheInGameUI->getDrawableCaptionPointSize()), TRUE));
+					m_lastConstructDisplayed = -1.0f;
+				}
+				const Real cached = -1.0f - seconds;
+				if (m_lastConstructDisplayed != cached)
+				{
+					AsciiString ascii;
+					ascii.format("%u", seconds);
+					UnicodeString number;
+					number.translate(ascii);
+					m_constructDisplayString->setText(number);
+					m_lastConstructDisplayed = cached;
+				}
+				Int width, height;
+				m_constructDisplayString->getSize(&width, &height);
+				TheDisplay->drawFillRect(x - 14, y + 12, 28, height + 2, dark);
+				m_constructDisplayString->draw(x - width / 2, y + 12, white, dark);
+				TheDisplay->drawFillRect(x - 14, y + 14 + height, 28, 4, dark);
+				const Int filled = (duration - remaining) * 26 / duration;
+				if (filled > 0)
+					TheDisplay->drawFillRect(x - 13, y + 15 + height, filled, 2, red);
+			}
+			return;
+		}
 
 		//Icons that can be drawn on dead things
 		drawHealthBar( healthBarRegion );
