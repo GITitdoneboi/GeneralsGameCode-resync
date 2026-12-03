@@ -4077,7 +4077,7 @@ void ScriptActions::doSetMoney(const AsciiString& playerName, Int money)
 	}
 
 	Money *m = player->getMoney();
-	if (!m)
+	if (!m || operationSalvageIsTreasury(m))
 		return;
 
 	m->withdraw(m->countMoney());
@@ -4096,7 +4096,7 @@ void ScriptActions::doGiveMoney(const AsciiString& playerName, Int money)
 	}
 
 	Money *m = player->getMoney();
-	if (!m)
+	if (!m || operationSalvageIsTreasury(m))
 		return;
 
 	if (money < 0)

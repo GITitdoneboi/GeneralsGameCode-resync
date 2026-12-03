@@ -744,7 +744,7 @@ void Player::setPlayerType(PlayerType t, Bool skirmish)
 
 	if (t == PLAYER_COMPUTER)
 	{
-		if (skirmish || TheAI->getAiData()->m_forceSkirmishAI) {
+		if (!operationSalvageActive() && (skirmish || TheAI->getAiData()->m_forceSkirmishAI)) {
 			// create AIPlayer and attach to this Player
 			m_ai = newInstance(AISkirmishPlayer)( this );
 		} else {
@@ -2018,6 +2018,10 @@ void Player::setUnitsShouldHunt(Bool unitsShouldHunt, CommandSourceType source)
 //=============================================================================
 void Player::killPlayer()
 {
+	if (operationSalvageActive() && std::getenv("GENERALS_RESYNC_TEST_USERDATA") && std::getenv("GENERALS_SALVAGE_TEST"))
+		fprintf(stderr,"SALVAGE_KILL_PLAYER frame=%u player=%d active=%d any=%d\n",TheGameLogic->getFrame(),getPlayerIndex(),isPlayerActive(),hasAnyObjects());
+
+
 	PlayerTeamList::iterator it = m_playerTeamPrototypes.begin();
 	for (; it != m_playerTeamPrototypes.end(); ++it) {
 		for (DLINK_ITERATOR<Team> iter = (*it)->iterate_TeamInstanceList(); !iter.done(); iter.advance()) {
@@ -2195,10 +2199,13 @@ void Player::transferAssetsFromThat(Player *that)
 		(*itObjs)->setTeam(defaultTeam);
 	}
 
-	// transfer all his money
-	UnsignedInt allMoney = that->getMoney()->countMoney();
-	that->getMoney()->withdraw(allMoney);
-	getMoney()->deposit(allMoney, TRUE, FALSE);
+	// Never transfer a communal balance with the assets of one commander.
+	if (!operationSalvageIsTreasury(that->getMoney()) && !operationSalvageIsTreasury(getMoney()))
+	{
+		UnsignedInt allMoney = that->getMoney()->countMoney();
+		that->getMoney()->withdraw(allMoney);
+		getMoney()->deposit(allMoney, TRUE, FALSE);
+	}
 }
 
 //=============================================================================
@@ -2460,6 +2467,11 @@ void Player::doBountyForKill(const Object* killer, const Object* victim)
 	if (!killer || !victim)
 		return;
 
+	if (operationSalvageParticipant(this) &&
+		(killer->getControllingPlayer() != this || victim->getControllingPlayer() == this ||
+		 getRelationship(victim->getTeam()) != ENEMIES))
+		return;
+
 	// srj sez: per dustin, no experience (et al) for killing things under construction.
 	if (victim->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))
 		return;
@@ -2475,7 +2487,7 @@ void Player::doBountyForKill(const Object* killer, const Object* victim)
 	if( bounty )
 	{
 
-		getMoney()->deposit( bounty );
+		getMoney()->deposit( bounty, TRUE, TRUE, TRUE );
 		m_scoreKeeper.addMoneyEarned( bounty );
 
 		//Display cash income floating over the recipient.
@@ -3805,6 +3817,63 @@ bool operationSalvageActive()
 		map.compareNoCase("operation_salvage_test.map") == 0;
 }
 
+bool operationSalvageParticipant(const Player *player)
+{
+	if (!operationSalvageActive() || !ThePlayerList || !player ||
+		player == ThePlayerList->getNeutralPlayer() || player->getPlayerType() != PLAYER_HUMAN || !player->isPlayableSide())
+		return false;
+	const Int slot = ThePlayerList->getSlotIndex(player->getPlayerIndex());
+	return slot >= 0 && slot < 3;
+}
+
+bool operationSalvageOpeningEnabled()
+{
+	if (!operationSalvageActive())
+		return false;
+#if defined(_WIN32)
+	if (std::getenv("GENERALS_RESYNC_TEST_USERDATA") && std::getenv("GENERALS_SALVAGE_TEST"))
+		return std::getenv("GENERALS_SALVAGE_OPENING_TEST") != nullptr;
+#endif
+	return true;
+}
+
+Money *Player::getMoney()
+{
+	// The neutral player's pre-existing serialized wallet is reserved for the
+	// cooperative treasury in this mode. It survives any commander's defeat.
+	return operationSalvageParticipant(this) ? &ThePlayerList->getNeutralPlayer()->m_money : &m_money;
+}
+
+const Money *Player::getMoney() const
+{
+	return operationSalvageParticipant(this) ? &ThePlayerList->getNeutralPlayer()->m_money : &m_money;
+}
+
+bool operationSalvageIsTreasury(const Money *wallet)
+{
+	return wallet && operationSalvageActive() && ThePlayerList &&
+		wallet == ThePlayerList->getNeutralPlayer()->getMoney();
+}
+
+void Player::operationSalvageStartEconomy()
+{
+	m_money.setStartingCash(0);
+	m_cashBountyPercent = 0.20f; // Existing maximum GLA bounty tier.
+}
+
+void operationSalvageInitializeEconomy()
+{
+	if (!operationSalvageActive() || !ThePlayerList)
+		return;
+	ThePlayerList->getNeutralPlayer()->getMoney()->setStartingCash(0);
+	for (Int i=0; i<ThePlayerList->getPlayerCount(); ++i)
+	{
+		Player *player=ThePlayerList->getNthPlayer(i);
+		if (operationSalvageParticipant(player))
+			player->operationSalvageStartEconomy();
+	}
+}
+
 Bool Player::operationSalvageHasSelected(const Object *obj) const
 {
 	return obj && m_currentSelection && m_currentSelection->isOnSquad(obj);
@@ -4097,6 +4166,17 @@ Bool Player::isPlayableSide() const
 // ------------------------------------------------------------------------------------------------
 void Player::crc( Xfer *xfer )
 {
+	// Legacy CRC omits money. Include the synchronized Salvage treasury once,
+	// so a divergence in shared income or spending is detected.
+	if (operationSalvageActive() && this == ThePlayerList->getNeutralPlayer())
+	{
+		UnsignedInt balance = m_money.countMoney();
+		xfer->xferUnsignedInt(&balance);
+	}
+	if (operationSalvageParticipant(this))
+		xfer->xferReal(&m_cashBountyPercent);
+
+
 	// Player battle plan bonuses
 	Bool battlePlanBonus = m_battlePlanBonuses != nullptr;
 	xfer->xferBool( &battlePlanBonus );

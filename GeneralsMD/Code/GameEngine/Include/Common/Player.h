@@ -233,8 +233,9 @@ public:
 	Handicap *getHandicap() { return &m_handicap; }
 
 	/// return the Player's Money sub-object
-	Money *getMoney() { return &m_money; }
-	const Money *getMoney() const { return &m_money; }
+	Money *getMoney();
+	const Money *getMoney() const;
+	void operationSalvageStartEconomy();
 
 	UnsignedInt getSupplyBoxValue();///< Many things can affect the value of a crate, but at heart it is a GlobalData ratio.
 
@@ -838,3 +839,7 @@ bool operationSalvageIsSharedUnit(const Object *obj);
 const Player *operationSalvageReservation(const Object *obj);
 bool operationSalvageCanSelect(const Object *obj, const Player *player);
 bool operationSalvageCanIssue(const Object *obj, const Player *player);
+bool operationSalvageParticipant(const Player *player);
+bool operationSalvageIsTreasury(const Money *wallet);
+bool operationSalvageOpeningEnabled();
+void operationSalvageInitializeEconomy();

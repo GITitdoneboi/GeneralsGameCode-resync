@@ -1490,7 +1490,7 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
       //Steal cash from the other team!
       Money *targetMoney = target->getControllingPlayer()->getMoney();
       Money *objectMoney = object->getControllingPlayer()->getMoney();
-      if( targetMoney && objectMoney )
+      if( targetMoney && objectMoney && !operationSalvageIsTreasury(targetMoney) && !operationSalvageIsTreasury(objectMoney) )
       {
         UnsignedInt cash = targetMoney->countMoney();
 #if RETAIL_COMPATIBLE_CRC || PRESERVE_HARDCODED_BLACK_LOTUS_CASH_HACK

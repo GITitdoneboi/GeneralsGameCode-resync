@@ -13,8 +13,7 @@ mobile non-hero units are reserved when selected; the existing synchronized
 selection squad is the reservation. Hotkey selection respects reservations.
 The group command filter checks the reservation. Unit display colour is derived
 from the reservation and does not change actual ownership or relationships.
-Ordinary maps retain their existing ownership rule. Buildings retain normal
-ownership in this milestone. Starting heroes are not yet spawned by the mode.
+Ordinary maps retain their existing ownership rule. Buildings retain normal ownership in this milestone.
 
 ## Standalone rule prototype
 SalvageRules.h and test_salvage.cpp are a reference model and test harness,
@@ -27,8 +26,7 @@ Run with a C++17 compiler, e.g.:
     ./test_salvage
 
 ## Remaining work
-Create an original scenario and opening conditions; integrate the shared
-treasury and real Cash Bounty hook, captures and LOS-based scout party AI;
+Create an original scenario, lobby roster enforcement and LOS-based scout party AI;
 verify all direct command and hotkey paths, visible colour changes, disconnect,
 save/load, replay and re-sync. No claim that the full mode is playable yet.
 
@@ -52,3 +50,56 @@ Model recolour code is compiled, but visual confirmation remains outstanding.
 With Salvage disabled: ordinary three-player LAN movement, checkpoint export
 and 301 matching continuation frames passed (73 distinct movement states).
 Evidence: build/resume-lobby-tests/20261203-161611-Export-f73ca6d3
+
+## Phase 2: opening, capture and economy
+
+- Fresh scenario starts slot 0 with Burton, slot 1 with Lotus, slot 2 with
+  Jarmen, with no standard starting buildings or dozers.
+- Three eligible human commanders use one serialized treasury, initially
+  zero; the stock 20% GLA Cash Bounty is the sole ordinary credit path.
+  Paid production/construction cancellation can still refund.
+- Ordinary income is suppressed, including collection, sales and script
+  cash. Shared wallet balance and bounty rates enter the simulation CRC.
+- A neutral named vehicle or dozer with prefix salvage_capture_ can be
+  reclaimed within 40 game units by a living hero with direct vision.
+  Nearby hostile infantry/vehicles contest it. Object-ID ordering resolves
+  equal distances. Captured ownership persists and mobile units are shared.
+- Scenario defeat is cooperative: hero-only starts are valid, and an
+  individual hero loss does not defeat the entire surviving team.
+- Scenario foes use the basic AI path for authored patrol logic, rather than
+  the default skirmish-team scripts. The intelligence director and original
+  scenario map are not implemented in this milestone.
+- Reproduce opening/economy QA with -ExerciseSalvageOpening in place of
+  -ExerciseSalvage; both modes check wallet rules and export continuation.
+
+### Phase 2 proof (2026-12-03)
+
+Opening fixture: build/resume-lobby-tests/20261203-165010-Export-437385c1
+Three Vulkan LAN peers passed the same 9 assertions:
+one correct hero per commander and no additional owned objects at frame 25;
+zero starting wallet; passive and friendly credits rejected; actual hostile
+ranger death credits $45 for a $225 unit; guest 1 spends $22, leaving $23;
+guest 2 refunds $22, returning to $45; hero captures marked abandoned dozer;
+guest claims that dozer. Checkpoint export at frame 400 and 301 matching
+continuation frames passed. The fixture induces a deterministic enemy death
+for coverage; it is not a natural combat soak.
+
+### Before a playable scenario release
+
+The original level, roster restrictions, patrol routes, report/counterattack
+logic and mission objectives still need implementing. Confirm multiplayer
+fog of war, contest/tie capture behavior, construction and actual queue
+refunds, native CashBountyPower interactions, cash-transfer crate paths,
+recoloring on screen, complete hero loss, individual commander disconnect,
+checkpoint restore/rejoin, replay and re-sync. The current isolated test uses
+an existing QA map as a harness only; it is not the Salvage level.
+
+Shared-control/economy regression:
+build/resume-lobby-tests/20261203-165128-Export-2f91a6e9
+All 3 peers passed 6 economy assertions plus 6 control assertions, including
+43.44 units of allied movement; checkpoint export and 301 matching frames.
+
+Normal LAN regression on the Phase 2 binary:
+build/resume-lobby-tests/20261203-165223-Export-b7826789
+Three peers, 59 distinct movement states, checkpoint export, 301 matching
+continuation frames, no Salvage mode enabled.

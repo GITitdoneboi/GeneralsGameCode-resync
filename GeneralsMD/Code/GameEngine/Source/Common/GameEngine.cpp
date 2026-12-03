@@ -88,6 +88,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameLogic/CaveSystem.h"
 #include "GameLogic/CrateSystem.h"
 #include "GameLogic/Damage.h"
+#include "Common/ThingTemplate.h"
 #include "GameLogic/VictoryConditions.h"
 #include "GameLogic/ObjectCreationList.h"
 #include "GameLogic/Weapon.h"
@@ -3328,11 +3329,159 @@ void privateRejoinCRCTrace(int slot,int type,unsigned sample,unsigned crc,bool t
         fprintf(out,"frame=%u slot=%d type=%d sample=%u crc=%08X tagged=%d\n",TheGameLogic->getFrame(),slot,type,sample,crc,tagged);fclose(out);
     }
 }
+static bool privateSalvageFixtureEnabled()
+{
+    return GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) &&
+           GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0) &&
+           operationSalvageActive() && TheNetwork && ThePlayerList;
+}
+
+static void privateSalvageEconomyProof()
+{
+    if(!privateSalvageFixtureEnabled()) return;
+    static bool done=false;
+    if(done || TheGameLogic->getFrame()<60) return;
+    done=true;
+    Player *players[3]={};
+    for(int i=0;i<3;++i)players[i]=ThePlayerList->getPlayerFromSlotIndex(i);
+    auto report=[](const char *phase,bool ok,UnsignedInt cash){
+        char line[160];
+        snprintf(line,sizeof(line),"SALVAGE_ECONOMY_%s_%s cash=%u",phase,ok?"PASS":"FAIL",cash);
+        checkpointTrace(line);
+    };
+    if(!players[0]||!players[1]||!players[2]){report("ROSTER",false,0);return;}
+    Money *wallet=players[0]->getMoney();
+    auto agreed=[&](UnsignedInt cash){return players[0]->getMoney()==wallet &&
+        players[1]->getMoney()==wallet && players[2]->getMoney()==wallet &&
+        wallet->countMoney()==cash;};
+    report("ZERO",agreed(0),wallet->countMoney());
+    wallet->deposit(5000,FALSE,FALSE);
+    report("PASSIVE_BLOCK",agreed(0),wallet->countMoney());
+    Object *killer=nullptr,*victim=nullptr,*friendly=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(o->isEffectivelyDead()||o->isDestroyed()||o->isContained())continue;
+        if(o->getControllingPlayer()==players[0] && o->isKindOf(KINDOF_HERO))killer=o;
+        if(!killer && o->getControllingPlayer()==players[0] && operationSalvageIsSharedUnit(o))killer=o;
+        if(o->getControllingPlayer()==players[1] && (o->isKindOf(KINDOF_HERO)||operationSalvageIsSharedUnit(o)))friendly=o;
+        const Player *owner=o->getControllingPlayer();
+        if(o->getName().compareNoCase("salvage_test_enemy")==0)
+        {
+            char line[200];
+            snprintf(line,sizeof(line),"SALVAGE_ECONOMY_DIAG target=%s slot=%d rel=%d cost=%d owner=%d active=%d",
+                o->getTemplate()->getName().str(),owner?ThePlayerList->getSlotIndex(owner->getPlayerIndex()):-1,
+                (int)players[0]->getRelationship(o->getTeam()),o->getTemplate()->calcCostToBuild(owner),
+                owner?owner->getPlayerIndex():-1,owner&&owner->isPlayerActive());
+            checkpointTrace(line);
+            victim=o;
+        }
+    }
+    if(!killer||!victim||!friendly)
+    {
+        char line[200];snprintf(line,sizeof(line),"SALVAGE_ECONOMY_DIAG killer=%d victim=%d friendly=%d rate=%.2f",
+            killer!=nullptr,victim!=nullptr,friendly!=nullptr,(double)players[0]->getCashBounty());
+        checkpointTrace(line);
+        report("KILL_TARGET",false,wallet->countMoney());return;
+    }
+    players[0]->doBountyForKill(killer,friendly);
+    report("FRIENDLY_BLOCK",agreed(0),wallet->countMoney());
+    // Only a confirmed hostile, live target can exercise the real kill path.
+    if(players[0]->getRelationship(victim->getTeam())!=ENEMIES)
+    {
+        Player *enemy=ThePlayerList->getPlayerFromSlotIndex(3);
+        char line[160];snprintf(line,sizeof(line),"SALVAGE_ECONOMY_ENEMY slot3=%d active=%d playable=%d rel=%d",
+            enemy?enemy->getPlayerIndex():-1,enemy&&enemy->isPlayerActive(),enemy&&enemy->isPlayableSide(),
+            enemy?(int)players[0]->getRelationship(enemy->getDefaultTeam()):-1);
+        checkpointTrace(line);
+        report("HOSTILITY",false,wallet->countMoney());return;
+    }
+    const UnsignedInt expected=(victim->getTemplate()->calcCostToBuild(victim->getControllingPlayer())+4)/5;
+    DamageInfo damage;
+    damage.in.m_damageType=DAMAGE_UNRESISTABLE;
+    damage.in.m_deathType=DEATH_NORMAL;
+    damage.in.m_sourceID=killer->getID();
+    damage.in.m_amount=1000000.0f;
+    damage.in.m_kill=TRUE;
+    victim->attemptDamage(&damage);
+    report("KILL",victim->isEffectivelyDead() && expected>0 && agreed(expected),wallet->countMoney());
+    const UnsignedInt cost=expected/2;
+    const UnsignedInt spent=players[1]->getMoney()->withdraw(cost,FALSE);
+    report("SPEND",spent==cost && agreed(expected-cost),wallet->countMoney());
+    players[2]->getMoney()->deposit(cost,FALSE,FALSE,TRUE);
+    report("REFUND",agreed(expected),wallet->countMoney());
+}
+
+static void privateSalvageOpeningProof()
+{
+    if(!privateSalvageFixtureEnabled() || !operationSalvageOpeningEnabled())return;
+    static int step=0;
+    static ObjectID builderID=INVALID_ID;
+    const unsigned frame=TheGameLogic->getFrame();
+    const Player *local=ThePlayerList->getLocalPlayer();
+    if(!local)return;
+    const int localSlot=ThePlayerList->getSlotIndex(local->getPlayerIndex());
+    if(step==0 && frame>=25)
+    {
+        static const char *const names[]={"AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","GLAInfantryJarmenKell"};
+        int count[3]={}, heroes[3]={};
+        Object *hostHero=nullptr,*builder=nullptr;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+        {
+            if(o->isEffectivelyDead())continue;
+            const auto owner=o->getControllingPlayer();
+            if(owner && operationSalvageParticipant(owner))
+            {
+                const int slot=ThePlayerList->getSlotIndex(owner->getPlayerIndex());
+                if(o->isKindOf(KINDOF_STRUCTURE)||o->isKindOf(KINDOF_INFANTRY)||o->isKindOf(KINDOF_VEHICLE)||o->isKindOf(KINDOF_DOZER))++count[slot];
+                if(o->isKindOf(KINDOF_HERO) && o->getTemplate()->getName().compareNoCase(names[slot])==0)
+                {++heroes[slot];if(slot==0)hostHero=o;}
+            }
+            if(o->getName().compareNoCase("salvage_capture_proof")==0)builder=o;
+        }
+        bool valid=hostHero && builder && builder->getControllingPlayer()==ThePlayerList->getNeutralPlayer();
+        for(int i=0;i<3;++i)valid=valid && count[i]==1 && heroes[i]==1;
+        char line[180];
+        snprintf(line,sizeof(line),"SALVAGE_OPENING_HEROES_%s counts=%d,%d,%d heroes=%d,%d,%d",
+            valid?"PASS":"FAIL",count[0],count[1],count[2],heroes[0],heroes[1],heroes[2]);
+        checkpointTrace(line);
+        if(!valid){step=4;return;}
+        builderID=builder->getID();
+        if(localSlot==0)
+        {
+            auto *m=TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+            m->appendBooleanArgument(TRUE);m->appendObjectIDArgument(hostHero->getID());
+            auto *move=TheMessageStream->appendMessage(GameMessage::MSG_DO_MOVETO);
+            move->appendLocationArgument(*builder->getPosition());
+        }
+        step=1;
+    }
+    else if(step==1 && frame>=225)
+    {
+        Object *builder=TheGameLogic->findObjectByID(builderID);
+        bool captured=builder && builder->getControllingPlayer()==ThePlayerList->getPlayerFromSlotIndex(0)
+            && operationSalvageIsSharedUnit(builder);
+        checkpointTrace(captured?"SALVAGE_OPENING_CAPTURE_PASS":"SALVAGE_OPENING_CAPTURE_FAIL");
+        if(captured && localSlot==1)
+        {
+            auto *m=TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+            m->appendBooleanArgument(TRUE);m->appendObjectIDArgument(builderID);
+        }
+        step=2;
+    }
+    else if(step==2 && frame>=300)
+    {
+        Object *builder=TheGameLogic->findObjectByID(builderID);
+        bool shared=builder && operationSalvageReservation(builder)==ThePlayerList->getPlayerFromSlotIndex(1);
+        checkpointTrace(shared?"SALVAGE_OPENING_SHARED_PASS":"SALVAGE_OPENING_SHARED_FAIL");
+        step=3;
+    }
+}
+
 static void privateSalvageProof()
 {
     if (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) ||
         !GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0) ||
-        !operationSalvageActive() || !TheNetwork || !ThePlayerList)
+        !operationSalvageActive() || !TheNetwork || !ThePlayerList || operationSalvageOpeningEnabled())
         return;
     static int step = 0;
     static ObjectID unitID = INVALID_ID;
@@ -5046,6 +5195,17 @@ static void runPrivateLanGuiSmoke()
                     if (!slot->isOccupied()) continue;
                     const int team=slot->isHuman()?0:1;
                     if(slot->getTeamNumber()!=team){slot->setTeamNumber(team);changed=true;}
+                    const char *faction = slot->isHuman()
+                        ? (n==0?"FactionAmerica":n==1?"FactionChina":"FactionGLA")
+                        : "FactionAmerica";
+                    Int factionIndex=-1;
+                    for(Int j=0;j<ThePlayerTemplateStore->getPlayerTemplateCount();++j)
+                    {
+                        const PlayerTemplate *pt=ThePlayerTemplateStore->getNthPlayerTemplate(j);
+                        if(pt && pt->getName().compareNoCase(faction)==0){factionIndex=j;break;}
+                    }
+                    if(factionIndex>=0 && slot->getPlayerTemplate()!=factionIndex)
+                    {slot->setPlayerTemplate(factionIndex);changed=true;}
                 }
                 if(changed){checkpointTrace("SALVAGE_TEST_TEAMS_ASSIGNED");TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);last=GetTickCount();return;}
             }
@@ -5151,7 +5311,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

@@ -1957,7 +1957,11 @@ bool GameLogic::onDozerCancelConstruct(MAYBE_UNUSED GameMessage *msg, AIGroupPtr
 	{
 		Money *money = msgPlayer->getMoney();
 		UnsignedInt amount = building->getTemplate()->calcCostToBuild( msgPlayer );
+		#if RTS_ZEROHOUR
+		money->deposit( amount, TRUE, FALSE, TRUE );
+#else
 		money->deposit( amount, TRUE, FALSE );
+#endif
 	}
 
 	//

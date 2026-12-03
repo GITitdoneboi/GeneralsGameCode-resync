@@ -79,8 +79,18 @@ UnsignedInt Money::withdraw(UnsignedInt amountToWithdraw, Bool playSound)
 }
 
 // ------------------------------------------------------------------------------------------------
-void Money::deposit(UnsignedInt amountToDeposit, Bool playSound, Bool trackIncome)
+void Money::deposit(UnsignedInt amountToDeposit, Bool playSound, Bool trackIncome, Bool salvageAuthorizedCredit)
 {
+	// In Salvage, all ordinary income (supplies, hackers, crates, sale proceeds,
+	// scripted cash) is rejected. Only the engine's bounty and cancellation
+	// refund paths are explicitly allowed to credit the communal wallet.
+	if (operationSalvageIsTreasury(this))
+	{
+		if (!salvageAuthorizedCredit)
+			return;
+		const UnsignedInt room = ~UnsignedInt(0) - m_money;
+		amountToDeposit = min(amountToDeposit, room);
+	}
 	if (amountToDeposit == 0)
 		return;
 

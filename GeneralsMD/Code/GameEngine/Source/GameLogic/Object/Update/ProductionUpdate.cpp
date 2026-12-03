@@ -1061,7 +1061,7 @@ Bool ProductionUpdate::cancelUpgrade( ProductionEntry *production )
 
 	// refund money back to the player
 	Money *money = player->getMoney();
-	money->deposit( production->m_upgradeToResearch->calcCostToBuild( player ), TRUE, FALSE );
+	money->deposit( production->m_upgradeToResearch->calcCostToBuild( player ), TRUE, FALSE, TRUE );
 
 	// remove this production from the queue
 	removeFromProductionQueue( production );
@@ -1095,7 +1095,7 @@ Bool ProductionUpdate::cancelUnitCreate( ProductionEntry *production )
 
 	// give the player the cost of the object back
 	Money *money = player->getMoney();
-	money->deposit( production->m_objectToProduce->calcCostToBuild( player ), TRUE, FALSE );
+	money->deposit( production->m_objectToProduce->calcCostToBuild( player ), TRUE, FALSE, TRUE );
 
 	// remove from queue list
 	removeFromProductionQueue( production );

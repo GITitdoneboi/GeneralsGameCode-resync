@@ -547,6 +547,39 @@ static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, P
 	Coord3D pos = *waypoint->getLocation();
 	pos.z = TheTerrainLogic->getGroundHeight( pos.x, pos.y );
 
+	// Dedicated cooperative scenario: each human slot starts with its own
+	// hero, no standard command centre or construction unit.
+	if (operationSalvageOpeningEnabled() && operationSalvageParticipant(pPlayer))
+	{
+		static const char *const heroes[] = {
+			"AmericaInfantryColonelBurton", "ChinaInfantryBlackLotus", "GLAInfantryJarmenKell"
+		};
+		if (slotNum >= 0 && slotNum < 3)
+		{
+			Object *hero = placeObjectAtPosition(slotNum, AsciiString(heroes[slotNum]), pos, pPlayer, pTemplate);
+			if (hero)
+			{
+				pPlayer->onUnitCreated(nullptr, hero);
+#if defined(_WIN32)
+				// Isolated opening test only: place one marked abandoned dozer
+				// outside the capture radius of the first hero.
+				if (slotNum == 0 && std::getenv("GENERALS_RESYNC_TEST_USERDATA") &&
+					std::getenv("GENERALS_SALVAGE_TEST") && std::getenv("GENERALS_SALVAGE_OPENING_TEST"))
+				{
+					Coord3D abandonedPos = *hero->getPosition();
+					abandonedPos.x += 85.0f;
+					abandonedPos.z = TheTerrainLogic->getGroundHeight(abandonedPos.x, abandonedPos.y);
+					Object *abandoned = placeObjectAtPosition(slotNum, AsciiString("AmericaVehicleDozer"),
+						abandonedPos, ThePlayerList->getNeutralPlayer(), pTemplate);
+					if (abandoned)
+						abandoned->setName(AsciiString("salvage_capture_proof"));
+				}
+#endif
+			}
+		}
+		return;
+	}
+
 	AsciiString buildingTemplateName = pTemplate->getStartingBuilding();
 
 	DEBUG_ASSERTCRASH(!buildingTemplateName.isEmpty(), ("no starting building type for player %d (playertemplate %ls)",
@@ -598,6 +631,23 @@ static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, P
 			}
 		}
 	}
+#if defined(_WIN32)
+	// Guaranteed enemy for the real death/bounty fixture, independent of
+	// the stock opposing army's selected faction or its AI build timing.
+	if (slotNum == 3 && std::getenv("GENERALS_RESYNC_TEST_USERDATA") &&
+		std::getenv("GENERALS_SALVAGE_TEST"))
+	{
+		Coord3D testPosition = *conYard->getPosition();
+		testPosition.x += 75.0f;
+		testPosition.z = TheTerrainLogic->getGroundHeight(testPosition.x, testPosition.y);
+		Object *testEnemy=placeObjectAtPosition(slotNum, AsciiString("AmericaInfantryRanger"), testPosition, pPlayer, pTemplate);
+		fprintf(stderr, "SALVAGE_SPAWN frame=%u player=%d active=%d observer=%d dead=%d any=%d owner=%d\n", TheGameLogic->getFrame(), pPlayer->getPlayerIndex(), pPlayer->isPlayerActive(), pPlayer->isPlayerObserver(), pPlayer->isPlayerDead(), pPlayer->hasAnyObjects(), testEnemy ? testEnemy->getControllingPlayer()->getPlayerIndex() : -1);
+
+
+		if (testEnemy)
+			testEnemy->setName(AsciiString("salvage_test_enemy"));
+	}
+#endif
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1479,7 +1529,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			}
 */
 
-			if (isSkirmishOrSkirmishReplay)
+			// Salvage uses a scenario-scripted enemy rather than the stock skirmish AI.
+			if (isSkirmishOrSkirmishReplay && !operationSalvageActive())
 			{
 				d.setBool(TheKey_playerIsSkirmish, true);
 				switch (slot->getState()) {
@@ -1546,6 +1597,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	// update the player list to match the new map.
 	TheTeamFactory->reset();
 	ThePlayerList->newGame();
+	if (!loadingSaveGame)
+		operationSalvageInitializeEconomy();
 
 	// update the loadscreen
 	updateLoadProgress(LOAD_PROGRESS_POST_PLAYER_LIST_RESET);
@@ -3915,6 +3968,70 @@ extern __int64 Total_Load_3D_Assets;
 // ------------------------------------------------------------------------------------------------
 /** Update all objects in the world by invoking their update() methods. */
 // ------------------------------------------------------------------------------------------------
+static void operationSalvageCaptureTick()
+{
+	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
+		return;
+
+	const Player *neutral = ThePlayerList->getNeutralPlayer();
+	const Real captureRadiusSquared = 40.0f * 40.0f;
+	for (Object *target = TheGameLogic->getFirstObject(); target; target = target->getNextObject())
+	{
+		// Only explicitly marked abandoned equipment may be reclaimed.
+		if (target->getControllingPlayer() != neutral || target->isEffectivelyDead() ||
+			target->isDestroyed() || target->isContained() ||
+			!(target->isKindOf(KINDOF_VEHICLE) || target->isKindOf(KINDOF_DOZER)) ||
+			std::strncmp(target->getName().str(), "salvage_capture_", 16) != 0)
+			continue;
+
+		Object *best = nullptr;
+		Real bestDistance = captureRadiusSquared;
+		const Coord3D position = *target->getPosition();
+		for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
+		{
+			Player *commander = hero->getControllingPlayer();
+			if (!hero->isKindOf(KINDOF_HERO) || hero->isEffectivelyDead() ||
+				hero->isDestroyed() || hero->isContained() ||
+				!operationSalvageParticipant(commander) || !commander->isPlayerActive() ||
+				target->getShroudedStatus(commander->getPlayerIndex()) != OBJECTSHROUD_CLEAR)
+				continue;
+			const Real dx = hero->getPosition()->x - position.x;
+			const Real dy = hero->getPosition()->y - position.y;
+			const Real distance = dx*dx + dy*dy;
+			if (distance < bestDistance ||
+				(distance == bestDistance && best && hero->getID() < best->getID()))
+			{
+				bestDistance = distance;
+				best = hero;
+			}
+		}
+		if (best)
+		{
+			Player *commander = best->getControllingPlayer();
+			bool contested = false;
+			for (Object *enemy = TheGameLogic->getFirstObject(); enemy; enemy = enemy->getNextObject())
+			{
+				if (enemy->isEffectivelyDead() || enemy->isDestroyed() || enemy->isContained() ||
+					!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)) ||
+					commander->getRelationship(enemy->getTeam()) != ENEMIES)
+					continue;
+				const Real dx = enemy->getPosition()->x - position.x;
+				const Real dy = enemy->getPosition()->y - position.y;
+				if (dx*dx + dy*dy < captureRadiusSquared)
+				{
+					contested = true;
+					break;
+				}
+			}
+			if (!contested)
+			{
+				target->setTeam(commander->getDefaultTeam());
+				commander->getDefaultTeam()->setActive();
+			}
+		}
+	}
+}
+
 void GameLogic::update()
 {
 	USE_PERF_TIMER(GameLogic_update)
@@ -3977,6 +4094,8 @@ void GameLogic::update()
 
 	if (TheFramePacer->isTimeFrozen())
 		return;
+
+	operationSalvageCaptureTick();
 
 	// Note - TerrainLogic update needs to happen after ScriptEngine update, but before object updates.  jba.
 	// This way changes in bridges are noted in the script engine before being cleared in TerrainLogic->update

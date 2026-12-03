@@ -144,7 +144,7 @@ void CashHackSpecialPower::doSpecialPowerAtObject( Object *victim, UnsignedInt c
 	//Steal a thousand cash from the other team!
 	Money *targetMoney = victim->getControllingPlayer()->getMoney();
 	Money *selfMoney = self->getControllingPlayer()->getMoney();
-	if( targetMoney && selfMoney )
+	if( targetMoney && selfMoney && !operationSalvageIsTreasury(targetMoney) && !operationSalvageIsTreasury(selfMoney) )
 	{
 		UnsignedInt cash = targetMoney->countMoney();
 		UnsignedInt desiredAmount = findAmountToSteal();

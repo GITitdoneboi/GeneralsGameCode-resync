@@ -405,6 +405,28 @@ Bool VictoryConditions::hasSinglePlayerBeenDefeated(Player *player)
 	if (!player)
 		return false;
 
+	if (operationSalvageOpeningEnabled() && operationSalvageParticipant(player))
+	{
+		// Cooperating commanders have one army. A hero-only opening and loss
+		// of a personal hero must not trigger the standard no-buildings rule.
+		// An explicit surrender still defeats that particular commander.
+		if (player->isPlayerDead())
+			return true;
+		for (Int i=0; i<ThePlayerList->getPlayerCount(); ++i)
+		{
+			Player *ally=ThePlayerList->getNthPlayer(i);
+			if (operationSalvageParticipant(ally) && ally->isPlayerActive() &&
+				(player==ally || player->getRelationship(ally->getDefaultTeam())==ALLIES) &&
+				ally->hasAnyObjects())
+				return false;
+		}
+		return true;
+	}
+
+	// Salvage enemy patrols can exist without a traditional base.
+	if (operationSalvageActive() && player->isPlayableSide() && player->getPlayerType() == PLAYER_COMPUTER)
+		return player->isPlayerDead() || !player->hasAnyObjects();
+
 	KindOfMaskType mask;
 	mask.set(KINDOF_MP_COUNT_FOR_VICTORY);
 
