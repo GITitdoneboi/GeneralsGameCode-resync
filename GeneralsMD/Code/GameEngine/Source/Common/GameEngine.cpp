@@ -3077,6 +3077,7 @@ class PrivateFreshResumeBarrier
     FILE *log;
     UnsignedInt expected[Words]={};
     bool prepared=false;
+    unsigned wireMagic;
     void event(const char *name,int slot) {
         if(log){fprintf(log,"%s slot=%d tick=%llu frame=%u\n",name,slot,
             (unsigned long long)GetTickCount64(),TheGameLogic->getFrame());fflush(log);}
@@ -3092,7 +3093,7 @@ class PrivateFreshResumeBarrier
             !memcmp(received,record,sizeof(record));
     }
 public:
-    PrivateFreshResumeBarrier(const PrivateLanRecoveryConfig &config,FILE *out):cfg(config),log(out){}
+    PrivateFreshResumeBarrier(const PrivateLanRecoveryConfig &config,FILE *out,unsigned magic=Magic):cfg(config),log(out),wireMagic(magic){}
     bool prepare(const UnsignedInt state[6],const UnsignedInt digest[8],const UnsignedInt sidecar[8],bool valid) {
         if(!winsock.ready || !valid)return false;
         // Early peers can arrive at frame one while others still need the
@@ -3103,7 +3104,7 @@ public:
             PumpScope():previous(privateRecoveryPumpWait){privateRecoveryPumpWait=true;}
             ~PumpScope(){privateRecoveryPumpWait=previous;}
         } pump;
-        expected[0]=Magic;expected[1]=Version;
+        expected[0]=wireMagic;expected[1]=Version;
         memcpy(expected+4,state,6*sizeof(UnsignedInt));
         memcpy(expected+10,digest,32);memcpy(expected+18,sidecar,32);
         if(cfg.host){
@@ -3294,6 +3295,55 @@ static bool privateFreshResumeProbe()
         last=frame;
     }
     return frame==first;
+}
+// Isolated proof of a coordinated fresh UDP epoch without ending the game.
+// All participants must be at the identical committed frame and state.
+static bool privateLiveRebaseProbe(){
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) || !privateGuiLiveTrial() || !privateDiagnosticsMatch())return false;
+    char when[16]={};if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME",when,sizeof(when)))return false;
+    static bool attempted=false;
+    const unsigned frame=TheGameLogic->getFrame();
+    if(attempted || !frame || frame!=(unsigned)atoi(when))return false;
+    attempted=true;PrivateLanRecoveryConfig cfg;
+    if(!privateLanConfig(cfg) || !cfg.host && cfg.localSlot<0 || cfg.port>65533u){TheGameEngine->setQuitting(TRUE);return true;}
+    const unsigned newPort=cfg.port+2u;
+    auto game=TheLAN->GetMyGame();const unsigned crc=TheGameLogic->getCRC(CRC_RECALC);
+    const unsigned rng=GetGameLogicRandomSeedCRC(),counter=(unsigned)TheGameLogic->getObjectIDCounter(),roster=privateRosterMask(cfg);
+    const unsigned state[6]={frame,crc,rng,counter,roster,newPort},digest[8]={},sidecar[8]={};
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-live-rebase.txt");
+    FILE *log=fopen(path.str(),"w");
+    if(log){fprintf(log,"REBASE_PREPARE frame=%u port=%u crc=%08X rng=%08X counter=%u slot=%d\n",frame,newPort,crc,rng,counter,cfg.localSlot);fflush(log);}
+    // Reserve the new, distinct UDP endpoint before touching old queues.
+    // Network::init creates global disconnect UI; two live Network objects
+    // cannot safely coexist, so stage only a Transport before PREPARE.
+    Transport *transport=new Transport;
+    bool bound=transport && transport->init(cfg.localIP,(UnsignedShort)newPort);
+    PrivateFreshResumeBarrier barrier(cfg,log,0x524a4550u); // separate transcript magic
+    const bool prepared=barrier.prepare(state,digest,sidecar,bound && game && !TheNetwork->sawCRCMismatch());
+    bool localReady=false;
+    if(prepared){
+        try{
+            // The authenticated barrier agreed on frame/state/roster/port.
+            // Unexecuted old-run-ahead commands are intentionally discarded.
+            for(int i=0;i<MAX_SLOTS;++i)if(cfg.peerIPs[i])game->getLANSlot(i)->setPort((UnsignedShort)newPort);
+            delete TheNetwork;TheNetwork=nullptr;
+            TheNetwork=NetworkInterface::createNetwork();TheNetwork->init();
+            TheNetwork->setLocalAddress(cfg.localIP,newPort);
+            TheNetwork->attachTransport(transport);transport=nullptr;
+            TheNetwork->parseUserList(game);
+            localReady=TheGameLogic->getFrame()==frame && TheGameLogic->getCRC(CRC_RECALC)==crc &&
+                GetGameLogicRandomSeedCRC()==rng && (unsigned)TheGameLogic->getObjectIDCounter()==counter &&
+                TheNetwork->getLocalPlayerID()==(unsigned)cfg.localSlot && privateLanFreshResumeNetwork(frame) &&
+                privateCheckRoster(roster);
+        }catch(...){localReady=false;}
+    }
+    delete transport;
+    const bool released=prepared && barrier.finish(localReady);
+    if(log){fprintf(log,"LIVE_REBASE_%s frame=%u port=%u prepared=%d ready=%d released=%d slot=%d\n",
+        released?"PASS":"FAILED",frame,newPort,prepared,localReady,released,cfg.localSlot);fclose(log);}
+    if(!released){TheGameEngine->setQuitting(TRUE);return true;}
+    resetPrivateCRCSamples(frame);
+    return false;
 }
 static void privateExportContinuationProbe()
 {
@@ -4710,6 +4760,7 @@ void GameEngine::update()
 				TheGameClient->step();
 			}
             if(privateFreshResumeProbe())return;
+            if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();
             privateExportContinuationProbe();

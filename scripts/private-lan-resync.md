@@ -569,3 +569,18 @@ matching SHA-256 on both host and guest. The original host did not
 restart. The separate credential test also rejected a tampered DPAPI
 ticket and an extra effective INI in an isolated cloned runtime.
 No original installation or original profile was modified.
+
+### Direct crash-rejoin prototype: stage 3 (network epoch swap)
+
+The isolated LiveRebase fixture has all existing graphical peers
+agree on the identical frame, CRC, RNG, object counter, player roster
+and a fresh UDP port with a separate authenticated barrier magic.
+Each reserves its new socket before the barrier. The old network and
+its pending command queues are destroyed only after PREPARE; a fresh
+network uses the new port, same roster and existing game state.
+Every peer must verify the local state and report READY before release.
+Old UDP datagrams cannot enter the new socket. Unexecuted old
+run-ahead orders are discarded (not replayed); this prototype is not
+yet a production reconnect protocol. In the 3-player test, rebase
+at frame 300 retained 301 identical continuation samples and 60
+distinct state signatures including movement issued after rebase.

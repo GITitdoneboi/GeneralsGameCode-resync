@@ -2,7 +2,7 @@
 param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
- [ValidateSet('Export','ExportCrash','RejoinProof','Verify','MissingGuest','TamperedGuest','MetadataConflict','WrongRoster','WrongSetup','Resume','DelayedResume','FailedLoad','MixedMode','WrongIdentity','MissingReceipt','WrongProof','Transfer','TransferWrongIdentity','TransferWrongProof','TransferCorrupt','Picker')][string]$Mode='Export',
+ [ValidateSet('Export','ExportCrash','RejoinProof','LiveRebase','Verify','MissingGuest','TamperedGuest','MetadataConflict','WrongRoster','WrongSetup','Resume','DelayedResume','FailedLoad','MixedMode','WrongIdentity','MissingReceipt','WrongProof','Transfer','TransferWrongIdentity','TransferWrongProof','TransferCorrupt','Picker')][string]$Mode='Export',
  [string]$Checkpoint,
  [ValidateRange(2,8)][int]$Players=3,
  [ValidateRange(60,300)][int]$TimeoutSeconds=120,
@@ -17,7 +17,7 @@ if($NativePicker -and $Mode -ne 'Picker'){throw 'NativePicker is only valid for 
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
 $Runtime=(Resolve-Path -LiteralPath $Runtime).Path
 if($Runtime -notlike '*\build\*' -or $Binary -notlike '*\build\*'){throw 'Only isolated build/runtime paths are allowed'}
-if($Mode -notin 'Export','ExportCrash','RejoinProof'){
+if($Mode -notin 'Export','ExportCrash','RejoinProof','LiveRebase'){
  $Checkpoint=(Resolve-Path -LiteralPath $Checkpoint).Path
  if(!(Test-Path -LiteralPath ($Checkpoint+'.txt'))){throw 'Checkpoint metadata missing'}
 }
@@ -27,7 +27,7 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
+$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
@@ -39,13 +39,14 @@ try {
  $env:GENERALS_RESYNC_TEST_PLAYERS="$Players"
  $env:GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS="$AIPlayers"
  $env:GENERALS_RESYNC_TEST_REJOIN_HOST=if($Mode -eq 'RejoinProof'){'1'}else{$null}
- if($Mode -eq 'ExportCrash' -and $ExportFrame -eq 90){$ExportFrame=300}
- if($Mode -notin 'Export','ExportCrash','RejoinProof'){
+ if($Mode -in 'ExportCrash','LiveRebase' -and $ExportFrame -eq 90){$ExportFrame=300}
+ if($Mode -notin 'Export','ExportCrash','RejoinProof','LiveRebase'){
   $metaText=Get-Content ($Checkpoint+'.txt') -Raw
   if($metaText -notmatch '(?m)^frame=(\d+)'){throw 'Checkpoint frame missing'}
   $ExportFrame=[int]$Matches[1]
  }
- $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=if($Mode -in 'Export','RejoinProof'){"$ExportFrame"}else{$null}
+ $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=if($Mode -in 'Export','RejoinProof','LiveRebase'){"$ExportFrame"}else{$null}
+ $env:GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME=if($Mode -eq 'LiveRebase'){"$ExportFrame"}else{$null}
  $env:GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME=if($Mode -eq 'ExportCrash'){"$ExportFrame"}else{$null}
  $env:GENERALS_RESYNC_PRIVATE_PORT=[string](Get-Random -Minimum 20000 -Maximum 50000)
  if($ExerciseMove){$env:GENERALS_RESYNC_TEST_JOURNAL="1";$env:GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME="$ExportFrame";$env:GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME="$($ExportFrame+70)"}
@@ -57,7 +58,7 @@ try {
  for($i=0;$i -lt $Players;$i++){
   $dir=Join-Path $run "slot$i"
   New-Item -ItemType Directory $dir|Out-Null
-  if($Mode -notin 'Export','ExportCrash','RejoinProof'){
+  if($Mode -notin 'Export','ExportCrash','RejoinProof','LiveRebase'){
    $sourceRun=Split-Path (Split-Path (Split-Path $Checkpoint -Parent) -Parent) -Parent
    $sourceIdentity=Join-Path $sourceRun "slot$i\PrivateResume"
    Copy-Item -LiteralPath $sourceIdentity -Destination (Join-Path $dir 'PrivateResume') -Recurse
@@ -93,7 +94,7 @@ try {
   $env:GENERALS_RESYNC_TEST_LOBBY_RESUME_START=if($restore -and $Mode -ne 'Picker' -and !($Mode -eq 'MixedMode' -and $i -eq $Players-1)){'1'}else{$null}
   $env:GENERALS_RESYNC_TEST_RESUME_DELAY_MS=if($Mode -in 'DelayedResume','FailedLoad' -and $i -eq $Players-1){'5000'}else{$null}
   $env:GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD=if($Mode -eq 'FailedLoad' -and $i -eq $Players-1){'1'}else{$null}
-  if($Mode -notin 'Export','ExportCrash','RejoinProof' -and (!$transfer -or $i -eq 0) -and !($Mode -eq 'MissingGuest' -and $i -eq $Players-1)){
+  if($Mode -notin 'Export','ExportCrash','RejoinProof','LiveRebase' -and (!$transfer -or $i -eq 0) -and !($Mode -eq 'MissingGuest' -and $i -eq $Players-1)){
    $local=Join-Path $dir "selected-$i.sav"
    Copy-Item -LiteralPath $Checkpoint $local
    Copy-Item -LiteralPath ($Checkpoint+'.txt') ($local+'.txt')
@@ -184,9 +185,9 @@ public static class ResumePickerNativeWindows {
   Start-Sleep -Milliseconds 200
  }
  $actual=(Get-Content $result -Raw).Trim()
- $expected=if($Mode -in 'Export','ExportCrash','RejoinProof','Verify','Resume','DelayedResume','FailedLoad','Transfer','Picker'){'COMPAT_PASS'}else{'COMPAT_BLOCKED'}
+ $expected=if($Mode -in 'Export','ExportCrash','RejoinProof','LiveRebase','Verify','Resume','DelayedResume','FailedLoad','Transfer','Picker'){'COMPAT_PASS'}else{'COMPAT_BLOCKED'}
  if($actual -ne $expected){throw "Expected $expected got $($actual): $run"}
- if($Mode -in 'Export','ExportCrash','RejoinProof'){
+ if($Mode -in 'Export','ExportCrash','RejoinProof','LiveRebase'){
   $t.Restart()
   do{
    $filter=if($Mode -eq 'ExportCrash'){"private-autosave-*-f$ExportFrame.sav.txt"}else{"private-match-checkpoint-*-f$ExportFrame.sav.txt"}
@@ -222,6 +223,18 @@ public static class ResumePickerNativeWindows {
     Write-Host "SOURCE_MOVEMENT_STATES=$($states.Count)"
    }
    Write-Host "SOURCE_CONTINUATION_PASS peers=$Players matching_frames=301 hash=$hash"
+   if($Mode -eq 'LiveRebase'){
+    $ports=@();$ready=@();$release=@()
+    for($i=0;$i -lt $Players;$i++){
+     $trace=Get-Content "$run\slot$i\private-live-rebase.txt" -Raw
+     if($trace -notmatch "LIVE_REBASE_PASS frame=$ExportFrame port=(\d+) prepared=1 ready=1 released=1 slot=$i"){throw "Peer $i failed rebase"}
+     $ports+=[int]$Matches[1]
+     if($trace -notmatch 'RESUME_LOCAL_READY slot=\d+ tick=(\d+)'){throw "Peer $i not ready"};$ready+=[uint64]$Matches[1]
+     if($trace -notmatch 'RESUME_BARRIER_RELEASE slot=\d+ tick=(\d+)'){throw "Peer $i no release"};$release+=[uint64]$Matches[1]
+    }
+    if(@($ports|Sort-Object -Unique).Count -ne 1 -or ($release|Measure-Object -Minimum).Minimum -lt ($ready|Measure-Object -Maximum).Maximum){throw 'Rebase port or release barrier differs'}
+    Write-Host "LIVE_NETWORK_EPOCH_PASS peers=$Players frame=$ExportFrame udp_port=$($ports[0]) matching_frames=301 all_ready_before_release=True"
+   }
    if($Mode -eq 'RejoinProof'){
     if($Players -lt 3){throw 'Rejoin proof fixture requires at least three peers'}
     if($meta -notmatch '(?m)^match_id=([a-f0-9]{32})') {throw 'Match id missing'}
