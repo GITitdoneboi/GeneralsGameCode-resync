@@ -3763,7 +3763,7 @@ static void privateSalvageCrewProof()
        !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
     const unsigned frame=TheGameLogic->getFrame();
     if(frame!=180 && frame!=245 && frame!=300 && frame!=750 && frame!=850 &&
-       frame!=855 && frame!=860 && frame!=900 && frame!=950 && frame!=960 && frame!=1010 && frame!=1040 && frame!=1060 && frame!=1510 && frame!=1560)return;
+       frame!=855 && frame!=860 && frame!=930 && frame!=950 && frame!=960 && frame!=1010 && frame!=1040 && frame!=1060 && frame!=1510 && frame!=1560)return;
     static ObjectID tankID=INVALID_ID, buildingID=INVALID_ID, recruitID=INVALID_ID;
     static unsigned oilBefore=0;
     static Coord3D reboardStart={};
@@ -3827,7 +3827,7 @@ static void privateSalvageCrewProof()
         for(int i=1;i<count;++i){Coord3D clear=reboardStart;clear.y-=80+20*i;clear.z=TheTerrainLogic->getGroundHeight(clear.x,clear.y);heroes[i]->setPosition(&clear);}
         tank->getAI()->aiMoveToPosition(&dest,CMD_FROM_PLAYER);
         char line[208];snprintf(line,sizeof(line),"SALVAGE_DRIVE_START x=%.1f y=%.1f destX=%.1f destY=%.1f ai=%d disabled=%d",reboardStart.x,reboardStart.y,dest.x,dest.y,(int)tank->getAI()->getCurrentStateID(),(int)tank->isDisabled());checkpointTrace(line);
-    }else if(frame==900){
+    }else if(frame==930){
         if(!tank){checkpointTrace("SALVAGE_CREW_FAIL no_humvee_move");return;}
         const Real dx=tank->getPosition()->x-reboardStart.x,dy=tank->getPosition()->y-reboardStart.y;
         char line[208];snprintf(line,sizeof(line),"SALVAGE_DRIVE_END dx=%.1f dy=%.1f ai=%d disabled=%d moving=%d",dx,dy,(int)tank->getAI()->getCurrentStateID(),(int)tank->isDisabled(),(int)tank->getAI()->isMoving());checkpointTrace(line);
@@ -3857,6 +3857,20 @@ static void privateSalvageCrewProof()
                 rifle->getAttackRange(burton)>=200.0f &&
                 rifle->isWithinAttackRange(burton,&targetNear) && !rifle->isWithinAttackRange(burton,&targetFar);
             checkpointTrace(rangeOK?"SALVAGE_BURTON_GARRISON_RANGE_PASS":"SALVAGE_GARRISON_FAIL burton_range");
+            if(rangeOK && troop)
+            {
+                Object *target=TheThingFactory->newObject(TheThingFactory->findTemplate("AmericaInfantryRanger"),troop->getControllingPlayer()->getDefaultTeam());
+                if(target)
+                {
+                    Coord3D pos=*burton->getPosition();pos.x+=205;pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
+                    target->setPosition(&pos);target->getAI()->aiIdle(CMD_FROM_SCRIPT);
+                    const Real hp=target->getBodyModule()->getHealth();
+                    rifle->loadAmmoNow(burton);
+                    rifle->fireWeapon(burton,target);
+                    const bool hit=target->isEffectivelyDead() || target->isDestroyed() || target->getBodyModule()->getHealth()<hp;
+                    checkpointTrace(hit?"SALVAGE_BURTON_GARRISON_DAMAGE_PASS":"SALVAGE_GARRISON_FAIL no_damage");
+                }
+            }
         }
     }else if(frame==1040){
         if(building && building->getContain())building->getContain()->removeAllContained();
