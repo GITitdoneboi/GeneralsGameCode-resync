@@ -495,6 +495,7 @@ Bool WeaponSet::isAnyWithinTargetPitch(const Object* obj, const Object* victim) 
 }
 
 //-------------------------------------------------------------------------------------------------
+extern bool operationSalvageHeroDowned(const Object *hero);
 CanAttackResult WeaponSet::getAbleToAttackSpecificObject( AbleToAttackType attackType, const Object* source, const Object* victim, CommandSourceType commandSource, WeaponSlotType specificSlot ) const
 {
 
@@ -505,6 +506,7 @@ CanAttackResult WeaponSet::getAbleToAttackSpecificObject( AbleToAttackType attac
 			victim->isEffectivelyDead() ||
 			source->isDestroyed() ||
 			victim->isDestroyed() ||
+			operationSalvageHeroDowned(victim) ||
 			victim == source)
 		return ATTACKRESULT_NOT_POSSIBLE;
 
@@ -655,6 +657,8 @@ CanAttackResult WeaponSet::getAbleToAttackSpecificObject( AbleToAttackType attac
 //supports both victim or position.
 CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType attackType, const Object *source, const Object *victim, const Coord3D *pos, CommandSourceType commandSource, WeaponSlotType specificSlot ) const
 {
+	if (operationSalvageHeroDowned(victim))
+		return ATTACKRESULT_NOT_POSSIBLE;
 
 	//First determine if we are attacking an object or the ground and get the
 	//appropriate weapon anti mask.

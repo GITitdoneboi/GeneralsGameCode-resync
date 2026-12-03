@@ -552,6 +552,24 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 				setIndestructible(TRUE);
 				if (obj->getAI())
 					obj->getAI()->aiIdle(CMD_FROM_SCRIPT);
+				ModelConditionFlags clear;
+				clear.set(MODELCONDITION_MOVING);
+				clear.set(MODELCONDITION_USING_WEAPON_A);
+				clear.set(MODELCONDITION_USING_WEAPON_B);
+				clear.set(MODELCONDITION_USING_WEAPON_C);
+				clear.set(MODELCONDITION_FIRING_A);
+				clear.set(MODELCONDITION_FIRING_B);
+				clear.set(MODELCONDITION_FIRING_C);
+				clear.set(MODELCONDITION_BETWEEN_FIRING_SHOTS_A);
+				clear.set(MODELCONDITION_BETWEEN_FIRING_SHOTS_B);
+				clear.set(MODELCONDITION_BETWEEN_FIRING_SHOTS_C);
+				clear.set(MODELCONDITION_RELOADING_A);
+				clear.set(MODELCONDITION_RELOADING_B);
+				clear.set(MODELCONDITION_RELOADING_C);
+				clear.set(MODELCONDITION_PREATTACK_A);
+				clear.set(MODELCONDITION_PREATTACK_B);
+				clear.set(MODELCONDITION_PREATTACK_C);
+				obj->clearAndSetModelConditionFlags(clear, MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING));
 				TheGameLogic->deselectObject(obj, PLAYERMASK_ALL, TRUE);
 			}
 			internalChangeHealth( -amount );

@@ -1493,12 +1493,13 @@ Bool Object::chooseBestWeaponForTarget(const Object* target, WeaponChoiceCriteri
 
 //DECLARE_PERF_TIMER(fireCurrentWeapon)
 //=============================================================================
+extern bool operationSalvageHeroDowned(const Object *hero);
 void Object::fireCurrentWeapon(Object *target)
 {
 	//USE_PERF_TIMER(fireCurrentWeapon)
 
-	// victim may have already been destroyed
-	if (target == nullptr)
+	// victim may have already been destroyed or incapacitated.
+	if (target == nullptr || operationSalvageHeroDowned(target))
 		return;
 
 	Weapon* weapon = m_weaponSet.getCurWeapon();

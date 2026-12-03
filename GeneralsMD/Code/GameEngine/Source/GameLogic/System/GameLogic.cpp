@@ -4127,6 +4127,30 @@ static void operationSalvageCaptureTick()
 	}
 }
 
+bool operationSalvageHeroDowned(const Object *hero)
+{
+	// Keep incapacitated objects alive and available for rescue, but make
+	// every weapon/attack-state consumer treat them as finished targets.
+	return hero && hero->isKindOf(KINDOF_HERO) &&
+		hero->isDisabledByType(DISABLED_SCRIPT_DISABLED) &&
+		operationSalvageOpeningEnabled() &&
+		operationSalvageParticipant(hero->getControllingPlayer());
+}
+
+static void operationSalvageDownedVisual(Object *hero)
+{
+	// DYING is a render condition only: never invoke a real death state,
+	// SlowDeath, object removal, or a corpse timer for a rescuable hero.
+	hero->setModelConditionState(MODELCONDITION_DYING);
+	Drawable *draw = hero->getDrawable();
+	if (draw && draw->getTerrainDecalType() != TERRAIN_DECAL_HORDE)
+	{
+		draw->setTerrainDecal(TERRAIN_DECAL_HORDE);
+		draw->setTerrainDecalSize(24.0f, 24.0f);
+		draw->setTerrainDecalFadeTarget(1.0f, 0.1f);
+	}
+}
+
 static void operationSalvageReviveTick()
 {
 	if (!operationSalvageOpeningEnabled())
@@ -4139,13 +4163,14 @@ static void operationSalvageReviveTick()
 			!down->isDisabledByType(DISABLED_SCRIPT_DISABLED) ||
 			down->isEffectivelyDead() || down->isDestroyed() || down->isContained())
 			continue;
+		operationSalvageDownedVisual(down);
 		Object *helper = nullptr;
 		for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
 		{
 			if (hero == down || !hero->isKindOf(KINDOF_HERO) ||
 				!operationSalvageParticipant(hero->getControllingPlayer()) ||
 				hero->isEffectivelyDead() || hero->isDestroyed() || hero->isContained() ||
-				hero->isDisabled() || owner->getRelationship(hero->getTeam()) != ALLIES)
+				hero->isDisabled() || (hero->getControllingPlayer() != owner && owner->getRelationship(hero->getTeam()) != ALLIES))
 				continue;
 			AIUpdateInterface *ai = hero->getAI();
 			if (!ai || ai->isMoving())
@@ -4178,6 +4203,9 @@ static void operationSalvageReviveTick()
 			down->clearDisabled(DISABLED_PARALYZED);
 			down->clearDisabled(DISABLED_SCRIPT_DISABLED);
 			down->clearStatus(MAKE_OBJECT_STATUS_MASK(OBJECT_STATUS_UNSELECTABLE));
+			down->clearModelConditionState(MODELCONDITION_DYING);
+			if (Drawable *draw = down->getDrawable())
+				draw->setTerrainDecalFadeTarget(0.0f, -0.1f);
 			BodyModuleInterface *body = down->getBodyModule();
 			body->setIndestructible(FALSE);
 			down->attemptHealing(body->getMaxHealth()*0.5f - body->getHealth(), helper);
@@ -4329,7 +4357,7 @@ static void operationSalvageScoutTick()
 		for (Object *target = TheGameLogic->getFirstObject(); target; target = target->getNextObject())
 		{
 			if (!operationSalvageParticipant(target->getControllingPlayer()) || target->isEffectivelyDead() ||
-				target->isDestroyed() || target->isContained() ||
+				operationSalvageHeroDowned(target) || target->isDestroyed() || target->isContained() ||
 				!(target->isKindOf(KINDOF_STRUCTURE) || target->isKindOf(KINDOF_INFANTRY) || target->isKindOf(KINDOF_VEHICLE)) ||
 				enemy->getRelationship(target->getTeam()) != ENEMIES ||
 				target->getShroudedStatus(enemy->getPlayerIndex()) != OBJECTSHROUD_CLEAR ||
