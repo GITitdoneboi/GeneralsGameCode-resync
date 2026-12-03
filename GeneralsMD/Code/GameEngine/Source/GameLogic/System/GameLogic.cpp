@@ -565,14 +565,14 @@ static bool operationSalvagePoint(AsciiString name, Coord3D &pos)
 	return false;
 }
 
-static bool salvagePreviewFindSpot(const Coord3D &desired, const ThingTemplate *templ, Player *owner, Coord3D &result)
+static bool salvagePreviewFindSpot(const Coord3D &desired, const ThingTemplate *templ, Player *owner, Coord3D &result, Object *anchor = nullptr)
 {
 	Region3D extent;
 	TheTerrainLogic->getExtent(&extent);
 	const Real margin = templ ? templ->getTemplateGeometryInfo().getBoundingCircleRadius()+30.0f : 35.0f;
 	// Walk outward in a fixed square spiral. Native terrain and footprint
 	// checks reject cliffs, water and occupied positions; do not modify terrain.
-	for (Int ring=0; ring<=20; ++ring)
+	for (Int ring=0; ring<=(anchor ? 40 : 20); ++ring)
 		for (Int x=-ring; x<=ring; ++x)
 			for (Int y=-ring; y<=ring; ++y)
 			{
@@ -598,17 +598,24 @@ static bool salvagePreviewFindSpot(const Coord3D &desired, const ThingTemplate *
 					TheTerrainLogic->isUnderwater(pos.x,pos.y-20) ||
 					TheTerrainLogic->isUnderwater(pos.x,pos.y+20))
 					continue;
+				// Being dry is not enough: a beach, island or cliff top can be
+				// cut off from the commander. Use the engine's terrain/bridge
+				// connectivity check with a real infantry locomotor.
+				if (anchor && anchor->getAI() &&
+					!TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+						anchor->getAI()->getLocomotorSet(),anchor->getPosition(),&pos))
+					continue;
 				result=pos;
 				return true;
 			}
 	return false;
 }
 
-static Object *salvagePreviewSpawn(const char *type, const char *name, Player *owner, const Coord3D &desired)
+static Object *salvagePreviewSpawn(const char *type, const char *name, Player *owner, const Coord3D &desired, Object *anchor = nullptr)
 {
 	Coord3D pos;
 	const ThingTemplate *templ=TheThingFactory->findTemplate(AsciiString(type));
-	if (!owner || !templ || !salvagePreviewFindSpot(desired,templ,owner,pos))
+	if (!owner || !templ || !salvagePreviewFindSpot(desired,templ,owner,pos,anchor))
 		return nullptr;
 	Object *obj=placeObjectAtPosition(0,AsciiString(type),pos,owner,owner->getPlayerTemplate());
 	if (obj)
@@ -640,17 +647,18 @@ static void operationSalvagePopulateCampaignPreview()
 
 	// Keep the three heroes close enough to cooperate immediately.
 	Object *burton=salvagePreviewSpawn("AmericaInfantryColonelBurton","salvage_hero_burton",commander,start);
-	if (burton) start=*burton->getPosition();
+	if (!burton) return;
+	start=*burton->getPosition();
 	salvagePreviewRemember("InitialCameraPosition",start);
 	Coord3D pos=start;pos.x+=75;
-	salvagePreviewSpawn("ChinaInfantryBlackLotus","salvage_hero_lotus",commander,pos);
+	salvagePreviewSpawn("ChinaInfantryBlackLotus","salvage_hero_lotus",commander,pos,burton);
 	pos=start;pos.x-=75;
-	salvagePreviewSpawn("Demo_GLAInfantryJarmenKell","salvage_hero_kell",commander,pos);
+	salvagePreviewSpawn("Demo_GLAInfantryJarmenKell","salvage_hero_kell",commander,pos,burton);
 
-	Object *hq=salvagePreviewSpawn("AmericaCommandCenter","salvage_enemy_hq",enemy,end);
+	Object *hq=salvagePreviewSpawn("AmericaCommandCenter","salvage_enemy_hq",enemy,end,burton);
 	if (hq) end=*hq->getPosition();
 	pos=end;pos.x-=100;pos.y-=80;
-	salvagePreviewSpawn("AmericaVehicleDozer","salvage_enemy_dozer",enemy,pos);
+	salvagePreviewSpawn("AmericaVehicleDozer","salvage_enemy_dozer",enemy,pos,burton);
 	struct BuildSite { const char *name; Real x,y; };
 	static const BuildSite sites[]={{"salvage_enemy_power",-200,10},
 		{"salvage_enemy_supply",230,0},{"salvage_enemy_barracks",-210,110},
@@ -662,7 +670,7 @@ static void operationSalvagePopulateCampaignPreview()
 		salvagePreviewRemember(site.name,pos);
 	}
 	pos=end;pos.x+=460;pos.y+=70;
-	salvagePreviewSpawn("SupplyDock","salvage_enemy_supply_dock",neutral,pos);
+	salvagePreviewSpawn("SupplyDock","salvage_enemy_supply_dock",neutral,pos,burton);
 
 	// Salvage is distributed along the corridor so the players earn their base.
 	struct SalvagePlacement { const char *type,*name; Real fraction,offset; };
@@ -679,7 +687,7 @@ static void operationSalvagePopulateCampaignPreview()
 		pos.y=start.y+(end.y-start.y)*item.fraction;
 		pos.z=0;
 		AsciiString name;name.format("salvage_capture_%s",item.name);
-		salvagePreviewSpawn(item.type,name.str(),neutral,pos);
+		salvagePreviewSpawn(item.type,name.str(),neutral,pos,burton);
 	}
 	// Scouts patrol three lanes; guards defend three caches and the enemy HQ.
 	static const char *lanes[]={"west","east","road"};
@@ -692,18 +700,18 @@ static void operationSalvagePopulateCampaignPreview()
 			const Real f=0.76f-0.22f*leg;
 			pos.x=start.x+(end.x-start.x)*f+offset;
 			pos.y=start.y+(end.y-start.y)*f;pos.z=0;
-			patrol[leg]=pos;
-			salvagePreviewFindSpot(pos,nullptr,enemy,patrol[leg]);
+			if (!salvagePreviewFindSpot(pos,nullptr,enemy,patrol[leg],burton))
+				patrol[leg]=leg ? patrol[leg-1] : start;
 			AsciiString name;name.format("salvage_scout_%s_%d",lanes[i],leg);
 			salvagePreviewRemember(name.str(),patrol[leg]);
 		}
 		AsciiString scout;scout.format("salvage_scout_%s_1",lanes[i]);
-		salvagePreviewSpawn(i==2?"AmericaVehicleHumvee":"AmericaInfantryRanger",scout.str(),enemy,patrol[0]);
+		salvagePreviewSpawn(i==2?"AmericaVehicleHumvee":"AmericaInfantryRanger",scout.str(),enemy,patrol[0],burton);
 		if (i!=2)
 		{
 			pos=patrol[0];pos.x+=45;
 			scout.format("salvage_scout_%s_2",lanes[i]);
-			salvagePreviewSpawn("AmericaInfantryRanger",scout.str(),enemy,pos);
+			salvagePreviewSpawn("AmericaInfantryRanger",scout.str(),enemy,pos,burton);
 		}
 	}
 	for (Int i=0;i<8;++i)
@@ -712,7 +720,7 @@ static void operationSalvagePopulateCampaignPreview()
 		pos.x=start.x+(end.x-start.x)*f+(i%2?130.0f:-130.0f)+(i<4?(i/2?220.0f:-220.0f):0.0f);
 		pos.y=start.y+(end.y-start.y)*f;pos.z=0;
 		AsciiString name;name.format("salvage_guard_%d",i);
-		Object *guard=salvagePreviewSpawn(i==6?"AmericaVehicleHumvee":i==7?"AmericaTankCrusader":"AmericaInfantryRanger",name.str(),enemy,pos);
+		Object *guard=salvagePreviewSpawn(i==6?"AmericaVehicleHumvee":i==7?"AmericaTankCrusader":"AmericaInfantryRanger",name.str(),enemy,pos,burton);
 		if (guard)
 		{
 			name.format("salvage_guard_home_%d",i);

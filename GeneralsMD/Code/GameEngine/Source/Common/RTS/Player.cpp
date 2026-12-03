@@ -3899,6 +3899,14 @@ void operationSalvageInitializeEconomy()
 		Player *player=ThePlayerList->getNthPlayer(i);
 		if (operationSalvageParticipant(player))
 			player->operationSalvageStartEconomy();
+		else if (operationSalvageOpeningEnabled() && player->getPlayerType() == PLAYER_COMPUTER &&
+			player->isPlayableSide())
+		{
+			// Campaign AI initializes with unit production disabled, awaiting
+			// a mission script. Salvage has no retail mission scripts: let
+			// the scenario's own capped, resource-backed production run.
+			player->setCanBuildUnits(TRUE);
+		}
 	}
 }
 

@@ -3,7 +3,8 @@ param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
  [Parameter(Mandatory=$true)][string]$Profile,
- [ValidateSet('Test','USA05','GLA03','GLA05')][string]$Map='Test'
+ [ValidateSet('Test','USA05','GLA03','GLA05')][string]$Map='Test',
+ [switch]$Windowed
 )
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -35,5 +36,17 @@ try {
  if(!(Test-Path (Join-Path $Profile 'Options.ini'))){
   'Resolution = 1600 900','IdealStaticGameLOD = High','StaticGameLOD = High'|Set-Content (Join-Path $Profile 'Options.ini') -Encoding ascii
  }
- Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
+ $mode=if($Windowed){'-win'}else{'-fullscreen'}
+ if(!$Windowed){
+  Add-Type -AssemblyName System.Windows.Forms
+  $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $options=Join-Path $Profile 'Options.ini'
+  $resolution='Resolution = {0} {1}' -f $bounds.Width,$bounds.Height
+  $lines=Get-Content -LiteralPath $options
+  if($lines -match '^Resolution\s*='){
+   $lines=$lines -replace '^Resolution\s*=.*$',$resolution
+  }else{$lines+=,$resolution}
+  $lines|Set-Content -LiteralPath $options -Encoding ascii
+ }
+ Start-Process $exe -WorkingDirectory $Runtime -ArgumentList "$mode -nologo -noshellmap -useCwd" -PassThru
 } finally {foreach($v in $vars){[Environment]::SetEnvironmentVariable($v,$saved[$v],'Process')}}

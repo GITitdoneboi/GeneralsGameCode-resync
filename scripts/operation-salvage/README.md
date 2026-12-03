@@ -225,3 +225,38 @@ Layout regression: all four variants (Test, USA05, GLA03, GLA05) reached
 frame 300 with exactly three participant heroes, six marked salvage targets,
 five scouting units, eight guards, one enemy dozer and one structure under
 construction. Profiles: build/operation-salvage-layoutqa-phase13-*.
+
+## Phase 14: enemy production regression
+
+Campaign AI disables unit production until a script enables it. The Salvage
+opening now enables native unit production for playable computer commanders
+only in the dedicated mode; normal games are unchanged. The original test
+map baseline (Phase 13) completed construction but had only its opening ten
+rangers and one tank at frame 4500. In Phase 14, the independent headless
+regression passed by frame 3600: all four structures, one supply aircraft,
+14 rangers, two tanks, three heroes and all six salvage targets. Actual
+production queues and native purchase checks passed; the original unit caps
+and resource costs remain in effect.
+
+Reproduce with scripts/operation-salvage/test-enemy-base.ps1 -Binary
+<isolated exe> -Runtime <isolated runtime> -FrameTarget 3600. It creates a
+unique profile and uses a separate headless instance, then cleans up its own
+process. QA evidence: build/operation-salvage-preview-phase14/base-qa-6ed11dc9.
+
+## Phase 15: connected terrain and full-screen preview
+
+The installed-terrain preview used to reject water at the immediate placement
+point but could put an objective on disconnected land. Every post-insertion
+placement now uses the first hero's ground locomotor and native map
+connectivity check. This includes equipment, additional heroes, the enemy
+HQ, dozer, supply dock, guards and scouting waypoints. The placement search
+can expand farther; invalid patrol points fall back to a previously valid
+point. No terrain is changed. This checks terrain connectivity, not every
+possible moving-unit path; player traversal and vehicle-width/bridge checks
+remain an active playtest item.
+
+The solo launcher now uses -fullscreen at the primary display's native
+resolution by default; -Windowed retains the prior test mode. GLA03 launched
+successfully at 2560x1440 and reached frame 600 with all three heroes,
+six salvage targets, five scouts, eight guards and enemy construction
+under way. The desktop map menu now points to the Phase 15 binary.

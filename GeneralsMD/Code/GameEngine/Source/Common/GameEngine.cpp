@@ -35,6 +35,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "Common/ActionManager.h"
 #include "Common/AudioAffect.h"
 #include "Common/BuildAssistant.h"
+#include "GameLogic/Module/ProductionUpdate.h"
 #include "Common/CRCDebug.h"
 #include "Common/FramePacer.h"
 #include "Common/Radar.h"
@@ -3378,6 +3379,26 @@ static void privateSalvageBaseTrace()
         if(n.compareNoCase("AmericaSupplyCenter")==0) ++supply;
         if(n.compareNoCase("AmericaBarracks")==0) ++barracks;
         if(n.compareNoCase("AmericaWarFactory")==0) ++factory;
+        // Extended construction/production QA only. Diagnose native prerequisites
+        // without forcing units or changing the production decision.
+        if (GetEnvironmentVariableA("GENERALS_SALVAGE_BASE_QA",nullptr,0))
+        {
+            const char *unit = n.compareNoCase("AmericaBarracks")==0 ? "AmericaInfantryRanger" :
+                n.compareNoCase("AmericaWarFactory")==0 ? "AmericaTankCrusader" :
+                n.compareNoCase("AmericaSupplyCenter")==0 ? "AmericaVehicleChinook" : nullptr;
+            if (unit)
+            {
+                const ThingTemplate *plan=TheThingFactory->findTemplate(AsciiString(unit));
+                ProductionUpdateInterface *production=o->getProductionUpdateInterface();
+                char detail[320];
+                snprintf(detail,sizeof(detail),"SALVAGE_PRODUCTION frame=%u factory=%s unit=%s disabled=%d queue=%d make=%d playerCanBuild=%d",
+                    TheGameLogic->getFrame(),n.str(),unit,o->isDisabled(),
+                    production ? (int)production->getProductionCount() : -1,
+                    plan ? (int)TheBuildAssistant->canMakeUnit(o,plan) : -1,
+                    plan ? (int)owner->canBuild(plan) : -1);
+                checkpointTrace(detail);
+            }
+        }
     }
     char line[320];
     snprintf(line,sizeof(line),"SALVAGE_BASE frame=%u cash=%u dozer=%d power=%d supply=%d barracks=%d factory=%d chinook=%d rangers=%d tanks=%d constructing=%d heroes=%d salvage=%d scouts=%d guards=%d",
