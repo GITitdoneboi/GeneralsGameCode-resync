@@ -11,12 +11,16 @@ param(
  [ValidateRange(0,600)][int]$RejoinDelaySeconds=0,
  [ValidateRange(1,4)][int]$RejoinRounds=1,
  [switch]$AlternateRejoinSlot,
+ [ValidateRange(0,18000)][int]$RecoveryFrame=0,
+ [switch]$ExerciseSalvageArtillery,
  [switch]$NativePicker,
  [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove, [switch]$ExerciseAutoRejoin, [switch]$ExerciseRejoinMenu, [switch]$ExerciseReconnectReleaseGate, [switch]$ExerciseSalvage, [switch]$ExerciseSalvageOpening, [switch]$ExerciseSalvageMap, [switch]$ExerciseSalvageUSA05
 )
 $ErrorActionPreference='Stop'
+if($ExerciseSalvageArtillery -and !$RecoveryFrame){throw "Artillery fixture requires RecoveryFrame"}
+if($RecoveryFrame -and (!$ExerciseSalvageUSA05 -or $Mode -ne 'Export')){throw 'RecoveryFrame requires USA05 Export fixture'}
 if($ExerciseSalvageMap){$ExerciseSalvageOpening=$true}
-if($ExerciseSalvageUSA05 -and ($Mode -ne 'Export' -or $Players -gt 3 -or $AIPlayers -ne 1 -or $ExportFrame -lt 600)){throw 'USA05 fixture requires Export, 2-3 humans, 1 AI, ExportFrame >=600'}
+if($ExerciseSalvageUSA05 -and ($Mode -notin 'Export','LiveRebase' -or $Players -gt 3 -or $AIPlayers -ne 1 -or $ExportFrame -lt 600)){throw 'USA05 fixture requires Export or LiveRebase, 2-3 humans, 1 AI, ExportFrame >=600'}
 if($ExerciseSalvageOpening -and $ExportFrame -lt 1100){throw 'Timed Salvage opening fixture requires ExportFrame >=1100'}
 if(($ExerciseSalvage -or $ExerciseSalvageOpening) -and ($Mode -ne 'Export' -or $Players -ne 3 -or $AIPlayers -lt 1 -or $ExportFrame -lt 400)){throw 'Salvage fixture requires Export, 3 humans, at least 1 AI, ExportFrame >=400'}
 if($ExerciseReconnectReleaseGate -and !$ExerciseRejoinMenu){throw 'Release gate requires the menu fixture'}
@@ -41,11 +45,12 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_SALVAGE_USA05_LAN_TEST','GENERALS_SALVAGE_LAN_PREVIEW','GENERALS_SALVAGE_MAP_TEST','GENERALS_SALVAGE_TEST','GENERALS_SALVAGE_OPENING_TEST','GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK','GENERALS_RESYNC_PRIVATE_RECONNECT','GENERALS_RESYNC_PRIVATE_USERDATA','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
+$vars=@('GENERALS_SALVAGE_ARTILLERY_TEST','GENERALS_SALVAGE_USA05_LAN_TEST','GENERALS_SALVAGE_LAN_PREVIEW','GENERALS_SALVAGE_MAP_TEST','GENERALS_SALVAGE_TEST','GENERALS_SALVAGE_OPENING_TEST','GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK','GENERALS_RESYNC_PRIVATE_RECONNECT','GENERALS_RESYNC_PRIVATE_USERDATA','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
  foreach($v in $vars){[Environment]::SetEnvironmentVariable($v,$null,'Process')}
+ $env:GENERALS_SALVAGE_ARTILLERY_TEST=if($ExerciseSalvageArtillery){[string]($RecoveryFrame-2)}else{$null}
  $env:GENERALS_SALVAGE_USA05_LAN_TEST=if($ExerciseSalvageUSA05){'1'}else{$null}
  $env:GENERALS_SALVAGE_LAN_PREVIEW=if($ExerciseSalvageUSA05){'1'}else{$null}
  $env:GENERALS_SALVAGE_MAP_TEST=if($ExerciseSalvageMap){'1'}else{$null}
@@ -73,7 +78,7 @@ try {
   if($metaText -notmatch '(?m)^frame=(\d+)'){throw 'Checkpoint frame missing'}
   $ExportFrame=[int]$Matches[1]
  }
- $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=if($Mode -in 'Export','RejoinProof','LiveRebase'){"$ExportFrame"}else{$null}
+ $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=if(!$RecoveryFrame -and $Mode -in 'Export','RejoinProof','LiveRebase'){"$ExportFrame"}else{$null}
  $env:GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME=if($Mode -eq 'LiveRebase'){"$ExportFrame"}else{$null}
  $env:GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME=if($Mode -eq 'ExportCrash'){"$ExportFrame"}else{$null}
  $env:GENERALS_RESYNC_PRIVATE_PORT=[string](Get-Random -Minimum 20000 -Maximum 50000)
@@ -124,6 +129,7 @@ try {
   }
   $env:GENERALS_RESYNC_TEST_USERDATA=$dir
   $env:GENERALS_RESYNC_TEST_SLOT="$i"
+  $env:GENERALS_RESYNC_PRIVATE_FAULT_FRAME=if($RecoveryFrame -and $i -eq 1){[string]$RecoveryFrame}else{$null}
   $env:GENERALS_RESYNC_TEST_PEER_ROLE=if($i -eq 0){'host'}else{'client'}
   $env:GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE=$null
   $env:GENERALS_RESYNC_TEST_PICK_CHECKPOINT=$null
@@ -224,6 +230,35 @@ public static class ResumePickerNativeWindows {
  $actual=(Get-Content $result -Raw).Trim()
  $expected=if($Mode -in 'Export','ExportCrash','RejoinProof','LiveRebase','Verify','Resume','DelayedResume','FailedLoad','Transfer','Picker'){'COMPAT_PASS'}else{'COMPAT_BLOCKED'}
  if($actual -ne $expected){throw "Expected $expected got $($actual): $run"}
+ if($RecoveryFrame){
+  $t.Restart()
+  do {
+   $ready=0
+   for($i=0;$i -lt $Players;$i++){
+    $log=Get-ChildItem "$run\slot$i" -Filter 'private-resync-*.txt' -File | Select-Object -Last 1
+    if($log -and (Get-Content $log.FullName -Raw) -match 'PRIVATE_LAN_RECOVERY_FAILED'){throw "USA05 recovery failure slot=$i : $run"}
+    $trace="$run\slot$i\gui-recovery-frames.txt"
+    if((Test-Path $trace) -and (Get-Content $trace -Tail 1) -eq 'GUI_RECOVERY_301_FRAMES_COMPLETE'){$ready++}
+   }
+   if($t.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw "USA05 recovery timed out: $run"}
+   Start-Sleep -Milliseconds 300
+  }until($ready -eq $Players)
+  $hash=(Get-FileHash "$run\slot0\gui-recovery-frames.txt").Hash
+  foreach($i in 0..($Players-1)){
+   $log=Get-ChildItem "$run\slot$i" -Filter 'private-resync-*.txt' -File | Select-Object -Last 1
+   if((Get-Content $log.FullName -Raw) -notmatch 'PRIVATE_LAN_RECOVERY_PASS'){throw "Recovery was not verified slot=$i"}
+   if((Get-FileHash "$run\slot$i\gui-recovery-frames.txt").Hash -ne $hash){throw "Post-recovery mismatch slot=$i"}
+  }
+  if($ExerciseSalvageArtillery){
+   $shots=@(0..($Players-1)|ForEach-Object {
+    (Select-String -Path "$run\slot$_\startup-trace.txt" -Pattern 'SALVAGE_ARTILLERY_TEST_FIRED'|Select-Object -Last 1).Line
+   })
+   if($shots.Count -ne $Players -or @($shots|Sort-Object -Unique).Count -ne 1 -or !$shots[0]){throw 'Artillery launch was not identical'}
+   Write-Host $shots[0]
+  }
+  Write-Host "USA05_RECOVERY_PASS players=$Players matching_frames=301 digest=$hash"
+  return
+ }
  if($Mode -in 'Export','ExportCrash','RejoinProof','LiveRebase'){
   $t.Restart()
   do{

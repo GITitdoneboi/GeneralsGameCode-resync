@@ -1775,7 +1775,8 @@ void GameState::xferSaveData( Xfer *xfer, SnapshotType which )
 				catch( ... )
 				{
 
-					if(isCheckpointTest())fprintf(stderr,"RECOVERY_LOAD_BLOCK_FAILED block=%s\n",blockInfo->blockName.str());
+					if(isCheckpointTest() || GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE", nullptr, 0))
+                        fprintf(stderr,"RECOVERY_LOAD_BLOCK_FAILED block=%s\n",blockInfo->blockName.str());
 					DEBUG_CRASH(( "Error loading block '%s' in file '%s'",
 												blockInfo->blockName.str(), xfer->getIdentifier().str() ));
 					throw;

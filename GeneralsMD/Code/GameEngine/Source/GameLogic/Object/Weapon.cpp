@@ -3131,7 +3131,22 @@ void Weapon::processRequestAssistance( const Object *requestingObject, Object *v
 	Matrix3D worldTransform(true);
 	Coord3D worldPos;
 
-	Weapon::calcProjectileLaunchPosition(launcher, wslot, specificBarrelToUse, worldTransform, worldPos);
+	// USA05's capturable artillery platform was the producer of the first
+	// differing shell in two independent LAN incidents. Do not derive its
+	// gameplay launch point from a client-rendered model condition/bone.
+	// The platform's synchronized position and geometry are authoritative.
+	extern bool operationSalvageCampaignPreview();
+	if (TheGameLogic->isInLanGame() && operationSalvageCampaignPreview() &&
+		launcher->getTemplate()->getName().compareNoCase("TechArtilleryPlatform")==0 &&
+		projectile->getTemplate()->getName().compareNoCase("StrategyCenterArtilleryShell")==0)
+	{
+		worldTransform=*launcher->getTransformMatrix();
+		worldPos=*launcher->getPosition();
+		worldPos.z+=launcher->getGeometryInfo().getMaxHeightAbovePosition();
+		worldTransform.Set_Translation(Vector3(worldPos.x,worldPos.y,worldPos.z));
+	}
+	else
+		Weapon::calcProjectileLaunchPosition(launcher, wslot, specificBarrelToUse, worldTransform, worldPos);
 
 	projectile->getDrawable()->setDrawableHidden(false);
 	projectile->setTransformMatrix(&worldTransform);

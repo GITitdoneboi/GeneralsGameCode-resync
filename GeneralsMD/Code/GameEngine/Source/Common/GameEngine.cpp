@@ -3415,6 +3415,42 @@ static void privateSalvageObservation()
     fclose(out);
 }
 
+// Isolated multiplayer regression: make the neutral platform fire just before
+// an intentional checksum fault so the authority save contains a live shell.
+static void privateSalvageArtilleryProof()
+{
+    char setting[16]={};
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_ARTILLERY_TEST",setting,sizeof(setting)))return;
+    const unsigned target=(unsigned)atoi(setting);
+    const unsigned frame=TheGameLogic->getFrame();
+    if(!TheGameLogic->isInLanGame() || frame!=target)return;
+    Object *platform=nullptr;
+    Player *human=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject()){
+        if(o->getTemplate()->getName().compareNoCase("TechArtilleryPlatform")==0 &&
+           !o->isDestroyed() && !o->isEffectivelyDead()) platform=o;
+        if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()))
+            human=o->getControllingPlayer();
+    }
+    if(!platform || !human){checkpointTrace("SALVAGE_ARTILLERY_TEST_FAILED no_platform_or_hero");return;}
+    platform->setTeam(human->getDefaultTeam());
+    Weapon *weapon=platform->getCurrentWeapon();
+    Coord3D dest=*platform->getPosition();dest.x+=220.0f;
+    ObjectID projectile=INVALID_ID;
+    if(weapon)weapon->fireWeapon(platform,&dest,&projectile);
+    Object *shell=TheGameLogic->findObjectByID(projectile);
+    if(!shell || shell->getTemplate()->getName().compareNoCase("StrategyCenterArtilleryShell")!=0){
+        checkpointTrace("SALVAGE_ARTILLERY_TEST_FAILED no_shell");return;
+    }
+    char line[256];
+    snprintf(line,sizeof(line),"SALVAGE_ARTILLERY_TEST_FIRED frame=%u platform=%u shell=%u x=%.6f y=%.6f z=%.6f",
+        frame,(unsigned)platform->getID(),(unsigned)shell->getID(),(double)shell->getPosition()->x,
+        (double)shell->getPosition()->y,(double)shell->getPosition()->z);
+    checkpointTrace(line);
+}
+
 static void privateSalvageBaseTrace()
 {
     // Isolated QA profiles only. Report building progress without changing the simulation.
@@ -4183,7 +4219,10 @@ static void privateArchiveMismatch(FILE *log,const std::string &dir,const Privat
         PrivateStateDiagnostic d;d.collect();
         fprintf(report,"object_crc=%08X\nplayer_crc=%08X\npartition_crc=%08X\nai_crc=%08X\nobject_count=%u\n",
             d.parts[0],d.parts[1],d.parts[2],d.parts[3],(unsigned)(d.objects.size()/2));
-        for(size_t i=0;i+1<d.objects.size();i+=2)fprintf(report,"object_id=%u crc=%08X\n",d.objects[i],d.objects[i+1]);
+        for(size_t i=0;i+1<d.objects.size();i+=2){
+            const Object *object=TheGameLogic->findObjectByID((ObjectID)d.objects[i]);
+            fprintf(report,"object_id=%u crc=%08X template=%s\n",d.objects[i],d.objects[i+1],object?object->getTemplate()->getName().str():"unknown");
+        }
     }catch(...){fprintf(report,"object_diagnostics=failed\n");}
     fprintf(report,"recent_commands=%s\n",privateDumpRecentCommands((dir+"\\recent-commands.bin").c_str())?"saved":"unavailable");
     fclose(report);
@@ -5521,7 +5560,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

@@ -79,4 +79,19 @@ $env:GENERALS_GFX='vulkan'
 $env:GENERALS_SALVAGE_LAN_PREVIEW='1'
 $env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
 $mode=if($Windowed){'-win'}else{'-fullscreen'}
-Start-Process (Join-Path $PSScriptRoot 'generalszh-salvage-lan.exe') -WorkingDirectory $GameDirectory -ArgumentList "$mode -nologo -noshellmap -useCwd"
+$exe=Join-Path $PSScriptRoot 'generalszh-salvage-lan.exe'
+$arguments="$mode -nologo -noshellmap -useCwd"
+# Keep the launcher alive while the match runs. An unverified partial restore
+# must never continue, but a clean new process can safely return to the menu.
+do {
+ $started=[DateTime]::UtcNow
+ $process=Start-Process $exe -WorkingDirectory $GameDirectory -ArgumentList $arguments -PassThru
+ try {
+  $gamePid=$process.Id
+  $process.WaitForExit()
+ }finally{$process.Dispose()}
+ $failure=Get-ChildItem -LiteralPath $profile -File -Filter "private-resync-*-pid$gamePid.txt" -ErrorAction SilentlyContinue |
+    Where-Object {$_.LastWriteTimeUtc -ge $started.AddSeconds(-2) -and (Select-String -LiteralPath $_.FullName -Pattern '^PRIVATE_LAN_RECOVERY_FAILED$' -Quiet)} |
+    Select-Object -First 1
+ if($failure){Write-Host 'Match recovery failed safely. Returning to the clean main menu.'}
+}while($failure)

@@ -3799,9 +3799,15 @@ bool operationSalvageCampaignPreview()
 #if defined(_WIN32)
 	// The previously unlisted installed USA05 map is a dedicated LAN scenario.
 	// All peers use the synchronized map name, not a local launch setting.
-	if(TheGameLogic && TheGlobalData && TheGameLogic->isInLanGame() &&
-		TheGlobalData->m_mapName.endsWithNoCase("Maps\\MD_USA05\\MD_USA05.map"))
-		return true;
+	if(TheGameLogic && TheGlobalData && TheGameLogic->isInLanGame())
+	{
+		// Recovery extracts the original terrain into a per-player Save directory.
+		// The serialized pristine map identity, not the scratch filename, selects the rules.
+		AsciiString map=TheGlobalData->m_mapName;
+		if(TheGameState && TheGameState->isInSaveDirectory(map))
+			map=TheGameState->getSaveGameInfo()->pristineMapName;
+		return map.endsWithNoCase("Maps\\MD_USA05\\MD_USA05.map");
+	}
 	// A local preview flag must never alter an online match or a normal campaign.
 	if (!TheGameLogic || !TheGlobalData || !TheGameLogic->isInSinglePlayerGame() ||
 		!std::getenv("GENERALS_RESYNC_TEST_USERDATA"))

@@ -627,7 +627,7 @@ static Object *salvagePreviewSpawn(const char *type, const char *name, Player *o
 static bool operationSalvageHardPreview()
 {
 	return operationSalvageCampaignPreview() &&
-		TheGlobalData->m_mapName.endsWithNoCase("MD_USA05.map");
+		(TheGameLogic->isInLanGame() || TheGlobalData->m_mapName.endsWithNoCase("MD_USA05.map"));
 }
 
 // Only the isolated terrain preview uses this route state. It is rebuilt
@@ -639,6 +639,40 @@ struct SalvageRoadAgent {
 };
 static std::vector<std::vector<Coord3D>> salvageRoadRoutes;
 static std::vector<SalvageRoadAgent> salvageRoadAgents;
+
+// A patrol's route, direction and stall timer influence the simulation.
+// Carry all of them (and generated AI construction sites) in the authority snapshot.
+static void xferSalvageScenarioState(Xfer *xfer)
+{
+	const bool load=xfer->getXferMode()==XFER_LOAD;
+	UnsignedInt count=(UnsignedInt)salvagePreviewPoints.size();
+	xfer->xferUnsignedInt(&count);if(count>4096)throw SC_INVALID_DATA;
+	if(load)salvagePreviewPoints.resize(count);
+	for(auto &point:salvagePreviewPoints)
+	{ xfer->xferAsciiString(&point.name);xfer->xferCoord3D(&point.pos); }
+	count=(UnsignedInt)salvageRoadRoutes.size();
+	xfer->xferUnsignedInt(&count);if(count>4096)throw SC_INVALID_DATA;
+	if(load)salvageRoadRoutes.resize(count);
+	for(auto &route:salvageRoadRoutes)
+	{
+		UnsignedInt size=(UnsignedInt)route.size();
+		xfer->xferUnsignedInt(&size);if(size<2 || size>4096)throw SC_INVALID_DATA;
+		if(load)route.resize(size);
+		for(auto &point:route)xfer->xferCoord3D(&point);
+	}
+	count=(UnsignedInt)salvageRoadAgents.size();
+	xfer->xferUnsignedInt(&count);if(count>100000)throw SC_INVALID_DATA;
+	if(load)salvageRoadAgents.resize(count);
+	for(auto &agent:salvageRoadAgents)
+	{
+		xfer->xferObjectID(&agent.id);xfer->xferInt(&agent.route);
+		xfer->xferInt(&agent.next);xfer->xferInt(&agent.direction);
+		xfer->xferCoord3D(&agent.lastPos);xfer->xferUnsignedInt(&agent.lastProgress);
+		Bool ordered=agent.ordered;xfer->xferBool(&ordered);if(load)agent.ordered=ordered;
+		if(agent.route<0 || (size_t)agent.route>=salvageRoadRoutes.size() ||
+			(agent.direction!=1 && agent.direction!=-1))throw SC_INVALID_DATA;
+	}
+}
 static Real salvageRoadDistance(const Coord3D &a,const Coord3D &b)
 {
 	const Real dx=a.x-b.x,dy=a.y-b.y;return dx*dx+dy*dy;
@@ -1864,8 +1898,12 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	DEBUG_ASSERTCRASH(m_frame == 0, ("framecounter expected to be 0 here"));
 
-	const bool salvageCampaign = operationSalvageCampaignPreview() && !loadingSaveGame;
+	const bool salvageCampaign = operationSalvageCampaignPreview() && (!loadingSaveGame || isInLanGame());
 	const bool salvageNetwork = salvageCampaign && TheGameInfo && isInLanGame();
+	if(salvageCampaign)
+	{
+		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
+	}
 	// Campaign mission INI overrides are not part of the Salvage rules.
 	if (!salvageCampaign)
 		loadMapINI( TheGlobalData->m_mapName );
@@ -2552,7 +2590,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	DEBUG_LOG(("%s", Buf));
 	#endif
 
-	if (salvageCampaign)
+	if (salvageCampaign && !loadingSaveGame)
 		operationSalvagePopulateCampaignPreview();
 
 	// The USA05 runtime layout has already supplied all units.
@@ -5939,6 +5977,8 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	{
 		xferCRC->xferSnapshot( obj ); if (checkpointCRCTrace) fprintf(checkpointCRCTrace, "object %u %08X\n", (unsigned int)obj->getID(), (unsigned int)xferCRC->getCRC());
 	}
+	if(isInLanGame() && operationSalvageCampaignPreview())
+		xferSalvageScenarioState(xferCRC);
 	UnsignedInt seed = GetGameLogicRandomSeedCRC();
 	if (isInGameLogicUpdate())
 	{
@@ -6803,7 +6843,8 @@ void GameLogic::xfer( Xfer *xfer )
 	const XferVersion ordinaryVersion = 11;
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
-    const XferVersion currentVersion = checkpoint ? 12 : ordinaryVersion;
+    const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
+    const XferVersion currentVersion = salvageCheckpoint ? 13 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -7229,6 +7270,10 @@ void GameLogic::xfer( Xfer *xfer )
             checkpointUpdateOrderPending = true;
         }
     }
+    if(version>=13)
+        xferSalvageScenarioState(xfer);
+    else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
+        throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }
 
 // ------------------------------------------------------------------------------------------------

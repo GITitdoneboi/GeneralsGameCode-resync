@@ -23,7 +23,12 @@ Use the same test ZIP and matching game version/data on every PC.
    hero. Capture a vehicle only after neutralizing its crew. Garrison alerts, escorts, and base snipers make this a tougher test.
    Fog is disabled for human commanders during this preview only.
 
-Use fresh matches; save/rejoin/re-sync recovery for USA 5 is not validated.
+Start fresh matches with this version; earlier USA 5 checkpoints omit
+patrol state and cannot safely restore. Recovery now preserves the USA 5
+scenario and patrol routes. The launcher returns to a clean main menu if
+a future recovery fails. Standalone save/rejoin remains experimental.
 Allow LAN traffic on your private Windows network if prompted. Do not expose
 the game to the public internet. LAN/VPN discovery depends on your network.
-The package includes corresponding engine source and license notices.
+The player archive contains only the engine binary, launcher, original title
+art, and license notices. Corresponding engine source is supplied separately
+with the same source revision.

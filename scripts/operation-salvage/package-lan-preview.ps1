@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Binary,[Parameter(Mandatory=$true)][string]$OutputDirectory)
+param([Parameter(Mandatory=$true)][string]$Binary,[Parameter(Mandatory=$true)][string]$OutputDirectory,[switch]$PlayerOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -15,14 +15,16 @@ if($LASTEXITCODE -ne 0){throw 'PE import audit failed'}
 $version=$commit.Substring(0,9)
 New-Item -ItemType Directory -Force $OutputDirectory|Out-Null
 $stage=Join-Path $OutputDirectory "Operation-Salvage-USA5-LAN-Test-$version"
-$zip=$stage+'.zip'
+$zip=$stage+$(if($PlayerOnly){'-Player.zip'}else{'.zip'})
 if((Test-Path $stage) -or (Test-Path $zip)){throw 'Staging or archive already exists'}
 New-Item -ItemType Directory $stage|Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'lan-release\*') $stage
 Copy-Item (Join-Path $root 'scripts\drop-in\Find-ZeroHour.ps1') $stage
 Copy-Item $Binary (Join-Path $stage 'generalszh-salvage-lan.exe')
 Copy-Item (Join-Path $root 'LICENSE.md'),(Join-Path $root 'THIRD_PARTY_NOTICES.md') $stage
-& git -C $root archive --format=zip "--output=$(Join-Path $stage 'source.zip')" HEAD
+$sourcePath=if($PlayerOnly){Join-Path $OutputDirectory "Operation-Salvage-USA5-Source-$version.zip"}else{Join-Path $stage 'source.zip'}
+if(Test-Path $sourcePath){throw 'Corresponding source archive already exists'}
+& git -C $root archive --format=zip "--output=$sourcePath" HEAD
 if($LASTEXITCODE -ne 0){throw 'Source archive failed'}
 $hashes=[ordered]@{}
 Get-ChildItem -LiteralPath $stage -File|Sort-Object Name|ForEach-Object {$hashes[$_.Name]=(Get-FileHash $_.FullName).Hash}
