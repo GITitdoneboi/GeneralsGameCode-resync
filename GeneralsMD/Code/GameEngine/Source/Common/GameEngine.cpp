@@ -42,6 +42,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Module/SpecialAbilityUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
+#include "GameLogic/Module/StickyBombUpdate.h"
 #include "GameLogic/PartitionManager.h"
 #include <cmath>
 #include "Common/CRCDebug.h"
@@ -1183,12 +1184,12 @@ struct PrivateLanRecoveryConfig
     char token[33] = {};
 };
 
-static bool privateLanConfig(PrivateLanRecoveryConfig &cfg)
+static bool privateLanConfig(PrivateLanRecoveryConfig &cfg,bool allowSolo=false)
 {
-    if (!TheNetwork || !TheLAN || TheGameLogic->getGameMode()!=GAME_LAN ||
-        GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",cfg.token,sizeof(cfg.token))!=32)
-        return false;
-    for (int n=0;n<32;++n)
+    if (!TheNetwork || !TheLAN || TheGameLogic->getGameMode()!=GAME_LAN)return false;
+    const bool tokenValid=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_TOKEN",cfg.token,sizeof(cfg.token))==32;
+    if(!tokenValid && !allowSolo)return false;
+    for (int n=0;tokenValid && n<32;++n)
         if (!((cfg.token[n]>='0'&&cfg.token[n]<='9') ||
               (cfg.token[n]>='a'&&cfg.token[n]<='f') ||
               (cfg.token[n]>='A'&&cfg.token[n]<='F'))) return false;
@@ -1212,7 +1213,8 @@ static bool privateLanConfig(PrivateLanRecoveryConfig &cfg)
         if(cfg.coordinatorSlot<0)cfg.coordinatorSlot=n;
         ++cfg.humanCount;
     }
-    if (cfg.humanCount<2 || cfg.humanCount>MAX_SLOTS || !cfg.peerIPs[local] || cfg.coordinatorSlot<0) return false;
+    if (cfg.humanCount<(allowSolo?1:2) || cfg.humanCount>MAX_SLOTS || !cfg.peerIPs[local] || cfg.coordinatorSlot<0 ||
+        (cfg.humanCount>1 && !tokenValid)) return false;
     // Lowest connected human slot is a deterministic recovery coordinator.
     // This election is independent of the ordinary UDP packet router.
     cfg.host=local==cfg.coordinatorSlot;
@@ -3676,6 +3678,84 @@ static void privateSalvageInterruptProof()
     }
 }
 
+// Isolated solo fixture. Use the actual ability, timer, damage path and
+// stock victory transitions, not a counterfeit result in the test code.
+static void privateSalvageVehicleProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_VEHICLE_QA",nullptr,0) ||
+       !operationSalvageOpeningEnabled())return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    static ObjectID targetID=INVALID_ID,crusherID=INVALID_ID;
+    static Coord3D origin={};
+    static UnsignedInt fuse=0;
+    Object *burton=nullptr,*crusher=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(o->getName().startsWithNoCase("salvage_hero_burton"))burton=o;
+        if(!crusher && o->getTemplate()->getName().compareNoCase("AmericaTankCrusader")==0 &&
+           o->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER && o->getAI())crusher=o;
+    }
+    if(frame==20)
+    {
+        if(!burton || !crusher){checkpointTrace("SALVAGE_VEHICLE_QA_FAIL missing");return;}
+        crusherID=crusher->getID();
+        auto *owner=crusher->getControllingPlayer();
+        auto *truck=TheThingFactory->newObject(TheThingFactory->findTemplate("AmericaVehicleHumvee"),owner->getDefaultTeam());
+        auto *rider=TheThingFactory->newObject(TheThingFactory->findTemplate("AmericaInfantryRanger"),owner->getDefaultTeam());
+        if(!truck || !rider){checkpointTrace("SALVAGE_VEHICLE_QA_FAIL spawn");return;}
+        origin=*burton->getPosition();
+        Coord3D pos=origin;pos.x+=25;pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
+        truck->setPosition(&pos);rider->setPosition(&pos);truck->getContain()->addToContain(rider);
+        truck->getAI()->aiIdle(CMD_FROM_SCRIPT);truck->setDisabled(DISABLED_SCRIPT_DISABLED);
+        targetID=truck->getID();
+        auto *power=burton->findSpecialPowerModuleInterface(SPECIAL_TIMED_CHARGES);
+        if(!power){checkpointTrace("SALVAGE_VEHICLE_QA_FAIL no_power");return;}
+        burton->doSpecialPowerAtObject(power->getSpecialPowerTemplate(),truck,0);
+    }
+    if(frame>=21 && frame<=45 && !fuse)
+    {
+        Object *truck=TheGameLogic->findObjectByID(targetID);
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(truck && o->getProducerID()==targetID)
+                if(auto *bomb=static_cast<StickyBombUpdate*>(o->findUpdateModule(NAMEKEY("StickyBombUpdate"))))
+                {
+                    fuse=bomb->getDetonationFrame();
+                    char line[160];snprintf(line,sizeof(line),"SALVAGE_VEHICLE_QA_FUSE frame=%u detonation=%u remaining=%u",frame,fuse,fuse-frame);checkpointTrace(line);
+                    if(burton){Coord3D retreat=origin;retreat.x-=125;retreat.z=TheTerrainLogic->getGroundHeight(retreat.x,retreat.y);burton->setPosition(&retreat);}
+                    break;
+                }
+        if(frame==45 && !fuse)checkpointTrace("SALVAGE_VEHICLE_QA_FAIL no_charge");
+    }
+    if(fuse && frame==fuse+3)
+    {
+        Object *truck=TheGameLogic->findObjectByID(targetID);
+        bool pass=truck && !truck->isEffectivelyDead() && !truck->isDestroyed() &&
+            truck->getControllingPlayer()==ThePlayerList->getNeutralPlayer() &&
+            truck->isDisabledByType(DISABLED_UNMANNED) && truck->getContain()->getContainCount()==0 &&
+            truck->getBodyModule()->getHealth()>0.0f &&
+            truck->getBodyModule()->getHealth()<=truck->getBodyModule()->getMaxHealth()*0.101f;
+        char line[200];snprintf(line,sizeof(line),"SALVAGE_VEHICLE_QA_CHARGE_%s hull=%.2f max=%.2f",pass?"PASS":"FAIL",
+            truck?(double)truck->getBodyModule()->getHealth():-1.0,truck?(double)truck->getBodyModule()->getMaxHealth():-1.0);checkpointTrace(line);
+    }
+    if(frame==400)
+    {
+        crusher=TheGameLogic->findObjectByID(crusherID);
+        bool pass=crusher!=nullptr;int n=0;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()))
+            {
+                ++n;pass=pass && crusher && crusher->canCrushOrSquish(o);
+                DamageInfo dmg;dmg.in.m_damageType=DAMAGE_CRUSH;dmg.in.m_deathType=DEATH_CRUSHED;
+                dmg.in.m_sourceID=crusherID;dmg.in.m_amount=1000000.0f;
+                o->attemptDamage(&dmg);
+                pass=pass && o->isDisabledByType(DISABLED_SCRIPT_DISABLED) && !o->isEffectivelyDead();
+            }
+        checkpointTrace(pass && n?"SALVAGE_VEHICLE_QA_CRUSH_PASS":"SALVAGE_VEHICLE_QA_CRUSH_FAIL");
+    }
+    if(frame==402)checkpointTrace(TheScriptEngine->isGameEnding()?"SALVAGE_VEHICLE_QA_DEFEAT_PASS":"SALVAGE_VEHICLE_QA_DEFEAT_FAIL");
+}
+
 static void privateSalvageCrewProof()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
@@ -3743,11 +3823,14 @@ static void privateSalvageCrewProof()
     }else if(frame==860){
         if(!tank || tank->isDisabled()){checkpointTrace("SALVAGE_CREW_FAIL disabled_after_reboard");return;}
         reboardStart=*tank->getPosition();
-        Coord3D dest=reboardStart;dest.x+=45;
+        Coord3D dest=reboardStart;dest.y+=65;dest.z=TheTerrainLogic->getGroundHeight(dest.x,dest.y);
+        for(int i=1;i<count;++i){Coord3D clear=reboardStart;clear.y-=80+20*i;clear.z=TheTerrainLogic->getGroundHeight(clear.x,clear.y);heroes[i]->setPosition(&clear);}
         tank->getAI()->aiMoveToPosition(&dest,CMD_FROM_PLAYER);
+        char line[208];snprintf(line,sizeof(line),"SALVAGE_DRIVE_START x=%.1f y=%.1f destX=%.1f destY=%.1f ai=%d disabled=%d",reboardStart.x,reboardStart.y,dest.x,dest.y,(int)tank->getAI()->getCurrentStateID(),(int)tank->isDisabled());checkpointTrace(line);
     }else if(frame==900){
         if(!tank){checkpointTrace("SALVAGE_CREW_FAIL no_humvee_move");return;}
         const Real dx=tank->getPosition()->x-reboardStart.x,dy=tank->getPosition()->y-reboardStart.y;
+        char line[208];snprintf(line,sizeof(line),"SALVAGE_DRIVE_END dx=%.1f dy=%.1f ai=%d disabled=%d moving=%d",dx,dy,(int)tank->getAI()->getCurrentStateID(),(int)tank->isDisabled(),(int)tank->getAI()->isMoving());checkpointTrace(line);
         checkpointTrace(dx*dx+dy*dy>64.0f?"SALVAGE_CREW_DRIVE_PASS":"SALVAGE_CREW_FAIL no_movement_after_reboard");
         tank->getAI()->aiIdle(CMD_FROM_PLAYER);
         tank->getContain()->orderAllPassengersToExit(CMD_FROM_PLAYER,FALSE);
@@ -4405,6 +4488,133 @@ static bool privateFreshResumeProbe()
     }
     return frame==first;
 }
+// Store the clean opening locally on every peer, then restart the complete
+// match at a synchronized command boundary. Rebase to a fresh UDP epoch so
+// datagrams and inputs from the old match cannot leak into the new opening.
+static bool salvageRestartRequested=false;
+static bool salvageRestartOpeningReady=false;
+static bool salvageRestartOpeningTried=false;
+static bool salvageRestartFixtureSent=false;
+static UnsignedInt salvageRestartOpening[5]={};
+static AsciiString salvageRestartPath;
+static UnsignedInt salvageRestartGeneration=0;
+void queueSalvageRestartAtBoundary(){salvageRestartRequested=true;}
+bool canSalvageRestart()
+{
+    PrivateLanRecoveryConfig cfg;
+    return operationSalvageOpeningEnabled() && salvageRestartOpeningReady &&
+        !salvageRestartRequested && privateLanConfig(cfg,true) && cfg.localSlot==0 &&
+        privateRosterMask(cfg)==salvageRestartOpening[4] && !TheNetwork->sawCRCMismatch();
+}
+extern void privateResetRecentCommands();
+static bool privateSalvageRestartTick()
+{
+    if(!TheGameLogic->isInGame() || TheGameLogic->isInShellGame() ||
+       !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())
+    {
+        salvageRestartOpeningReady=false;salvageRestartOpeningTried=false;
+        salvageRestartRequested=false;salvageRestartFixtureSent=false;salvageRestartGeneration=0;
+        salvageRestartPath.clear();return false;
+    }
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    PrivateLanRecoveryConfig cfg;
+    const bool configOK=privateLanConfig(cfg,true);
+    if(!salvageRestartOpeningTried && frame==5 && configOK)
+    {
+        salvageRestartOpeningTried=true;
+        AsciiString logPath=TheGlobalData->getPath_UserData();logPath.concat("salvage-restart-opening.txt");
+        if(FILE *log=fopen(logPath.str(),"w"))
+        {
+            CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
+            const UnsignedInt crc=TheGameLogic->getCRC(CRC_RECALC),rng=GetGameLogicRandomSeedCRC(),
+                counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
+            std::vector<unsigned char> bytes;UnsignedInt header[7]={};
+            SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");
+            try{
+                salvageRestartOpeningReady=privateCreateSnapshot(log,"salvage-opening-restart.sav",frame,crc,rng,counter,
+                    salvageRestartPath,bytes,header);
+            }catch(...){salvageRestartOpeningReady=false;}
+            SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);
+            const UnsignedInt state[5]={frame,crc,rng,counter,privateRosterMask(cfg)};
+            memcpy(salvageRestartOpening,state,sizeof(state));
+            fprintf(log,"SALVAGE_RESTART_OPENING_%s slot=%d frame=%u crc=%08X rng=%08X counter=%u roster=%x\n",
+                salvageRestartOpeningReady?"PASS":"FAIL",cfg.localSlot,frame,crc,rng,counter,state[4]);
+            fclose(log);
+        }
+    }
+    // Exercise the same actual network command as the menu in isolated QA.
+    if(!salvageRestartFixtureSent && canSalvageRestart() &&
+       GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0))
+    {
+        char when[16]={};
+        if(GetEnvironmentVariableA("GENERALS_SALVAGE_RESTART_TEST_FRAME",when,sizeof(when)) && frame==(UnsignedInt)atoi(when))
+        {salvageRestartFixtureSent=true;TheMessageStream->appendMessage(GameMessage::MSG_SALVAGE_RESTART);}
+    }
+    if(!salvageRestartRequested)return false;
+    salvageRestartRequested=false;
+    bool valid=configOK && salvageRestartOpeningReady &&
+        privateRosterMask(cfg)==salvageRestartOpening[4] && !TheNetwork->sawCRCMismatch();
+    if(!configOK)return false;
+    const unsigned newPort=(unsigned)cfg.port+100u+2u*salvageRestartGeneration;
+    valid=valid && newPort<65535u;
+    UnsignedInt state[6]={};memcpy(state,salvageRestartOpening,sizeof(salvageRestartOpening));state[5]=newPort;
+    const UnsignedInt digest[8]={},sidecar[8]={frame,salvageRestartGeneration};
+    AsciiString logPath=TheGlobalData->getPath_UserData();logPath.concat("salvage-restart-result.txt");
+    FILE *log=fopen(logPath.str(),"a");
+    if(log){fprintf(log,"RESTART_PREPARE old_frame=%u slot=%d valid=%d port=%u\n",frame,cfg.localSlot,valid,newPort);fflush(log);}
+    if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Restarting Operation Salvage - please wait..."));
+    Transport *transport=valid?new Transport:nullptr;
+    const bool bound=transport && transport->init(cfg.localIP,(UnsignedShort)newPort);
+    PrivateFreshResumeBarrier barrier(cfg,log,0x53525652u);
+    const bool prepared=cfg.humanCount==1?bound:barrier.prepare(state,digest,sidecar,bound);
+    bool ready=false;
+    if(prepared)
+    {
+        try{
+            NetworkInterface *oldNetwork=TheNetwork;
+            AvailableGameInfo info;info.filename=salvageRestartPath;info.next=nullptr;info.prev=nullptr;
+            TheGameState->getSaveGameInfoFromFile(info.filename,&info.saveGameInfo);
+            struct RestoreScope{
+                RestoreScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1");SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
+                ~RestoreScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
+            }scope;
+            const bool restored=TheGameState->loadGame(info)==SC_OK && TheNetwork==oldNetwork &&
+                TheGameLogic->getFrame()==state[0] && TheGameLogic->getCRC(CRC_RECALC)==state[1] &&
+                GetGameLogicRandomSeedCRC()==state[2] && (UnsignedInt)TheGameLogic->getObjectIDCounter()==state[3];
+            if(restored)
+            {
+                auto game=TheLAN->GetMyGame();
+                for(int i=0;i<MAX_SLOTS;++i)if(cfg.peerIPs[i])game->getLANSlot(i)->setPort((UnsignedShort)newPort);
+                delete TheNetwork;TheNetwork=nullptr;
+                TheNetwork=NetworkInterface::createNetwork();TheNetwork->init();
+                TheNetwork->setLocalAddress(cfg.localIP,newPort);
+                TheNetwork->attachTransport(transport);transport=nullptr;
+                TheNetwork->parseUserList(game);
+                ready=TheNetwork->getLocalPlayerID()==(UnsignedInt)cfg.localSlot && privateLanFreshResumeNetwork(state[0]);
+            }
+        }catch(...){ready=false;}
+    }
+    delete transport;
+    if(ready){privateDiscardEpochCommands(TheMessageStream);privateDiscardEpochCommands(TheCommandList);}
+    const bool released=prepared && (cfg.humanCount==1?ready:barrier.finish(ready));
+    if(log){fprintf(log,"SALVAGE_RESTART_%s frame=%u slot=%d prepared=%d ready=%d released=%d\n",
+        released?"PASS":"FAIL",TheGameLogic->getFrame(),cfg.localSlot,prepared,ready,released);fclose(log);}
+    if(!released)
+    {
+        if(prepared){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED","1");TheGameEngine->setQuitting(TRUE);return true;}
+        if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Restart unavailable: the players could not agree on the opening state."));
+        return false;
+    }
+    ++salvageRestartGeneration;
+    if(TheTacticalView && ThePlayerList)
+        for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
+            if(hero->isKindOf(KINDOF_HERO) && hero->getControllingPlayer()==ThePlayerList->getLocalPlayer())
+            {TheTacticalView->lookAt(hero->getPosition());break;}
+    privateResetPeriodicHistory();resetPrivateCRCSamples(state[0]);privateLastSuccessfulRecovery=0;privateResetRecentCommands();
+    if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Operation Salvage restarted."));
+    return true;
+}
+
 // Isolated proof of a coordinated fresh UDP epoch without ending the game.
 // All participants must be at the identical committed frame and state.
 static bool privateLiveRebaseProbe(){
@@ -5942,7 +6152,8 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

@@ -533,7 +533,7 @@ Bool SpecialAbilityUpdate::initiateIntentToDoSpecialPower( const SpecialPowerTem
   if( data->m_unpackTime == 0 || (m_noTargetCommand && data->m_skipPackingWithNoTarget) ||
       (operationSalvageOpeningEnabled() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
       (data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK ||
-       (getObject()->getName().startsWithNoCase("salvage_hero_kell") &&
+       ((getObject()->getName().startsWithNoCase("salvage_hero_kell") || getObject()->getName().startsWithNoCase("salvage_hero_burton")) &&
         (data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_TIMED_CHARGES ||
          data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES ||
          data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BOOBY_TRAP)))) )
@@ -721,7 +721,7 @@ Bool SpecialAbilityUpdate::handlePackingProcessing()
 static bool salvageInstantCharge(const Object *object, const SpecialAbilityUpdateModuleData *data)
 {
     return operationSalvageOpeningEnabled() && operationSalvageParticipant(object->getControllingPlayer()) &&
-        object->getName().startsWithNoCase("salvage_hero_kell") &&
+        (object->getName().startsWithNoCase("salvage_hero_kell") || object->getName().startsWithNoCase("salvage_hero_burton")) &&
         (data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_TIMED_CHARGES ||
          data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES ||
          data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BOOBY_TRAP);

@@ -761,6 +761,18 @@ void GameLogic::logicMessageDispatcher( GameMessage *msg, void *userData )
 			onSetBeaconText(msg, currentlySelectedGroup);
 			break;
 		}
+        case GameMessage::MSG_SALVAGE_RESTART:
+        {
+#if defined(_WIN32) && defined(RTS_ZEROHOUR)
+            if(isInLanGame() && operationSalvageOpeningEnabled() &&
+               operationSalvageParticipant(msgPlayer) && ThePlayerList->getSlotIndex(msgPlayer->getPlayerIndex())==0)
+            {
+                extern void queueSalvageRestartAtBoundary();
+                queueSalvageRestartAtBoundary();
+            }
+#endif
+            break;
+        }
 		case GameMessage::MSG_SELF_DESTRUCT:
 		{
 			onSelfDestruct(msg);

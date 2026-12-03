@@ -422,7 +422,8 @@ Bool VictoryConditions::hasSinglePlayerBeenDefeated(Player *player)
 				!hero->isDisabledByType(DISABLED_SCRIPT_DISABLED))
 				activeHero = TRUE;
 		}
-		if (hasHero && !activeHero)
+		extern bool operationSalvageCampaignPreview();
+        if (!activeHero && (hasHero || (operationSalvageCampaignPreview() && TheGameLogic->getFrame()>10)))
 			return true;
 		// Cooperating commanders have one army. A hero-only opening and loss
 		// of a personal hero must not trigger the standard no-buildings rule.

@@ -87,6 +87,8 @@ public:
 
 	void initStickyBomb( Object *object, const Object *bomber, const Coord3D *specificPos = nullptr );
 	void detonate();
+    // Applies once to Burton designated enemy vehicle, never to nearby vehicles.
+    bool applySalvageVehicleCharge(Object *target);
 	Bool isTimedBomb() const { return m_dieFrame > 0; }
 	UnsignedInt getDetonationFrame() const { return m_dieFrame; }
 	Object* getTargetObject() const;
@@ -97,4 +99,6 @@ private:
 	ObjectID			m_targetID;
 	UnsignedInt		m_dieFrame;
 	UnsignedInt   m_nextPingFrame;
+    Bool m_salvageVehicleCharge;
+    Bool m_salvageVehicleChargeApplied;
 };

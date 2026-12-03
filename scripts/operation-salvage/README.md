@@ -356,9 +356,10 @@ The native collision boarding callback re-enables crew-operated allied vehicles 
 USA 5 now searches road-adjacent and open ground candidates, checks native terrain
 and dozer connectivity, and commits a builder to a distinct site. Main-base
 construction uses other dozers concurrently. Expansion power, barracks,
-Patriot and war factory are paid, native construction tasks. Up to three
-established outposts are maintained; destroyed or abandoned plots are not
-immediately reused. The next expansion is chosen after a cooldown, with
+Patriot and war factory are paid, native construction tasks. There is no fixed
+army size or outpost cap. Distinct available dozers can establish multiple sites
+in parallel; destroyed or abandoned plots are not immediately reused. Each
+working barracks and factory queues paid reinforcements, with
 distance from previous sites and the player spawn. A bounded history, reserved
 builder, current foundation, build destination and deadline are included in
 the LAN snapshot and CRC. The per-match salvage-expansion-trace.tsv records
@@ -371,3 +372,14 @@ and native production costs are retained. Shared queue IDs are allocated
 deterministically on simulation dispatch. Cancellation accepts the reserved
 controller. Personal heroes remain exclusive. The isolated LAN crew fixture
 includes a real guest selection, queue and cancel test on the host barracks.
+
+### Radar, combat and match flow
+
+Radar is aligned with the fenced northwest compound. Burton's garrison targeting
+and damage use the same extended range. His timed demolition charges plant
+immediately and detonate after ten seconds. A qualifying enemy ground vehicle
+becomes unmanned with at most 10% hull health, ready for infantry boarding.
+Native crush-capable enemy vehicles can down exposed heroes. A surviving hero
+can still revive teammates; a total hero wipe triggers the stock defeat screen
+and automatic match exit. The LAN host can request a synchronized opening-state
+restart once the opening checkpoint is available.

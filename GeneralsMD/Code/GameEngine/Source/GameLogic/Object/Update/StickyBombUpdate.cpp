@@ -45,6 +45,8 @@
 #include "GameLogic/Module/LifetimeUpdate.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
+#include "GameLogic/Module/ContainModule.h"
+#include "Common/PlayerList.h"
 #include "GameLogic/GameLogic.h"
 
 // PRIVATE ////////////////////////////////////////////////////////////////////////////////////////
@@ -57,6 +59,8 @@ StickyBombUpdate::StickyBombUpdate( Thing *thing, const ModuleData *moduleData )
 	m_targetID		= INVALID_ID;
 	m_dieFrame		= 0;
 	m_nextPingFrame = 0;
+    m_salvageVehicleCharge=FALSE;
+    m_salvageVehicleChargeApplied=FALSE;
 	setWakeFrame(getObject(), UPDATE_SLEEP_FOREVER);
 }
 
@@ -95,6 +99,13 @@ void StickyBombUpdate::initStickyBomb( Object *target, const Object *bomber, con
 {
 	//Store the target.
 	m_targetID = target ? target->getID() : INVALID_ID;
+    m_salvageVehicleCharge=operationSalvageOpeningEnabled() && bomber && target &&
+        operationSalvageParticipant(bomber->getControllingPlayer()) &&
+        bomber->getName().startsWithNoCase("salvage_hero_burton") &&
+        target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
+        target->getContain() && !target->getContain()->isRiderChangeContain() &&
+        target->getAI() && bomber->getControllingPlayer()->getRelationship(target->getTeam())==ENEMIES;
+    m_salvageVehicleChargeApplied=FALSE;
 
 	//Set the target as the producer ID -- so we can access it from other areas.
 	getObject()->setProducer( target );
@@ -105,7 +116,12 @@ void StickyBombUpdate::initStickyBomb( Object *target, const Object *bomber, con
 	LifetimeUpdate *update = (LifetimeUpdate*)getObject()->findUpdateModule( key_LifetimeUpdate );
 	if( update )
 	{
-		//we are a timer bomb
+		// Burton's timed charge always has a ten-second fuse from placement.
+        if(operationSalvageOpeningEnabled() && bomber &&
+           operationSalvageParticipant(bomber->getControllingPlayer()) &&
+           bomber->getName().startsWithNoCase("salvage_hero_burton"))
+            update->setLifetimeRange(10*LOGICFRAMES_PER_SECOND,10*LOGICFRAMES_PER_SECOND);
+        //we are a timer bomb
 		m_dieFrame = update->getDieFrame();
 
 		//Calculate the number of seconds (rounded down)
@@ -225,11 +241,44 @@ void StickyBombUpdate::setTargetObject( Object *obj )
 }
 
 //-------------------------------------------------------------------------------------------------
+// The charge is attached to exactly one vehicle. Preserve the native explosion
+// for other objects, but clamp the designated hull and remove its enemy crew.
+bool StickyBombUpdate::applySalvageVehicleCharge(Object *target)
+{
+    if(!m_salvageVehicleCharge || !target || target->getID()!=m_targetID)return false;
+    if(m_salvageVehicleChargeApplied)return true;
+    m_salvageVehicleChargeApplied=TRUE;
+    if(target->isEffectivelyDead() || target->isDestroyed() ||
+       getObject()->getControllingPlayer()->getRelationship(target->getTeam())!=ENEMIES)
+        return true; // Do not destroy a vehicle that was independently captured.
+    auto *body=target->getBodyModule();
+    auto *contain=target->getContain();
+    if(!body || !contain)return false;
+    const Real amount=body->getHealth()-body->getMaxHealth()*0.10f;
+    if(amount>0.0f)
+    {
+        DamageInfo damage;
+        damage.in.m_damageType=DAMAGE_UNRESISTABLE;
+        damage.in.m_deathType=DEATH_NORMAL;
+        damage.in.m_amount=amount;
+        damage.in.m_sourceID=getObject()->getID();
+        damage.in.m_sourcePlayerMask=getObject()->getControllingPlayer()->getPlayerMask();
+        body->attemptDamage(&damage);
+    }
+    contain->killAllContained();
+    if(target->getAI())target->getAI()->aiIdle(CMD_FROM_AI);
+    target->setDisabled(DISABLED_UNMANNED);
+    TheGameLogic->deselectObject(target,PLAYERMASK_ALL,TRUE);
+    target->setTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
+    return true;
+}
+
 void StickyBombUpdate::detonate()
 {
 	const StickyBombUpdateModuleData *data = getStickyBombUpdateModuleData();
 
 	Object* boobyTrappedObject = getTargetObject();
+    applySalvageVehicleCharge(boobyTrappedObject);
 	if( data->m_geometryBasedDamageWeaponTemplate )
 	{
 		// We need to hurt people based on the size of the thing we are on.  The radius in our weapon
@@ -307,6 +356,10 @@ void StickyBombUpdate::crc( Xfer *xfer )
 
 	// extend base class
 	UpdateModule::crc( xfer );
+    if(operationSalvageOpeningEnabled()){
+        xfer->xferBool(&m_salvageVehicleCharge);
+        xfer->xferBool(&m_salvageVehicleChargeApplied);
+    }
 
 }
 
@@ -319,7 +372,7 @@ void StickyBombUpdate::xfer( Xfer *xfer )
 {
 
 	// version
-	XferVersion currentVersion = 1;
+	XferVersion currentVersion = 2;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
@@ -334,6 +387,8 @@ void StickyBombUpdate::xfer( Xfer *xfer )
 
 	//Next frame that a ping sound will play.
 	xfer->xferUnsignedInt( &m_nextPingFrame );
+    if(version>=2){xfer->xferBool(&m_salvageVehicleCharge);xfer->xferBool(&m_salvageVehicleChargeApplied);}
+    else{m_salvageVehicleCharge=FALSE;m_salvageVehicleChargeApplied=FALSE;}
 
 }
 

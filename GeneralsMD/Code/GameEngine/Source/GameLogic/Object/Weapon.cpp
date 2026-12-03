@@ -761,6 +761,23 @@ Bool WeaponTemplate::shouldProjectileCollideWith(
 }
 
 //-------------------------------------------------------------------------------------------------
+// A single range policy is used for aim, target acquisition and actual
+// execution. Previously fireWeaponTemplate re-checked the unmodified range.
+static Real salvageGarrisonRifleRange(const Object *source,const AsciiString &weapon,Real range)
+{
+    if(source && range<240.0f && operationSalvageOpeningEnabled() &&
+       weapon.compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
+       source->getTemplate()->getName().compareNoCase("AmericaInfantryColonelBurton")==0 &&
+       operationSalvageParticipant(source->getControllingPlayer()))
+    {
+        const Object *container=source->getContainedBy();
+        const ContainModuleInterface *contain=container?container->getContain():nullptr;
+        if(container && container->isKindOf(KINDOF_STRUCTURE) && contain && contain->isGarrisonable())
+            return 240.0f;
+    }
+    return range;
+}
+
 UnsignedInt WeaponTemplate::fireWeaponTemplate
 (
 	const Object *sourceObj,
@@ -874,7 +891,7 @@ UnsignedInt WeaponTemplate::fireWeaponTemplate
 	//Only perform this check if the weapon isn't a leech range weapon (which can have unlimited range!)
 	if( !ignoreRanges && !isLeechRangeWeapon() )
 	{
-		Real attackRangeSqr = sqr(getAttackRange(bonus));
+		Real attackRangeSqr = sqr(salvageGarrisonRifleRange(sourceObj,m_name,getAttackRange(bonus)));
 		if (distSqr > attackRangeSqr)
 		{
 			//DEBUG_ASSERTCRASH(distSqr < 5*5 || distSqr < attackRangeSqr*1.2f, ("*** victim is out of range (%f vs %f) of this weapon -- why did we attempt to fire?",sqrtf(distSqr),sqrtf(attackRangeSqr)));
@@ -2453,22 +2470,7 @@ Real Weapon::getAttackRange(const Object *source) const
 {
 	WeaponBonus bonus;
 	computeBonus(source, 0, bonus);
-	Real range = m_template->getAttackRange(bonus);
-	// In Salvage, Burton's 125-unit rifle (166 with the native garrison bonus)
-	// cannot retaliate against even ordinary missile infantry firing at the
-	// building's footprint. Use a bounded defensive range only for his rifle
-	// inside a garrisonable structure, not vehicles, knife or explosives.
-	if (source && range < 200.0f &&
-		m_template->getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
-		source->getTemplate()->getName().compareNoCase("AmericaInfantryColonelBurton")==0 &&
-		operationSalvageParticipant(source->getControllingPlayer()))
-	{
-		const Object *container=source->getContainedBy();
-		const ContainModuleInterface *contain=container?container->getContain():nullptr;
-		if (container && container->isKindOf(KINDOF_STRUCTURE) && contain && contain->isGarrisonable())
-			range=200.0f;
-	}
-	return range;
+	return salvageGarrisonRifleRange(source,m_template->getName(),m_template->getAttackRange(bonus));
 
 	//Contained objects have longer ranges.
 	//const Object *container = source->getContainedBy();

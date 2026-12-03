@@ -43,6 +43,13 @@ Use the same test ZIP and matching game version/data on every PC.
    All players gain radar together; defending the station keeps it online.
    Losing or destroying it switches radar off. Other radar producers do
    not bypass the objective.
+   Burton's garrison rifle uses a consistent extended damage/targeting range.
+   His charges plant immediately; timed demolition uses a 10-second fuse.
+   Qualifying enemy vehicles survive the blast at 10% health or less with
+   no crew, ready for infantry boarding. Enemy crush-capable vehicles can
+   down exposed heroes. A surviving teammate can revive them. If no heroes
+   remain active, the match shows defeat and exits automatically.
+   The host can select Restart from the in-match menu to restart together.
    Fog is disabled for human commanders during this preview only.
 
 Start fresh matches with this version; earlier USA 5 checkpoints do not
@@ -51,8 +58,9 @@ scenario and patrol routes. Cosmetic GenericDebris is suppressed in this
 LAN preview to avoid the destruction-debris synchronization fault.
 Enemy dozers seek new reachable terrain and establish separate outposts
 with native construction, rather than repeating authored forward plots.
-The main base continues building independently. Lost outposts are replaced
-at new sites after a cooldown; expansion decisions are recorded in
+The main base continues building independently. Multiple dozers seek distinct outposts concurrently, without unit or
+base-count caps. Completed enemy barracks and factories continuously train
+reinforcements using normal costs and build time; expansion decisions are recorded in
 salvage-expansion-trace.tsv in the match's isolated user-data folder. The launcher returns to a clean main menu if
 a future recovery fails. Standalone save/rejoin remains experimental.
 Allow LAN traffic on your private Windows network if prompted. Do not expose

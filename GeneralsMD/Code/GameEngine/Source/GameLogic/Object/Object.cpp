@@ -1226,6 +1226,9 @@ UnsignedByte Object::getCrusherLevel() const
 //-------------------------------------------------------------------------------------------------
 UnsignedByte Object::getCrushableLevel() const
 {
+    if(operationSalvageOpeningEnabled() && isKindOf(KINDOF_HERO) &&
+       operationSalvageParticipant(getControllingPlayer()) && !isContained())
+        return 0; // normal vehicle collision/pathfinding can run over an exposed hero
 	return getTemplate()->getCrushableLevel();
 }
 
@@ -1899,11 +1902,32 @@ extern ObjectID operationSalvageDamagedActionTarget(Object *actor);
 extern void operationSalvageCancelDamagedAction(ObjectID targetID);
 void Object::attemptDamage( DamageInfo *damageInfo )
 {
+    if(operationSalvageOpeningEnabled() && isKindOf(KINDOF_VEHICLE) &&
+       damageInfo->in.m_amount>0.0f)
+    {
+        Object *source=TheGameLogic->findObjectByID(damageInfo->in.m_sourceID);
+        if(source)
+            if(auto *bomb=static_cast<StickyBombUpdate*>(source->findUpdateModule(NAMEKEY("StickyBombUpdate"))))
+                if(bomb->applySalvageVehicleCharge(this))
+                {
+                    damageInfo->out.m_actualDamageDealt=0.0f;
+                    return; // Native blast cannot finish off the designated salvage hull.
+                }
+    }
+
     // Use actual inflicted damage and the source relationship, including
     // projectile sources whose original unit may already be gone.
     const bool salvageHero=isKindOf(KINDOF_HERO) && operationSalvageOpeningEnabled() &&
         operationSalvageParticipant(getControllingPlayer());
     const ObjectID actionTarget=salvageHero?operationSalvageDamagedActionTarget(this):INVALID_ID;
+    if(salvageHero && !isContained() && damageInfo->in.m_damageType==DAMAGE_CRUSH &&
+       damageInfo->in.m_amount>0.0f)
+    {
+        Object *crusher=TheGameLogic->findObjectByID(damageInfo->in.m_sourceID);
+        if(crusher && crusher->isKindOf(KINDOF_VEHICLE) && !crusher->isKindOf(KINDOF_AIRCRAFT) &&
+           !crusher->isDisabledByType(DISABLED_UNMANNED) && crusher->getRelationship(this)==ENEMIES)
+            damageInfo->in.m_kill=TRUE; // stock hero crush armor cannot prevent incapacitation
+    }
 	BodyModuleInterface* body = getBodyModule();
 	if (body)
 		body->attemptDamage( damageInfo );

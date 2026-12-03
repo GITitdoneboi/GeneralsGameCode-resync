@@ -34,6 +34,7 @@
 #include "Common/Xfer.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Module/LifetimeUpdate.h"
+#include "GameLogic/Module/StickyBombUpdate.h"
 #include "GameLogic/Object.h"
 
 
@@ -84,7 +85,11 @@ UnsignedInt LifetimeUpdate::calcSleepDelay(UnsignedInt minFrames, UnsignedInt ma
 //-------------------------------------------------------------------------------------------------
 UpdateSleepTime LifetimeUpdate::update()
 {
-	// Kill (NOT destroy) if time is up
+	// Handle timed vehicle charges even if the native death weapon would
+    // miss the target (otherwise the hull and crew might survive unchanged).
+    if(auto *bomb=static_cast<StickyBombUpdate*>(getObject()->findUpdateModule(NAMEKEY("StickyBombUpdate"))))
+        bomb->applySalvageVehicleCharge(bomb->getTargetObject());
+    // Kill (NOT destroy) if time is up
 	getObject()->kill();
 	return UPDATE_SLEEP_FOREVER;
 }

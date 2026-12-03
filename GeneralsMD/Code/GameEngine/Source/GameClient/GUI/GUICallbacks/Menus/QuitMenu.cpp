@@ -167,6 +167,18 @@ static void surrenderQuitMenu()
 	TheInGameUI->setClientQuiet( TRUE );
 }
 
+// The host sends a frame-synchronized restart request instead of surrender.
+extern bool canSalvageRestart();
+static bool salvageRestartMenuEnabled()
+{
+    return TheGameLogic->isInLanGame() && operationSalvageOpeningEnabled();
+}
+static void restartSalvageMenu()
+{
+    destroyQuitMenu();
+    if(canSalvageRestart())TheMessageStream->appendMessage(GameMessage::MSG_SALVAGE_RESTART);
+}
+
 static void restartMissionMenu()
 {
 	// destroy the quit menu
@@ -385,7 +397,9 @@ void ToggleQuitMenu()
 		{
 			buttonRestartWin->winEnable(TRUE);
 			if (TheGameLogic->isInSkirmishGame() == FALSE) {
-				GadgetButtonSetText(buttonRestartWin, TheGameText->fetch("GUI:Surrender"));
+                if(salvageRestartMenuEnabled())
+                    GadgetButtonSetText(buttonRestartWin,UnicodeString(L"Restart"));
+                else GadgetButtonSetText(buttonRestartWin, TheGameText->fetch("GUI:Surrender"));
 
 			}
 
@@ -398,6 +412,7 @@ void ToggleQuitMenu()
 			{
 				buttonRestartWin->winEnable(FALSE); // can't surrender when you're dead
 			}
+            if(salvageRestartMenuEnabled())buttonRestartWin->winEnable(canSalvageRestart());
 		}
 		else
 		{
@@ -511,7 +526,14 @@ WindowMsgHandledType QuitMenuSystem( GameWindow *window, UnsignedInt msg,
 //			}  // end else if
 			else if( controlID == buttonRestart )
 			{
-				if ( TheGameLogic->isInMultiplayerGame() )
+				if(salvageRestartMenuEnabled())
+                {
+                    if(canSalvageRestart())
+                        quitConfirmationWindow=MessageBoxYesNo(UnicodeString(L"Restart Operation Salvage"),
+                            UnicodeString(L"Restart the entire match for all players? Current progress will be lost."),
+                            restartSalvageMenu,noExitQuitMenu);
+                }
+                else if ( TheGameLogic->isInMultiplayerGame() )
 				{
 					// we really want to surrender
 					quitConfirmationWindow = MessageBoxYesNo(TheGameText->fetch("GUI:SurrenderConfirmationTitle"),
