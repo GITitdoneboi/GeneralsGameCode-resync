@@ -53,6 +53,7 @@
 #include "GameClient/HotKey.h"
 #include "GameClient/KeyDefs.h"
 #include "GameClient/MetaEvent.h"
+#include "GameClient/LookAtXlat.h"
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/Keyboard.h"
@@ -77,6 +78,8 @@ GameMessageDisposition HotKeyTranslator::translateGameMessage(const GameMessage 
 
 		//char key = msg->getArgument(0)->integer;
 		Int keyState = msg->getArgument(1)->integer;
+		if(LookAtTranslator::isSalvageLegacyKey(msg->getArgument(0)->integer,keyState))
+			keyState &= ~(KEY_STATE_CONTROL|KEY_STATE_ALT);
 
 		// for our purposes here, we don't care to distinguish between right and left keys,
 		// so just fudge a little to simplify things.

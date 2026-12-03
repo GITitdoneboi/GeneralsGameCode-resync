@@ -36,6 +36,10 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "Common/AudioAffect.h"
 #include "Common/BuildAssistant.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+#include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/BodyModule.h"
+#include "GameLogic/PartitionManager.h"
+#include <cmath>
 #include "Common/CRCDebug.h"
 #include "Common/FramePacer.h"
 #include "Common/Radar.h"
@@ -3348,6 +3352,69 @@ static bool privateSalvageFixtureEnabled()
            operationSalvageActive() && TheNetwork && ThePlayerList;
 }
 
+// Local opt-in observer: enemy vision and targeting rules are unchanged.
+static void privateSalvageObservation()
+{
+    static bool revealed=false;
+    static UnsignedInt lastFrame=0;
+    if (!GetEnvironmentVariableA("GENERALS_SALVAGE_OBSERVE_AI",nullptr,0) ||
+        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+        !TheGameLogic->isInSinglePlayerGame() || !operationSalvageOpeningEnabled() ||
+        !ThePlayerList || !ThePartitionManager)
+    { revealed=false;lastFrame=0;return; }
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if (!frame) return;
+    if(frame<lastFrame){revealed=false;lastFrame=0;}
+    if (!revealed)
+    {
+        Player *local=ThePlayerList->getLocalPlayer();
+        if(!operationSalvageParticipant(local)) return;
+        ThePartitionManager->revealMapForPlayerPermanently(local->getPlayerIndex());
+        revealed=true;
+        checkpointTrace("SALVAGE_OBSERVE_REVEALED_LOCAL_ONLY");
+    }
+    if(frame%30 || frame==lastFrame) return;
+    AsciiString path=TheGlobalData->getPath_UserData();
+    path.concat("salvage-ai-trace.tsv");
+    FILE *out=fopen(path.str(),lastFrame?"a":"w");
+    if(!out)return;
+    if(!lastFrame) fprintf(out,"frame\trole\tid\tname\ttype\tx\ty\thp\tstate\tmoving\tidle\tattack\tgoal_x\tgoal_y\tvictim\tnearest\tdistance\tvision\tvisible\tbuild_pct\tqueue\tcash\tdifficulty\n");
+    lastFrame=frame;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        Player *owner=o->getControllingPlayer();
+        if(!owner || o->isDestroyed() || o->isEffectivelyDead()) continue;
+        const bool human=operationSalvageParticipant(owner);
+        if(!human && (owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayableSide())) continue;
+        if(!o->isKindOf(KINDOF_STRUCTURE) && !o->isKindOf(KINDOF_INFANTRY) && !o->isKindOf(KINDOF_VEHICLE)) continue;
+        AIUpdateInterface *ai=o->getAI();
+        const char *role=human?"player":o->isKindOf(KINDOF_STRUCTURE)?"building":
+            o->getName().startsWithNoCase("salvage_scout_")?"scout":
+            o->getName().startsWithNoCase("salvage_guard_")?"guard":"unit";
+        const Coord3D *pos=o->getPosition(), *goal=ai?ai->getGoalPosition():nullptr;
+        Object *victim=ai?ai->getCurrentVictim():nullptr,*nearest=nullptr;
+        Real distance=1.0e20f;
+        if(!human && ai)for(Object *t=TheGameLogic->getFirstObject();t;t=t->getNextObject())
+        {
+            if(!operationSalvageParticipant(t->getControllingPlayer())||t->isDestroyed()||t->isEffectivelyDead()||t->isContained())continue;
+            const Real dx=pos->x-t->getPosition()->x,dy=pos->y-t->getPosition()->y,d=dx*dx+dy*dy;
+            if(d<distance){distance=d;nearest=t;}
+        }
+        const bool visible=nearest && distance<=o->getVisionRange()*o->getVisionRange() &&
+            nearest->getShroudedStatus(owner->getPlayerIndex())==OBJECTSHROUD_CLEAR &&
+            (!nearest->testStatus(OBJECT_STATUS_STEALTHED)||nearest->testStatus(OBJECT_STATUS_DETECTED));
+        const auto *body=o->getBodyModule();
+        auto *pu=o->getProductionUpdateInterface();
+        fprintf(out,"%u\t%s\t%u\t%s\t%s\t%.1f\t%.1f\t%.1f\t%d\t%d\t%d\t%d\t%.1f\t%.1f\t%u\t%u\t%.1f\t%.1f\t%d\t%.2f\t%d\t%u\t%d\n",
+            frame,role,(unsigned)o->getID(),o->getName().str(),o->getTemplate()->getName().str(),(double)pos->x,(double)pos->y,
+            body?(double)body->getHealth():0.0,ai?(int)ai->getCurrentStateID():-1,ai?ai->isMoving():0,ai?ai->isIdle():0,ai?ai->isAttacking():0,
+            goal?(double)goal->x:0.0,goal?(double)goal->y:0.0,victim?(unsigned)victim->getID():0,nearest?(unsigned)nearest->getID():0,
+            nearest?(double)std::sqrt(distance):-1.0,(double)o->getVisionRange(),visible,
+            (double)o->getConstructionPercent(),pu?(int)pu->getProductionCount():-1,owner->getMoney()->countMoney(),(int)owner->getPlayerDifficulty());
+    }
+    fclose(out);
+}
+
 static void privateSalvageBaseTrace()
 {
     // Isolated QA profiles only. Report building progress without changing the simulation.
@@ -5437,7 +5504,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

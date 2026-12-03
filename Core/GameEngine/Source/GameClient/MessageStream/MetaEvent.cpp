@@ -50,6 +50,7 @@
 #include "GameClient/DebugDisplay.h"	// for AudioDebugDisplay
 #include "GameClient/GameText.h"
 #include "GameClient/MetaEvent.h"
+#include "GameClient/LookAtXlat.h"
 
 #include "GameLogic/GameLogic.h" // for TheGameLogic->getFrame()
 
@@ -535,7 +536,15 @@ void MetaEventTranslator::onMouseEvent(const GameMessage *msg)
 void MetaEventTranslator::onKeyEvent(const GameMessage *msg, GameMessageDisposition &disp)
 {
 	const Int systemKey = msg->getArgument(0)->integer;
-	const Int systemKeyState = msg->getArgument(1)->integer;
+	Int systemKeyState = msg->getArgument(1)->integer;
+	if(TheLookAtTranslator && TheLookAtTranslator->handleSalvageCameraKey(systemKey,systemKeyState))
+	{
+		disp=DESTROY_MESSAGE;
+		return;
+	}
+	// Ctrl+Alt+W/A/S/D invokes the former unmodified command.
+	if(LookAtTranslator::isSalvageLegacyKey(systemKey,systemKeyState))
+		systemKeyState &= ~(KEY_STATE_CONTROL|KEY_STATE_ALT);
 
 	const MappableKeyType keyType = getActionKeyType(systemKey);
 	const MappableKeyModState keyModState = getKeyModState(systemKeyState);

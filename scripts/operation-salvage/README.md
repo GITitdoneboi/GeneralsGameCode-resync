@@ -260,3 +260,49 @@ resolution by default; -Windowed retains the prior test mode. GLA03 launched
 successfully at 2560x1440 and reached frame 600 with all three heroes,
 six salvage targets, five scouts, eight guards and enemy construction
 under way. The desktop map menu now points to the Phase 15 binary.
+
+## Phases 16-20: hard USA05 road-patrol playtest
+
+USA05 alone now begins on Hard with the three heroes together in the southwest,
+an expanded enemy economy, 12 base reserves, and 36 roaming units distributed
+over 12 connected road/path routes. The native terrain checks are used to
+sample the installed road graph and validate joins. There are no preplaced
+abandoned vehicles or recoverable builders on this test variant; players
+must seize enemy equipment. Other map layouts retain their prior settings.
+
+The enemy maintains two working dozers and uses legal native build sites,
+construction costs, dependencies and production. Its build-site searches
+can expand around blocked locations. Newly trained Rangers, Missile Defenders,
+Crusaders and Humvees receive a reachable patrol assignment after completing
+their native exit/rally orders. Routes are balanced by distance and active
+patrol count; initial reserves, dozers and supply aircraft stay in their
+appropriate roles. The long native follow-path command replaces repeated
+point-to-point movement; combat may interrupt a route and stalled patrols
+can recover. The enemy still requires a real sighting to react to heroes.
+
+The isolated solo launcher supports -ObserveAI (the desktop menu defaults
+to enabled): reveal only the user side's fog and log AI state, positions,
+queues and construction to salvage-ai-trace.tsv, salvage-road-routes.tsv
+and salvage-build-trace.tsv in that run's profile. No reveal is given to
+the enemy. This is intentionally test-only. Phase 19's final 30-second
+sample window had 1,102 of 1,116 scout observations moving (98.7%), all
+36 scouts moving at its final sampled frame, and no abandoned equipment.
+
+Operation Salvage preview controls: W/A/S/D pan the camera up/left/down/right,
+including diagonals. Arrow keys and mouse scrolling remain available.
+Hold Ctrl+Alt while pressing and releasing W/A/S/D to invoke the former
+unmodified hotkeys, including contextual command bar shortcuts. Existing
+other modifier bindings are not changed. Text fields get input first;
+released holds are checked against the keyboard state. These input
+changes are local to the explicitly tagged solo preview process.
+Keyboard feel and the legacy chord need a graphical playtest; headless
+simulation is not a visual smoothness test.
+
+Phase 20 evidence: build/operation-salvage-preview-phase20/usa05-hard-qa.
+Phase 20 passed a 4,080-frame independent hard USA05 simulation: 48
+scouts, including 12 native recruits (eight Rangers, two Crusaders and two
+Humvees) all moving in AI_FOLLOW_PATH at the sampled frame. The base kept
+12 initial guards; two dozers and two Chinooks remained non-patrol units.
+This confirms the native reinforcement dispatch rather than just
+renaming idle recruits. The new keyboard controls have compiled but still
+need an interactive full-screen check.

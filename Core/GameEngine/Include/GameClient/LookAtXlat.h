@@ -54,6 +54,9 @@ public:
 	void setCurrentPos( const ICoord2D& pos );
 	void setScreenEdgeScrollMode(ScreenEdgeScrollMode mode);
 
+	// Salvage-only input route; called before regular command hotkeys.
+	Bool handleSalvageCameraKey(Int key, Int state);
+	static Bool isSalvageLegacyKey(Int key, Int state);
 	void resetModes(); //Used when disabling input, so when we reenable it we aren't stuck in a mode.
 
 private:

@@ -43,6 +43,7 @@
 #include "Common/INI.h"
 #include "Common/LatchRestore.h"
 #include "Common/MapObject.h"
+#include <cmath>
 #include "Common/MultiplayerSettings.h"
 #include "Common/OSDisplay.h"
 #include "Common/PerfTimer.h"
@@ -623,6 +624,199 @@ static Object *salvagePreviewSpawn(const char *type, const char *name, Player *o
 	return obj;
 }
 
+static bool operationSalvageHardPreview()
+{
+	return operationSalvageCampaignPreview() &&
+		TheGlobalData->m_mapName.endsWithNoCase("MD_USA05.map");
+}
+
+// Only the isolated terrain preview uses this route state. It is rebuilt
+// from the scenario's authored road/path markers at every new game.
+struct SalvageRoadNode {Coord3D pos;AsciiString type;std::vector<Int> edges;};
+struct SalvageRoadAgent {
+	ObjectID id;Int route,next,direction;
+	Coord3D lastPos;UnsignedInt lastProgress;bool ordered;
+};
+static std::vector<std::vector<Coord3D>> salvageRoadRoutes;
+static std::vector<SalvageRoadAgent> salvageRoadAgents;
+static Real salvageRoadDistance(const Coord3D &a,const Coord3D &b)
+{
+	const Real dx=a.x-b.x,dy=a.y-b.y;return dx*dx+dy*dy;
+}
+static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
+{
+	salvageRoadRoutes.clear();salvageRoadAgents.clear();
+	std::vector<SalvageRoadNode> nodes;
+	Pathfinder *path=TheAI->pathfinder();
+	const auto &loco=anchor->getAI()->getLocomotorSet();
+	Region3D extent;TheTerrainLogic->getExtent(&extent);
+	auto nodeFor=[&](const Coord3D &p,AsciiString type)->Int {
+		for(Int i=0;i<(Int)nodes.size();++i)
+			if(salvageRoadDistance(nodes[i].pos,p)<22.0f*22.0f)return i;
+		nodes.push_back({p,type,{}});return (Int)nodes.size()-1;
+	};
+	auto link=[&](Int i,Int j) {
+		if(i==j || i<0 || j<0)return;
+		for(Int other:nodes[i].edges)if(other==j)return;
+		if(!path->isGroundPathPassable(false,nodes[i].pos,LAYER_GROUND,nodes[j].pos,1))return;
+		nodes[i].edges.push_back(j);nodes[j].edges.push_back(i);
+	};
+	for(MapObject *m=MapObject::getFirstMapObject();m;m=m->getNext())
+	{
+		MapObject *next=m->getNext();
+		if(!m->getFlag(FLAG_ROAD_POINT1)||!next||!next->getFlag(FLAG_ROAD_POINT2))continue;
+		const Coord3D &a=*m->getLocation(),&b=*next->getLocation();
+		const Real length=(Real)std::sqrt(salvageRoadDistance(a,b));
+		if(length<20)continue;
+		const Int steps=(Int)(length/75.0f)+1;
+		Int previous=-1;
+		for(Int j=0;j<=steps;++j)
+		{
+			const Real f=(Real)j/steps;
+			Coord3D p={a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f,0};
+			if(p.x<extent.lo.x+30||p.y<extent.lo.y+30||p.x>extent.hi.x-30||p.y>extent.hi.y-30||
+				salvageRoadDistance(p,*anchor->getPosition())<240.0f*240.0f||TheTerrainLogic->isUnderwater(p.x,p.y))
+				{previous=-1;continue;}
+			p.z=TheTerrainLogic->getGroundHeight(p.x,p.y);
+			if(!path->clientSafeQuickDoesPathExist(loco,anchor->getPosition(),&p))
+				{previous=-1;continue;}
+			const Int index=nodeFor(p,m->getName());
+			link(previous,index);previous=index;
+		}
+	}
+	// Join intersecting or adjacent segments at junctions. Their waypoints
+	// remain on the road centerline, and links must be natively passable.
+	for(Int i=0;i<(Int)nodes.size();++i)
+		for(Int j=i+1;j<(Int)nodes.size();++j)
+			if(salvageRoadDistance(nodes[i].pos,nodes[j].pos)<55.0f*55.0f)link(i,j);
+	std::vector<bool> used(nodes.size(),false);
+	std::vector<Int> chosen;
+	FILE *trace=nullptr;
+	if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+	{
+		AsciiString filename=TheGlobalData->getPath_UserData();filename.concat("salvage-road-routes.tsv");
+		trace=fopen(filename.str(),"w");
+		if(trace)fprintf(trace,"route\tpoint\tx\ty\troad_type\n");
+	}
+	// Twelve dispersed squads take longer, connected road routes rather
+	// than converging on the center of a single short segment.
+	while(chosen.size()<12)
+	{
+		Int seed=-1;Real bestScore=-1;
+		for(Int i=0;i<(Int)nodes.size();++i)
+		{
+			if(used[i]||nodes[i].edges.empty())continue;
+			const Real fromStart=salvageRoadDistance(nodes[i].pos,*anchor->getPosition());
+			if(fromStart<300.0f*300.0f)continue;
+			Real score=chosen.empty()?1.0e20f-fromStart:fromStart;
+			if(chosen.empty())score=1.0e9f-fromStart;
+			else for(Int other:chosen)
+			{
+				const Real d=salvageRoadDistance(nodes[i].pos,nodes[other].pos);
+				if(d<score)score=d;
+			}
+			if(score>bestScore){seed=i;bestScore=score;}
+		}
+		if(seed<0)break;
+		used[seed]=true;
+		std::vector<Int> parent(nodes.size(),-1),depth(nodes.size(),-1),queue;
+		queue.push_back(seed);depth[seed]=0;
+		Int end=seed;Real farthest=0;
+		for(size_t q=0;q<queue.size();++q)
+		{
+			const Int index=queue[q];
+			const Real d=salvageRoadDistance(nodes[index].pos,nodes[seed].pos);
+			if(depth[index]>=3 && d>farthest){end=index;farthest=d;}
+			if(depth[index]>=16)continue;
+			for(Int j:nodes[index].edges)if(depth[j]<0)
+			{depth[j]=depth[index]+1;parent[j]=index;queue.push_back(j);}
+		}
+		if(end==seed)continue;
+		std::vector<Int> chain;
+		for(Int i=end;i>=0;i=parent[i])chain.push_back(i);
+		std::vector<Coord3D> points;
+		const Int route=(Int)salvageRoadRoutes.size();
+		for(Int i=(Int)chain.size()-1;i>=0;--i)
+		{
+			const auto &node=nodes[chain[i]];
+			if(trace)fprintf(trace,"%d\t%u\t%.1f\t%.1f\t%s\n",route,(unsigned)points.size(),(double)node.pos.x,(double)node.pos.y,node.type.str());
+			points.push_back(node.pos);
+		}
+		salvageRoadRoutes.push_back(points);chosen.push_back(seed);
+		for(Int member=0;member<3;++member)
+		{
+			const char *type=member==0 && route%4==0?"AmericaVehicleHumvee":
+				member==0 && route%4==1?"AmericaTankCrusader":
+				member==1?"AmericaInfantryMissileDefender":"AmericaInfantryRanger";
+			const Int spawnIndex=member*2<(Int)points.size()?member*2:(Int)points.size()-1;
+			AsciiString name;name.format("salvage_scout_road%d_%d",route,member+1);
+			Object *unit=salvagePreviewSpawn(type,name.str(),enemy,points[spawnIndex],anchor);
+			if(unit)
+			{
+				const Int dir=spawnIndex+1<(Int)points.size()?1:-1;
+				salvageRoadAgents.push_back({unit->getID(),route,spawnIndex+dir,dir,*unit->getPosition(),0,false});
+			}
+		}
+	}
+	if(trace)fclose(trace);
+}
+
+static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
+{
+	for(auto &agent:salvageRoadAgents)
+	{
+		if(agent.id!=scout->getID())continue;
+		if(scout->isDisabled() || (ai->isAttacking() && ai->getCurrentVictim()))return true;
+		const auto &points=salvageRoadRoutes[agent.route];
+		const UnsignedInt frame=TheGameLogic->getFrame();
+		const Coord3D pos=*scout->getPosition();
+		if(!agent.lastProgress || salvageRoadDistance(pos,agent.lastPos)>4.0f)
+		{agent.lastProgress=frame;agent.lastPos=pos;}
+		const bool following=ai->getCurrentStateID()==AI_FOLLOW_PATH;
+		const bool stalled=following && agent.ordered && frame-agent.lastProgress>=6*LOGICFRAMES_PER_SECOND;
+		// The engine follows the entire queued path with native lookahead,
+		// acceleration and turns. Do not reset locomotors at each road node.
+		if(following && !stalled)return true;
+		if(!following && !ai->isIdle())return true; // Allow investigation/combat to finish.
+		Int closest=0;Real distance=1.0e20f;
+		for(Int i=0;i<(Int)points.size();++i)
+		{
+			const Real d=salvageRoadDistance(pos,points[i]);if(d<distance){closest=i;distance=d;}
+		}
+		if(stalled)agent.direction=-agent.direction;
+		Int cursor=closest,dir=agent.direction;
+		std::vector<Coord3D> order;
+		// Reinforcements join the road before moving along the patrol.
+		if(distance>100.0f*100.0f)order.push_back(points[closest]);
+		// Program both directions so there is no one-second stop at the end.
+		// Near-collinear nodes are compressed when the native ground test
+		// verifies the longer segment, retaining actual bends/intersections.
+		for(Int i=0;i<2*((Int)points.size()-1);++i)
+		{
+			if(cursor+dir<0 || cursor+dir>=(Int)points.size())dir=-dir;
+			cursor+=dir;const Coord3D &p=points[cursor];
+			if(order.size()>=2)
+			{
+				const Coord3D &a=order[order.size()-2],&middle=order.back();
+				const Real dx=middle.x-a.x,dy=middle.y-a.y,ex=p.x-middle.x,ey=p.y-middle.y;
+				const Real dot=dx*ex+dy*ey,cross=dx*ey-dy*ex;
+				if(dot>0 && cross*cross<0.03f*(dx*dx+dy*dy)*(ex*ex+ey*ey) &&
+					salvageRoadDistance(a,p)<250.0f*250.0f &&
+					TheAI->pathfinder()->isGroundPathPassable(false,a,LAYER_GROUND,p,1))
+				{order.back()=p;continue;}
+			}
+			order.push_back(p);
+		}
+		if(!order.empty())
+		{
+			ai->aiFollowPath(&order,nullptr,CMD_FROM_SCRIPT);
+			agent.direction=dir;agent.ordered=true;agent.lastProgress=frame;agent.lastPos=pos;
+		}
+		return true;
+	}
+	return false;
+}
+
 static void operationSalvagePopulateCampaignPreview()
 {
 	salvagePreviewPoints.clear();
@@ -640,19 +834,20 @@ static void operationSalvagePopulateCampaignPreview()
 	const AsciiString map=TheGlobalData->m_mapName;
 	const bool coastal=map.endsWithNoCase("MD_GLA03.map");
 	const bool urban=map.endsWithNoCase("MD_GLA05.map");
-	const Real startX=coastal ? 0.32f : urban ? 0.30f : 0.48f;
-	const Real enemyX=coastal ? 0.68f : urban ? 0.72f : 0.55f;
-	Coord3D start={extent.lo.x+w*startX,extent.lo.y+h*0.22f,0};
-	Coord3D end={extent.lo.x+w*enemyX,extent.lo.y+h*0.76f,0};
+	const bool hard=operationSalvageHardPreview();
+	const Real startX=hard ? 0.12f : coastal ? 0.32f : urban ? 0.30f : 0.48f;
+	const Real enemyX=hard ? 0.78f : coastal ? 0.68f : urban ? 0.72f : 0.55f;
+	Coord3D start={extent.lo.x+w*startX,extent.lo.y+h*(hard?0.12f:0.22f),0};
+	Coord3D end={extent.lo.x+w*enemyX,extent.lo.y+h*(hard?0.80f:0.76f),0};
 
 	// Keep the three heroes close enough to cooperate immediately.
 	Object *burton=salvagePreviewSpawn("AmericaInfantryColonelBurton","salvage_hero_burton",commander,start);
 	if (!burton) return;
 	start=*burton->getPosition();
 	salvagePreviewRemember("InitialCameraPosition",start);
-	Coord3D pos=start;pos.x+=75;
+	Coord3D pos=start;pos.x+=hard?35:75;
 	salvagePreviewSpawn("ChinaInfantryBlackLotus","salvage_hero_lotus",commander,pos,burton);
-	pos=start;pos.x-=75;
+	pos=start;if(hard)pos.y+=35;else pos.x-=75;
 	salvagePreviewSpawn("Demo_GLAInfantryJarmenKell","salvage_hero_kell",commander,pos,burton);
 
 	Object *hq=salvagePreviewSpawn("AmericaCommandCenter","salvage_enemy_hq",enemy,end,burton);
@@ -662,7 +857,10 @@ static void operationSalvagePopulateCampaignPreview()
 	struct BuildSite { const char *name; Real x,y; };
 	static const BuildSite sites[]={{"salvage_enemy_power",-200,10},
 		{"salvage_enemy_supply",230,0},{"salvage_enemy_barracks",-210,110},
-		{"salvage_enemy_factory",0,-170}};
+		{"salvage_enemy_factory",0,-170},
+		{"salvage_enemy_power2",-300,-130},{"salvage_enemy_barracks2",-300,210},
+		{"salvage_enemy_factory2",160,-230},{"salvage_enemy_defense",0,-300},
+		{"salvage_enemy_strategy",70,210},{"salvage_enemy_airfield",300,220}};
 	for (const auto &site: sites)
 	{
 		pos=end;pos.x+=site.x;pos.y+=site.y;
@@ -681,7 +879,9 @@ static void operationSalvagePopulateCampaignPreview()
 		{"AmericaVehicleHumvee","west_transport",0.24f,-150},
 		{"ChinaTankBattleMaster","east_tank",0.24f,150},
 		{"AmericaTankCrusader","depot_tank",0.49f,0}};
-	for (const auto &item: salvage)
+	// Hard USA 5 starts with no abandoned vehicles or builders. The
+	// commanders must neutralize and capture actual enemy equipment.
+	if(!hard) for (const auto &item: salvage)
 	{
 		pos.x=start.x+(end.x-start.x)*item.fraction+item.offset;
 		pos.y=start.y+(end.y-start.y)*item.fraction;
@@ -691,7 +891,8 @@ static void operationSalvagePopulateCampaignPreview()
 	}
 	// Scouts patrol three lanes; guards defend three caches and the enemy HQ.
 	static const char *lanes[]={"west","east","road"};
-	for (Int i=0;i<3;++i)
+	if (hard) salvagePreviewRoadPatrols(burton,enemy);
+	else for (Int i=0;i<3;++i)
 	{
 		const Real offset=(i==0 ? -330.0f : i==1 ? 330.0f : 0.0f);
 		Coord3D patrol[3];
@@ -714,13 +915,16 @@ static void operationSalvagePopulateCampaignPreview()
 			salvagePreviewSpawn("AmericaInfantryRanger",scout.str(),enemy,pos,burton);
 		}
 	}
-	for (Int i=0;i<8;++i)
+	for (Int i=0;i<(hard?12:8);++i)
 	{
-		const Real f=i<4?0.36f:i<6?0.53f:0.90f;
+		const Real f=i<4?0.36f:i<6?0.53f:i<8?0.90f:0.70f+0.06f*(i-8);
 		pos.x=start.x+(end.x-start.x)*f+(i%2?130.0f:-130.0f)+(i<4?(i/2?220.0f:-220.0f):0.0f);
 		pos.y=start.y+(end.y-start.y)*f;pos.z=0;
 		AsciiString name;name.format("salvage_guard_%d",i);
-		Object *guard=salvagePreviewSpawn(i==6?"AmericaVehicleHumvee":i==7?"AmericaTankCrusader":"AmericaInfantryRanger",name.str(),enemy,pos,burton);
+		const char *type=i==6 || (hard && i==9) ? "AmericaVehicleHumvee" :
+			i==7 || (hard && i==11) ? "AmericaTankCrusader" :
+			hard && i%3==2 ? "AmericaInfantryMissileDefender" : "AmericaInfantryRanger";
+		Object *guard=salvagePreviewSpawn(type,name.str(),enemy,pos,burton);
 		if (guard)
 		{
 			name.format("salvage_guard_home_%d",i);
@@ -1613,7 +1817,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			if (i==2 || i==3)
 			{
 				d.setAsciiString(TheKey_playerEnemies, names[i==2 ? 3 : 2]);
-				d.setInt(TheKey_playerStartMoney, i==3 ? 8000 : 0);
+				d.setInt(TheKey_playerStartMoney, i==3 ? (operationSalvageHardPreview()?30000:8000) : 0);
 				d.setUnicodeString(TheKey_playerDisplayName, i==2 ? L"Salvage Commander" : L"Enemy");
 				d.setInt(TheKey_playerColor, TheMultiplayerSettings->getColor(i==2 ? 0 : 1)->getColor());
 				d.setInt(TheKey_playerNightColor, TheMultiplayerSettings->getColor(i==2 ? 0 : 1)->getNightColor());
@@ -1827,6 +2031,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	// update the player list to match the new map.
 	TheTeamFactory->reset();
+	if (salvageCampaign && operationSalvageHardPreview())
+		TheScriptEngine->setGlobalDifficulty(DIFFICULTY_HARD);
 	ThePlayerList->newGame();
 	if (!loadingSaveGame)
 		operationSalvageInitializeEconomy();
@@ -4556,6 +4762,22 @@ static bool operationSalvageQueueUnit(Object *factory, const char *name)
 	return production->queueCreateUnit(plan, production->requestUniqueUnitID());
 }
 
+static void operationSalvageBuildTrace(const char *plan,const char *site,const char *result,
+		Int canMake,const Int *rejected,Int failedBuild)
+{
+	if(!operationSalvageCampaignPreview() || !std::getenv("GENERALS_SALVAGE_OBSERVE_AI")) return;
+	AsciiString path=TheGlobalData->getPath_UserData();
+	path.concat("salvage-build-trace.tsv");
+	if(FILE *f=fopen(path.str(),"a"))
+	{
+		fseek(f,0,SEEK_END);
+		if(ftell(f)==0) fprintf(f,"frame\tplan\tsite\tresult\tcan_make\tterrain\tflatness\toverlap\tpath\tshroud\tsupplies\tother\tbuild_failed\n");
+		fprintf(f,"%u\t%s\t%s\t%s\t%d",TheGameLogic->getFrame(),plan,site,result,canMake);
+		for(Int i=1;i<=7;++i)fprintf(f,"\t%d",rejected?rejected[i]:0);
+		fprintf(f,"\t%d\n",failedBuild);
+		fclose(f);
+	}
+}
 static void operationSalvageEnemyBaseTick()
 {
 	// All decisions use synchronized objects, authored waypoints and the
@@ -4583,20 +4805,28 @@ static void operationSalvageEnemyBaseTick()
 		{"AmericaPowerPlant", "salvage_enemy_power"},
 		{"AmericaSupplyCenter", "salvage_enemy_supply"},
 		{"AmericaBarracks", "salvage_enemy_barracks"},
-		{"AmericaWarFactory", "salvage_enemy_factory"}
+		{"AmericaWarFactory", "salvage_enemy_factory"},
+		{"AmericaPowerPlant","salvage_enemy_power2"},
+		{"AmericaBarracks","salvage_enemy_barracks2"},
+		{"AmericaWarFactory","salvage_enemy_factory2"},
+		{"AmericaPatriotBattery","salvage_enemy_defense"},
+		{"AmericaStrategyCenter","salvage_enemy_strategy"},
+		{"AmericaAirfield","salvage_enemy_airfield"}
 	};
-	Object *buildings[4] = {};
+	const bool hard=operationSalvageHardPreview();
+	const Int planCount=hard ? (Int)(sizeof(plans)/sizeof(plans[0])) : 4;
+	Object *buildings[sizeof(plans)/sizeof(plans[0])] = {};
 	Object *dozer = nullptr;
-	Int dozers = 0, rangers = 0, tanks = 0, chinooks = 0;
+	Int dozers = 0, rangers = 0, tanks = 0, chinooks = 0, missiles=0, humvees=0;
 	bool building = false;
 	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 	{
 		if (obj->getControllingPlayer() != owner || obj->isEffectivelyDead() || obj->isDestroyed())
 			continue;
 		const AsciiString &name = obj->getTemplate()->getName();
-		for (Int i = 0; i < 4; ++i)
-			if (name.compareNoCase(plans[i].object) == 0)
-				buildings[i] = obj;
+		for (Int i = 0; i < planCount; ++i)
+			if (!buildings[i] && name.compareNoCase(plans[i].object) == 0)
+			{buildings[i] = obj;break;}
 		if (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))
 			building = true;
 		if (name.compareNoCase("AmericaVehicleDozer") == 0)
@@ -4609,52 +4839,93 @@ static void operationSalvageEnemyBaseTick()
 		else if (name.compareNoCase("AmericaInfantryRanger") == 0) ++rangers;
 		else if (name.compareNoCase("AmericaTankCrusader") == 0) ++tanks;
 		else if (name.compareNoCase("AmericaVehicleChinook") == 0) ++chinooks;
+		else if (name.compareNoCase("AmericaInfantryMissileDefender") == 0) ++missiles;
+		else if (name.compareNoCase("AmericaVehicleHumvee") == 0) ++humvees;
 	}
-	if (!dozers)
+	if (dozers < (hard?2:1))
 		operationSalvageQueueUnit(hq, "AmericaVehicleDozer");
 
 	// Build one structure at a time, waiting for dependencies and the dozer.
 	// Missing or destroyed structures are rebuilt only if we have resources.
-	if (dozer && !building)
+	if (dozer && (!building || hard))
 	{
-		for (Int i = 0; i < 4; ++i)
+		for (Int i = 0; i < planCount; ++i)
 		{
 			if (buildings[i])
 				continue;
 			const ThingTemplate *plan = TheThingFactory->findTemplate(AsciiString(plans[i].object));
 			Coord3D origin;
-			if (!operationSalvagePoint(AsciiString(plans[i].waypoint),origin) || !plan ||
-				TheBuildAssistant->canMakeUnit(dozer, plan) != CANMAKE_OK)
-				break;
+			const bool site=operationSalvagePoint(AsciiString(plans[i].waypoint),origin);
+			const Int can=plan?(Int)TheBuildAssistant->canMakeUnit(dozer,plan):-1;
+			if(!site || !plan || can!=CANMAKE_OK)
+			{
+				operationSalvageBuildTrace(plans[i].object,plans[i].waypoint,
+					!site?"missing_site":!plan?"missing_template":"cannot_make",can,nullptr,0);
+				continue;
+			}
 			static const Int offsets[][2] = {
 				{0,0},{40,0},{-40,0},{0,40},{0,-40},{60,60},{-60,60},{60,-60},{-60,-60},
 				{100,0},{-100,0},{0,100},{0,-100},{100,100},{-100,100},{100,-100},{-100,-100},
 				{160,0},{-160,0},{0,160},{0,-160},{160,100},{-160,100},{160,-100},{-160,-100},
 				{220,0},{-220,0},{0,220},{0,-220},{200,160},{-200,160},{200,-160},{-200,-160}
 			};
-			for (const auto &offset : offsets)
-			{
-				Coord3D pos = origin;
-				pos.x += offset[0]; pos.y += offset[1];
-				pos.z = TheTerrainLogic->getGroundHeight(pos.x, pos.y);
-				const LegalBuildCode legal = TheBuildAssistant->isLocationLegalToBuild(&pos, plan, 0.0f,
-					BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP |
-					BuildAssistant::CLEAR_PATH, dozer, owner);
-				if (TheTerrainVisual) TheTerrainVisual->removeAllBibs();
-				if (legal == LBC_OK && TheBuildAssistant->buildObjectNow(dozer, plan, &pos, 0.0f, owner))
-					break;
-			}
-			break;
+			bool started=false;
+			Int rejected[8]={},failedBuild=0;
+			Region3D extent;TheTerrainLogic->getExtent(&extent);
+			const Real margin=plan->getTemplateGeometryInfo().getBoundingCircleRadius()+10.0f;
+			auto trySite=[&](Int dx,Int dy)->bool {
+				Coord3D pos=origin;pos.x+=dx;pos.y+=dy;
+				if(pos.x<extent.lo.x+margin || pos.y<extent.lo.y+margin ||
+					pos.x>extent.hi.x-margin || pos.y>extent.hi.y-margin)
+				{++rejected[LBC_RESTRICTED_TERRAIN];return false;}
+				pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
+				const LegalBuildCode legal=TheBuildAssistant->isLocationLegalToBuild(&pos,plan,0.0f,
+					BuildAssistant::TERRAIN_RESTRICTIONS|BuildAssistant::NO_OBJECT_OVERLAP|
+					BuildAssistant::CLEAR_PATH,dozer,owner);
+				if(TheTerrainVisual)TheTerrainVisual->removeAllBibs();
+				if(legal!=LBC_OK){if((Int)legal<8)++rejected[(Int)legal];return false;}
+				if(TheBuildAssistant->buildObjectNow(dozer,plan,&pos,0.0f,owner))return true;
+				++failedBuild;return false;
+			};
+			for(const auto &offset:offsets)
+				if(trySite(offset[0],offset[1])){started=true;break;}
+			// Hard USA 5 has dense scenery and tight building plots. Search
+			// additional nearby ground instead of giving up on a blocked site.
+			if(hard && !started)
+				for(Int ring=1;ring<=12 && !started;++ring)
+					for(Int x=-ring;x<=ring && !started;++x)
+						for(Int y=-ring;y<=ring;++y)
+						{
+							if(x!=-ring && x!=ring && y!=-ring && y!=ring)continue;
+							if(trySite(x*40,y*40)){started=true;break;}
+						}
+			operationSalvageBuildTrace(plans[i].object,plans[i].waypoint,
+				started?"started":"no_legal_site",can,rejected,failedBuild);
+			if(started)break;
 		}
 	}
 	if (chinooks < 1)
 		operationSalvageQueueUnit(buildings[1], "AmericaVehicleChinook");
 	// The defenders can replenish losses, but do not overwhelm the opening
 	// three heroes with a limitless production queue.
-	if (frame >= 45*LOGICFRAMES_PER_SECOND && rangers < 14)
-		operationSalvageQueueUnit(buildings[2], "AmericaInfantryRanger");
-	if (frame >= 90*LOGICFRAMES_PER_SECOND && tanks < 4)
-		operationSalvageQueueUnit(buildings[3], "AmericaTankCrusader");
+	if (frame >= 45*LOGICFRAMES_PER_SECOND)
+	{
+		Object *barracks=buildings[2];
+		if(hard && buildings[5] && (frame/60)%2) barracks=buildings[5];
+		if(hard && missiles<10 && (rangers>=30 || missiles*3<rangers))
+			operationSalvageQueueUnit(barracks,"AmericaInfantryMissileDefender");
+		else if (rangers < (hard?30:14))
+			operationSalvageQueueUnit(barracks,"AmericaInfantryRanger");
+	}
+	if (frame >= 90*LOGICFRAMES_PER_SECOND)
+	{
+		Object *factory=buildings[3];
+		if(hard && buildings[6] && (frame/60)%2) factory=buildings[6];
+		if(hard && humvees<8 && (tanks>=10 || humvees<tanks))
+			operationSalvageQueueUnit(factory,"AmericaVehicleHumvee");
+		else if(tanks<(hard?10:4))
+			operationSalvageQueueUnit(factory,"AmericaTankCrusader");
+	}
 }
 
 static void operationSalvageEngagementTick()
@@ -4737,6 +5008,56 @@ static void operationSalvageEngagementTick()
 	}
 }
 
+// Send newly trained combat units out of the base once their native
+// factory/barracks exit and rally orders finish. Keep the initial guards
+// defending the base, along with builders and supply aircraft.
+static void operationSalvageReinforcementTick()
+{
+	if(!operationSalvageHardPreview() || !operationSalvageOpeningEnabled() ||
+		TheGameLogic->getFrame()%LOGICFRAMES_PER_SECOND || salvageRoadRoutes.empty())return;
+	std::vector<Int> assigned(salvageRoadRoutes.size(),0);
+	for(const auto &agent:salvageRoadAgents)
+	{
+		Object *unit=TheGameLogic->findObjectByID(agent.id);
+		if(unit && !unit->isEffectivelyDead() && !unit->isDestroyed() &&
+			!unit->isDisabled() && unit->getControllingPlayer() &&
+			unit->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER)
+			++assigned[agent.route];
+	}
+	for(Object *unit=TheGameLogic->getFirstObject();unit;unit=unit->getNextObject())
+	{
+		Player *owner=unit->getControllingPlayer();
+		AIUpdateInterface *ai=unit->getAI();
+		if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayerActive() ||
+			!ai || !ai->isIdle() || unit->isEffectivelyDead() || unit->isDestroyed() ||
+			unit->isContained() || unit->isDisabled() || !unit->getName().isEmpty())continue;
+		const AsciiString &type=unit->getTemplate()->getName();
+		if(type.compareNoCase("AmericaInfantryRanger") && type.compareNoCase("AmericaInfantryMissileDefender") &&
+			type.compareNoCase("AmericaTankCrusader") && type.compareNoCase("AmericaVehicleHumvee"))continue;
+		Int bestRoute=-1,bestNode=0;Real bestScore=1.0e20f;
+		for(Int route=0;route<(Int)salvageRoadRoutes.size();++route)
+		{
+			const auto &points=salvageRoadRoutes[route];
+			Int closest=0;Real nearest=1.0e20f;
+			for(Int node=0;node<(Int)points.size();++node)
+			{
+				const Real d=salvageRoadDistance(*unit->getPosition(),points[node]);
+				if(d<nearest){nearest=d;closest=node;}
+			}
+			const Real score=(Real)std::sqrt(nearest)+350.0f*assigned[route];
+			if(score>=bestScore || !TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+				ai->getLocomotorSet(),unit->getPosition(),&points[closest]))continue;
+			bestScore=score;bestRoute=route;bestNode=closest;
+		}
+		if(bestRoute<0)continue;
+		AsciiString name;name.format("salvage_scout_reinforce_%u",(unsigned)unit->getID());
+		unit->setName(name);
+		const Int dir=bestNode+1<(Int)salvageRoadRoutes[bestRoute].size()?1:-1;
+		salvageRoadAgents.push_back({unit->getID(),bestRoute,bestNode,dir,*unit->getPosition(),0,false});
+		++assigned[bestRoute];
+	}
+}
+
 static void operationSalvageScoutTick()
 {
 	if (!operationSalvageOpeningEnabled() || !TheTerrainLogic || TheGameLogic->getFrame() % 30 != 0)
@@ -4798,12 +5119,15 @@ static void operationSalvageScoutTick()
 				ai->aiAttackMoveToPosition(report, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
 			continue;
 		}
+		if (operationSalvageHardPreview() && salvageRoadPatrolTick(scout,ai))
+			continue;
 		if (!ai->isIdle())
 			continue;
-		const char *lane = std::strncmp(name + 14, "west_", 5) == 0 ? "west" :
-			std::strncmp(name + 14, "east_", 5) == 0 ? "east" : "road";
+		const char *lane=name+14;
+		const char *member=std::strrchr(lane,'_');
+		if(!member || member==lane) continue;
 		AsciiString waypointName;
-		waypointName.format("salvage_scout_%s_%d", lane, leg);
+		waypointName.format("salvage_scout_%.*s_%d",(int)(member-lane),lane,leg);
 		Coord3D patrol;
 		if (operationSalvagePoint(waypointName,patrol))
 		{
@@ -4883,6 +5207,7 @@ void GameLogic::update()
 	operationSalvageReviveTick();
 	operationSalvageHealingTick();
 	operationSalvageCaptureTick();
+	operationSalvageReinforcementTick();
 	operationSalvageScoutTick();
 	operationSalvageEngagementTick();
 

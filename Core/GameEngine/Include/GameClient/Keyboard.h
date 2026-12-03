@@ -111,6 +111,7 @@ public:
 	Bool isShift();
 	Bool isCtrl();
 	Bool isAlt();
+	Bool isKeyHeld(KeyDefType key) { return getKeyStateBit(key, KEY_STATE_DOWN); }
 	Int getModifierFlags() { return m_modifiers; }
 
 	// access methods for key data

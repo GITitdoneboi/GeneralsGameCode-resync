@@ -4,7 +4,8 @@ param(
  [Parameter(Mandatory=$true)][string]$Runtime,
  [Parameter(Mandatory=$true)][string]$Profile,
  [ValidateSet('Test','USA05','GLA03','GLA05')][string]$Map='Test',
- [switch]$Windowed
+ [switch]$Windowed,
+ [switch]$ObserveAI
 )
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -26,10 +27,11 @@ if($Map -eq 'Test'){
 }
 $exe=Join-Path $Runtime ('generalszh-salvage-playtest-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
-$vars=@('GENERALS_GFX','GENERALS_RESYNC_TEST_USERDATA','GENERALS_SALVAGE_SOLO_PREVIEW','GENERALS_SALVAGE_CAMPAIGN_PREVIEW')
+$vars=@('GENERALS_GFX','GENERALS_RESYNC_TEST_USERDATA','GENERALS_SALVAGE_SOLO_PREVIEW','GENERALS_SALVAGE_CAMPAIGN_PREVIEW','GENERALS_SALVAGE_OBSERVE_AI')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try {
  $env:GENERALS_GFX='vulkan'
+ $env:GENERALS_SALVAGE_OBSERVE_AI=if($ObserveAI){'1'}else{$null}
  $env:GENERALS_RESYNC_TEST_USERDATA=$Profile
  $env:GENERALS_SALVAGE_SOLO_PREVIEW=$mapPath
  [Environment]::SetEnvironmentVariable('GENERALS_SALVAGE_CAMPAIGN_PREVIEW',$campaignMarker,'Process')

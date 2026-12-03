@@ -45,6 +45,8 @@
 #include "GameClient/Shell.h"
 #include "GameClient/GameClient.h"
 #include "GameClient/KeyDefs.h"
+#include "GameClient/Keyboard.h"
+#include <cstdlib>
 #include "GameClient/View.h"
 #include "GameClient/Drawable.h"
 #include "GameClient/LookAtXlat.h"
@@ -64,6 +66,51 @@ enum
 };
 
 static Bool scrollDir[4] = { false, false, false, false };
+static Bool salvageScrollDir[4] = { false, false, false, false };
+
+static Bool salvageCameraEnabled()
+{
+	// Isolated Salvage preview only; no input changes in the normal game.
+	static const bool enabled=std::getenv("GENERALS_SALVAGE_SOLO_PREVIEW")!=nullptr;
+	return enabled && !(TheShell && TheShell->isShellActive());
+}
+
+static Int salvageCameraDirection(Int key)
+{
+	switch(key)
+	{
+		case KEY_W:return DIR_UP;
+		case KEY_S:return DIR_DOWN;
+		case KEY_A:return DIR_LEFT;
+		case KEY_D:return DIR_RIGHT;
+		default:return -1;
+	}
+}
+
+Bool LookAtTranslator::isSalvageLegacyKey(Int key, Int state)
+{
+	return salvageCameraEnabled() && salvageCameraDirection(key)>=0 &&
+		(state&KEY_STATE_CONTROL) && (state&KEY_STATE_ALT) && !(state&KEY_STATE_SHIFT);
+}
+
+Bool LookAtTranslator::handleSalvageCameraKey(Int key, Int state)
+{
+	const Int dir=salvageCameraDirection(key);
+	if(!salvageCameraEnabled() || dir<0)return false;
+	const bool released=(state&KEY_STATE_UP)!=0;
+	const bool modified=(state&(KEY_STATE_CONTROL|KEY_STATE_ALT|KEY_STATE_SHIFT))!=0;
+	// A key released after pressing a modifier still ends its camera hold.
+	if(modified && !salvageScrollDir[dir])return false;
+	if(!released && modified)return salvageScrollDir[dir];
+	salvageScrollDir[dir]=!released;
+	if(!TheInGameUI || TheInGameUI->isSelecting() || (m_isScrolling && m_scrollType!=SCROLL_KEY))
+		return true;
+	Bool any=false;
+	for(Int i=0;i<4;++i)any=any || scrollDir[i] || salvageScrollDir[i];
+	if(any && !m_isScrolling)setScrolling(SCROLL_KEY);
+	else if(!any && m_isScrolling)stopScrolling();
+	return true;
+}
 
 // TheSuperHackers @tweak Introduces the SCROLL_MULTIPLIER for all scrolling to
 //
@@ -238,7 +285,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 			Int numDirs = 0;
 			for (Int i=0; i<4; ++i)
 			{
-				if (scrollDir[i])
+				if (scrollDir[i] || salvageScrollDir[i])
 					numDirs++;
 			}
 
@@ -439,6 +486,19 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 		{
 			Coord2D offset = {0, 0};
 
+			// A text field or focus change can consume a key-up before it reaches
+			// the camera. Clear released holds using the keyboard's real state.
+			if(salvageCameraEnabled() && TheKeyboard)
+			{
+				const KeyDefType keys[]={KEY_W,KEY_S,KEY_A,KEY_D};
+				Bool any=false;
+				for(Int i=0;i<4;++i)
+				{
+					if(!TheKeyboard->isKeyHeld(keys[i]))salvageScrollDir[i]=false;
+					any=any || scrollDir[i] || salvageScrollDir[i];
+				}
+				if(!any && m_isScrolling && m_scrollType==SCROLL_KEY)stopScrolling();
+			}
 			if (m_isScrolling && (!TheInGameUI->isScrolling() || (m_scrollType == SCROLL_SCREENEDGE && (!canScrollAtScreenEdge() || !TheInGameUI->getInputEnabled()))))
 			{
 				// If we've been forced to stop scrolling (script action?)
@@ -485,19 +545,19 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 					break;
 				case SCROLL_KEY:
 					{
-						if (scrollDir[DIR_UP])
+						if (scrollDir[DIR_UP] || salvageScrollDir[DIR_UP])
 						{
 							offset.y -= TheGlobalData->m_verticalScrollSpeedFactor * fpsRatio * SCROLL_AMT * TheGlobalData->m_keyboardScrollFactor;
 						}
-						if (scrollDir[DIR_DOWN])
+						if (scrollDir[DIR_DOWN] || salvageScrollDir[DIR_DOWN])
 						{
 							offset.y += TheGlobalData->m_verticalScrollSpeedFactor * fpsRatio * SCROLL_AMT * TheGlobalData->m_keyboardScrollFactor;
 						}
-						if (scrollDir[DIR_LEFT])
+						if (scrollDir[DIR_LEFT] || salvageScrollDir[DIR_LEFT])
 						{
 							offset.x -= TheGlobalData->m_horizontalScrollSpeedFactor * fpsRatio * SCROLL_AMT * TheGlobalData->m_keyboardScrollFactor;
 						}
-						if (scrollDir[DIR_RIGHT])
+						if (scrollDir[DIR_RIGHT] || salvageScrollDir[DIR_RIGHT])
 						{
 							offset.x += TheGlobalData->m_horizontalScrollSpeedFactor * fpsRatio * SCROLL_AMT * TheGlobalData->m_keyboardScrollFactor;
 						}
@@ -771,6 +831,7 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 
 void LookAtTranslator::resetModes()
 {
+	for(Int i=0;i<4;++i)salvageScrollDir[i]=false;
 	m_isScrolling = FALSE;
 	m_isRotating = FALSE;
 	m_isPitching = FALSE;

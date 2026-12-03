@@ -27,7 +27,7 @@ try {
  Assert-Ready
  $form=New-Object Windows.Forms.Form
  $form.Text='Operation: Salvage - Playtest'
- $form.ClientSize=New-Object Drawing.Size(480,285)
+ $form.ClientSize=New-Object Drawing.Size(480,320)
  $form.StartPosition='CenterScreen'
  $form.FormBorderStyle='FixedDialog'
  $form.MaximizeBox=$false
@@ -51,16 +51,22 @@ try {
  $form.Controls.Add($description)
  $list.Add_SelectedIndexChanged({if($list.SelectedIndex -ge 0){$description.Text=$maps[$list.SelectedIndex].Description+' | Solo preview'}})
  $list.SelectedIndex=2
+ $observe=New-Object Windows.Forms.CheckBox
+ $observe.Text='Reveal map and record enemy AI (solo testing)'
+ $observe.Location=New-Object Drawing.Point(20,215)
+ $observe.Size=New-Object Drawing.Size(440,28)
+ $observe.Checked=$true
+ $form.Controls.Add($observe)
  $play=New-Object Windows.Forms.Button
  $play.Text='Play'
  $play.Size=New-Object Drawing.Size(108,36)
- $play.Location=New-Object Drawing.Point(232,228)
+ $play.Location=New-Object Drawing.Point(232,265)
  $play.DialogResult=[Windows.Forms.DialogResult]::OK
  $form.Controls.Add($play)
  $cancel=New-Object Windows.Forms.Button
  $cancel.Text='Cancel'
  $cancel.Size=New-Object Drawing.Size(108,36)
- $cancel.Location=New-Object Drawing.Point(352,228)
+ $cancel.Location=New-Object Drawing.Point(352,265)
  $cancel.DialogResult=[Windows.Forms.DialogResult]::Cancel
  $form.Controls.Add($cancel)
  $form.AcceptButton=$play
@@ -73,6 +79,7 @@ try {
  }
  if($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return}
  $selected=$maps[$list.SelectedIndex].Id
+ $observeAI=$observe.Checked
  $form.Dispose()
  if(Get-Process 'generalszh-salvage-playtest-*' -ErrorAction SilentlyContinue){
   throw 'Please close the current Salvage playtest before starting another.'
@@ -83,7 +90,7 @@ try {
  if($SourceOptions -and !(Test-Path -LiteralPath $options) -and (Test-Path -LiteralPath $SourceOptions)){
   Copy-Item -LiteralPath $SourceOptions -Destination $options
  }
- & $launcher -Binary $Binary -Runtime $Runtime -Profile $profile -Map $selected | Out-Null
+ & $launcher -Binary $Binary -Runtime $Runtime -Profile $profile -Map $selected -ObserveAI:$observeAI | Out-Null
 } catch {
  if($Check){throw}
  [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Operation: Salvage - launch error',[Windows.Forms.MessageBoxButtons]::OK,[Windows.Forms.MessageBoxIcon]::Error)
