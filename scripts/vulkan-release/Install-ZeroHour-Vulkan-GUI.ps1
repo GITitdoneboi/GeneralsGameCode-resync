@@ -126,7 +126,7 @@ $timer.Add_Tick({
     $errors=@(Get-Content -LiteralPath $script:err -Tail 8 -ErrorAction SilentlyContinue)
     $log.Text=($lines+$errors) -join [Environment]::NewLine;$log.SelectionStart=$log.TextLength;$log.ScrollToCaret()
     if(!$script:worker.HasExited){return}
-    $timer.Stop();$code=$script:worker.ExitCode;$script:worker.Dispose();$script:worker=$null
+    $timer.Stop();$script:worker.WaitForExit();$code=$script:worker.ExitCode;if($null -eq $code){$code=999};$script:worker.Dispose();$script:worker=$null
     $bar.Style='Continuous';$bar.Value=if($code -eq 0){100}else{0}
     $close.Enabled=$true
     if($code -eq 0){
@@ -159,6 +159,7 @@ $install.Add_Click({
         foreach($c in $allInputs){$c.Enabled=$false};$close.Enabled=$false
         $state.ForeColor=$ink;$state.Text='Verifying package and installing...';$bar.Style='Marquee';$bar.MarqueeAnimationSpeed=20;$log.Text='Starting verified installer...'
         $script:worker=Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $script:logs -RedirectStandardError $script:err -PassThru
+        $null=$script:worker.Handle
         $timer.Start()
     }catch{
         $state.Text=$_.Exception.Message;$state.ForeColor=Color '#FDA4AF'
