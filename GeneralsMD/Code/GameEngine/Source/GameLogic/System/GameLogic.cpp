@@ -3968,20 +3968,27 @@ extern __int64 Total_Load_3D_Assets;
 // ------------------------------------------------------------------------------------------------
 /** Update all objects in the world by invoking their update() methods. */
 // ------------------------------------------------------------------------------------------------
+bool operationSalvageCaptureTarget(const Object *target)
+{
+	return target && operationSalvageOpeningEnabled() && ThePlayerList &&
+		target->getControllingPlayer() == ThePlayerList->getNeutralPlayer() &&
+		!target->isEffectivelyDead() && !target->isDestroyed() && !target->isContained() &&
+		!target->isKindOf(KINDOF_STRUCTURE) &&
+		(target->isKindOf(KINDOF_VEHICLE) || target->isKindOf(KINDOF_DOZER)) &&
+		(std::strncmp(target->getName().str(), "salvage_capture_", 16) == 0 ||
+			target->isDisabledByType(DISABLED_UNMANNED));
+}
+
 static void operationSalvageCaptureTick()
 {
 	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
 		return;
 
-	const Player *neutral = ThePlayerList->getNeutralPlayer();
 	const Real captureRadiusSquared = 40.0f * 40.0f;
 	for (Object *target = TheGameLogic->getFirstObject(); target; target = target->getNextObject())
 	{
-		// Only explicitly marked abandoned equipment may be reclaimed.
-		if (target->getControllingPlayer() != neutral || target->isEffectivelyDead() ||
-			target->isDestroyed() || target->isContained() ||
-			!(target->isKindOf(KINDOF_VEHICLE) || target->isKindOf(KINDOF_DOZER)) ||
-			std::strncmp(target->getName().str(), "salvage_capture_", 16) != 0)
+		// Authored abandoned equipment and vehicles whose crews have been removed.
+		if (!operationSalvageCaptureTarget(target))
 			continue;
 
 		Object *best = nullptr;
@@ -4026,8 +4033,90 @@ static void operationSalvageCaptureTick()
 			if (!contested)
 			{
 				target->setTeam(commander->getDefaultTeam());
+				if (target->isDisabledByType(DISABLED_UNMANNED))
+					target->clearDisabled(DISABLED_UNMANNED);
+				target->setCaptured(true);
 				commander->getDefaultTeam()->setActive();
 			}
+		}
+	}
+}
+
+static void operationSalvageScoutTick()
+{
+	if (!operationSalvageOpeningEnabled() || !TheTerrainLogic || TheGameLogic->getFrame() % 30 != 0)
+		return;
+
+	// Patrol schedule depends only on the synchronized frame and map waypoints;
+	// no unsaved static state or local wall clock.
+	const Int route[] = {1, 2, 1, 0};
+	const Int leg = route[(TheGameLogic->getFrame() / 330) % 4];
+	for (Object *scout = TheGameLogic->getFirstObject(); scout; scout = scout->getNextObject())
+	{
+		const char *name = scout->getName().str();
+		if (scout->isEffectivelyDead() || scout->isDestroyed() || scout->isContained() ||
+		    std::strncmp(name, "salvage_scout_", 14) != 0)
+			continue;
+		Player *enemy = scout->getControllingPlayer();
+		AIUpdateInterface *ai = scout->getAI();
+		if (!enemy || enemy->getPlayerType() != PLAYER_COMPUTER || !ai || scout->isDisabledByType(DISABLED_UNMANNED))
+			continue;
+
+		Object *seen = nullptr;
+		const Coord3D *position = scout->getPosition();
+		Real distance = scout->getVisionRange() * scout->getVisionRange();
+		for (Object *target = TheGameLogic->getFirstObject(); target; target = target->getNextObject())
+		{
+			if (!operationSalvageParticipant(target->getControllingPlayer()) || target->isEffectivelyDead() ||
+				target->isDestroyed() || target->isContained() ||
+				!(target->isKindOf(KINDOF_STRUCTURE) || target->isKindOf(KINDOF_INFANTRY) || target->isKindOf(KINDOF_VEHICLE)) ||
+				enemy->getRelationship(target->getTeam()) != ENEMIES ||
+				target->getShroudedStatus(enemy->getPlayerIndex()) != OBJECTSHROUD_CLEAR ||
+				(target->testStatus(OBJECT_STATUS_STEALTHED) && !target->testStatus(OBJECT_STATUS_DETECTED)))
+				continue;
+			const Real dx = target->getPosition()->x - position->x;
+			const Real dy = target->getPosition()->y - position->y;
+			const Real d = dx*dx + dy*dy;
+			if (d < distance || (d == distance && seen && target->getID() < seen->getID()))
+			{
+				distance = d;
+				seen = target;
+			}
+		}
+		if (seen)
+		{
+			// Only a surviving scout with a real sighting can call nearby reserves.
+			const Coord3D *report = seen->getPosition();
+			for (Object *guard = TheGameLogic->getFirstObject(); guard; guard = guard->getNextObject())
+			{
+				if (guard->getControllingPlayer() != enemy || guard->isEffectivelyDead() ||
+					guard->isDestroyed() || guard->isContained() ||
+					std::strncmp(guard->getName().str(), "salvage_guard_", 14) != 0)
+					continue;
+				AIUpdateInterface *guardAI = guard->getAI();
+				const Real dx = guard->getPosition()->x - report->x;
+				const Real dy = guard->getPosition()->y - report->y;
+				if (guardAI && guardAI->isIdle() && dx*dx + dy*dy < 700.0f*700.0f)
+					guardAI->aiAttackMoveToPosition(report, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
+			}
+			if (ai->isIdle())
+				ai->aiAttackMoveToPosition(report, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
+			continue;
+		}
+		if (!ai->isIdle())
+			continue;
+		const char *lane = std::strncmp(name + 14, "west_", 5) == 0 ? "west" :
+			std::strncmp(name + 14, "east_", 5) == 0 ? "east" : "road";
+		AsciiString waypointName;
+		waypointName.format("salvage_scout_%s_%d", lane, leg);
+		Waypoint *waypoint = TheTerrainLogic->getWaypointByName(waypointName);
+		if (waypoint)
+		{
+			const Coord3D *destination = waypoint->getLocation();
+			const Real dx = destination->x - position->x;
+			const Real dy = destination->y - position->y;
+			if (dx*dx + dy*dy > 25.0f*25.0f)
+				ai->aiMoveToPosition(destination, CMD_FROM_SCRIPT);
 		}
 	}
 }
@@ -4096,6 +4185,7 @@ void GameLogic::update()
 		return;
 
 	operationSalvageCaptureTick();
+	operationSalvageScoutTick();
 
 	// Note - TerrainLogic update needs to happen after ScriptEngine update, but before object updates.  jba.
 	// This way changes in bridges are noted in the script engine before being cleared in TerrainLogic->update

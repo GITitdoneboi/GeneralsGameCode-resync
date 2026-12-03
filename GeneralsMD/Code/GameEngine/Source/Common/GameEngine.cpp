@@ -3431,6 +3431,7 @@ static void privateSalvageOpeningProof()
     {
         static const char *const names[]={"AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","GLAInfantryJarmenKell"};
         int count[3]={}, heroes[3]={};
+        Object *personalHero[3]={};
         Object *hostHero=nullptr,*builder=nullptr;
         for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
         {
@@ -3441,7 +3442,7 @@ static void privateSalvageOpeningProof()
                 const int slot=ThePlayerList->getSlotIndex(owner->getPlayerIndex());
                 if(o->isKindOf(KINDOF_STRUCTURE)||o->isKindOf(KINDOF_INFANTRY)||o->isKindOf(KINDOF_VEHICLE)||o->isKindOf(KINDOF_DOZER))++count[slot];
                 if(o->isKindOf(KINDOF_HERO) && o->getTemplate()->getName().compareNoCase(names[slot])==0)
-                {++heroes[slot];if(slot==0)hostHero=o;}
+                {++heroes[slot];personalHero[slot]=o;if(slot==0)hostHero=o;}
             }
             if(o->getName().compareNoCase(GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0) ? "salvage_capture_west_dozer" : "salvage_capture_proof")==0)builder=o;
         }
@@ -3452,6 +3453,21 @@ static void privateSalvageOpeningProof()
             valid?"PASS":"FAIL",count[0],count[1],count[2],heroes[0],heroes[1],heroes[2]);
         checkpointTrace(line);
         if(!valid){step=4;return;}
+        bool exclusive=true;
+        for(int owner=0;owner<3;++owner)
+            for(int contender=0;contender<3;++contender)
+            {
+                const Player *p=ThePlayerList->getPlayerFromSlotIndex(contender);
+                exclusive=exclusive && !operationSalvageIsSharedUnit(personalHero[owner]) &&
+                    operationSalvageCanSelect(personalHero[owner],p)==(owner==contender) &&
+                    operationSalvageCanIssue(personalHero[owner],p)==(owner==contender);
+            }
+        checkpointTrace(exclusive?"SALVAGE_OPENING_PERSONAL_HEROES_PASS":"SALVAGE_OPENING_PERSONAL_HEROES_FAIL");
+        if(localSlot==1 || localSlot==2)
+        {
+            auto *m=TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+            m->appendBooleanArgument(TRUE);m->appendObjectIDArgument(hostHero->getID());
+        }
         builderID=builder->getID();
         if(localSlot==0)
         {
@@ -3465,6 +3481,15 @@ static void privateSalvageOpeningProof()
     else if(step==1 && frame>=225)
     {
         Object *builder=TheGameLogic->findObjectByID(builderID);
+        bool blocked=true;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()))
+                for(int i=0;i<3;++i)
+                {
+                    const Player *p=ThePlayerList->getPlayerFromSlotIndex(i);
+                    if(p!=o->getControllingPlayer() && p->operationSalvageHasSelected(o))blocked=false;
+                }
+        checkpointTrace(blocked?"SALVAGE_OPENING_FOREIGN_SELECTION_PASS":"SALVAGE_OPENING_FOREIGN_SELECTION_FAIL");
         bool captured=builder && builder->getControllingPlayer()==ThePlayerList->getPlayerFromSlotIndex(0)
             && operationSalvageIsSharedUnit(builder);
         checkpointTrace(captured?"SALVAGE_OPENING_CAPTURE_PASS":"SALVAGE_OPENING_CAPTURE_FAIL");

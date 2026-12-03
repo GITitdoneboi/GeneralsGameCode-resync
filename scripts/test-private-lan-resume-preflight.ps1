@@ -264,7 +264,7 @@ public static class ResumePickerNativeWindows {
       if($trace -notmatch ("SALVAGE_ECONOMY_"+$phase+"_PASS")){throw "Missing salvage economy phase $phase on peer $i : $run"}
      }
      if($ExerciseSalvageOpening){
-      foreach($phase in 'HEROES','CAPTURE','SHARED'){
+      foreach($phase in 'HEROES','PERSONAL_HEROES','FOREIGN_SELECTION','CAPTURE','SHARED'){
        if($trace -notmatch ("SALVAGE_OPENING_"+$phase+"_PASS")){throw "Missing opening phase $phase on peer $i : $run"}
       }
      }else{
@@ -274,7 +274,7 @@ public static class ResumePickerNativeWindows {
      }
     }
     Write-Host 'SALVAGE_ECONOMY_PASS peers=3 phases=6'
-    if($ExerciseSalvageOpening){Write-Host 'SALVAGE_OPENING_PASS peers=3 phases=3'}
+    if($ExerciseSalvageOpening){Write-Host 'SALVAGE_OPENING_PASS peers=3 phases=5'}
     else{Write-Host 'SALVAGE_CONTROL_PASS peers=3 phases=6'}
    }
    if($Mode -eq 'LiveRebase'){

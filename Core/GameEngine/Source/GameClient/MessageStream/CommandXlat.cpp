@@ -269,6 +269,26 @@ static Bool isSystemMessage( const GameMessage *msg );
 
 enum{ DROPPED_MAX_PARTICLE_COUNT = 1000};
 
+#if RTS_ZEROHOUR
+extern bool operationSalvageCaptureTarget(const Object *target);
+static bool canSelectionReclaimVehicle(const Object *target)
+{
+	const Player *local = ThePlayerList->getLocalPlayer();
+	if (!operationSalvageCaptureTarget(target) || !operationSalvageParticipant(local) ||
+		target->getShroudedStatus(local->getPlayerIndex()) != OBJECTSHROUD_CLEAR)
+		return false;
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	for (DrawableListCIt it = selected->begin(); it != selected->end(); ++it)
+	{
+		const Object *hero = *it ? (*it)->getObject() : nullptr;
+		if (hero && hero->isKindOf(KINDOF_HERO) && hero->getControllingPlayer() == local &&
+			!hero->isEffectivelyDead() && !hero->isDestroyed() && !hero->isContained())
+			return true;
+	}
+	return false;
+}
+#endif
+
 static Bool canSelectionSalvage( const Object *targetObj)
 {
 	if (!targetObj) {
@@ -2427,6 +2447,25 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 	{
 		return handleSpecialPowerOverrideDestinationCommand( pos, type );
 	}
+#if RTS_ZEROHOUR
+	else if (draw && !TheInGameUI->isInForceAttackMode() && canSelectionReclaimVehicle(obj))
+	{
+		// Use the established synchronized move message. The simulation itself
+		// decides whether the hero is close enough and the salvage uncontested.
+		if (type == DO_HINT)
+		{
+			GameMessage *hint = TheMessageStream->appendMessage(GameMessage::MSG_CAPTUREBUILDING_HINT);
+			hint->appendObjectIDArgument(obj->getID());
+			return GameMessage::MSG_CAPTUREBUILDING_HINT;
+		}
+		if (type == DO_COMMAND)
+		{
+			GameMessage *move = TheMessageStream->appendMessage(GameMessage::MSG_DO_MOVETO);
+			move->appendLocationArgument(*obj->getPosition());
+		}
+		return GameMessage::MSG_DO_MOVETO;
+	}
+#endif
 	else if( draw && !TheInGameUI->isInForceAttackMode() &&
 					 TheInGameUI->canSelectedObjectsDoAction( InGameUI::ACTIONTYPE_RESUME_CONSTRUCTION, obj, InGameUI::SELECTION_ANY ) )
 	{

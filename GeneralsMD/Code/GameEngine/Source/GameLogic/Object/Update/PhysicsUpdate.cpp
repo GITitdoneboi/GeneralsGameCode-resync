@@ -1205,6 +1205,11 @@ void PhysicsBehavior::onCollide( Object *other, const Coord3D *loc, const Coord3
 		{
 			//This is in fact the case, and we are doing it here because it applies to all infantry in any unmanned vehicle.
 			//This could be done via a special/new module, but doing it here doesn't require a new module update to every infantry.
+			// Salvage heroes reclaim equipment without being consumed as drivers.
+			// The capture tick performs the actual ownership change when safe.
+			if (operationSalvageOpeningEnabled() && obj->isKindOf(KINDOF_HERO) &&
+				operationSalvageParticipant(obj->getControllingPlayer()))
+				return;
 			other->clearDisabled( DISABLED_UNMANNED );
 
 			//We need to be able to test whether an object on a team has been captured, so set here that this object
