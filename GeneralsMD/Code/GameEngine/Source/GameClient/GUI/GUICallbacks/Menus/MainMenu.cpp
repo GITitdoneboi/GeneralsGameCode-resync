@@ -89,6 +89,13 @@ enum
 	DROPDOWN_COUNT
 };
 
+extern bool privateLanMenuReconnectAvailable();
+extern bool privateLanMenuReconnectStart();
+extern int privateLanMenuReconnectStatus();
+extern void privateLanMenuReconnectUi(int);
+extern bool privateLanMenuReconnectFixtureClick();
+static GameWindow *buttonPrivateReconnect=nullptr;
+static int privateReconnectUiPhase=-100;
 static Bool raiseMessageBoxes = TRUE;
 static Bool campaignSelected = FALSE;
 #if defined(RTS_DEBUG) || defined RTS_PROFILE_LEGACY
@@ -528,7 +535,31 @@ void MainMenuInit( WindowLayout *layout, void *userData )
 	initialHide();
 
 	showSelectiveButtons(SHOW_NONE);
-	// Set up the version number
+    buttonPrivateReconnect=nullptr;privateReconnectUiPhase=-100;
+    if(buttonNetwork && parentMainMenu){
+        const NameKeyType reconnectID=TheNameKeyGenerator->nameToKey("MainMenu.wnd:PrivateReconnect");
+        GameWindow *existing=TheWindowManager->winGetWindowFromId(parentMainMenu,reconnectID);
+        const bool available=privateLanMenuReconnectAvailable();
+        if(existing)existing->winHide(!available);
+        if(available){
+            buttonPrivateReconnect=existing;
+            if(!buttonPrivateReconnect){
+                Int w=0,h=0,bw=0,bh=0;
+                parentMainMenu->winGetSize(&w,&h);buttonNetwork->winGetSize(&bw,&bh);
+                const Int width=max(bw,w*35/100),height=max(bh,h/18);
+                buttonPrivateReconnect=TheWindowManager->gogoGadgetPushButton(parentMainMenu,
+                    WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,w-width-w/32,h/24,width,height,
+                    buttonNetwork->winGetInstanceData(),buttonNetwork->winGetFont(),FALSE);
+            }
+            if(buttonPrivateReconnect){
+                buttonPrivateReconnect->winSetWindowId(reconnectID);
+                buttonPrivateReconnect->winSetOwner(parentMainMenu);
+                buttonPrivateReconnect->winSetText(UnicodeString(L"Reconnect to Match"));
+                buttonPrivateReconnect->winSetTooltip(UnicodeString(L"Reconnect to your most recent authenticated private LAN match."));
+            }
+        }
+    }
+    // Set up the version number
 #if defined(RTS_DEBUG) || defined RTS_PROFILE_LEGACY
 	WinInstanceData instData;
 #ifdef TEST_COMPRESSION
@@ -645,6 +676,7 @@ void MainMenuInit( WindowLayout *layout, void *userData )
 //-------------------------------------------------------------------------------------------------
 void MainMenuShutdown( WindowLayout *layout, void *userData )
 {
+    buttonPrivateReconnect=nullptr;
 	if (!startGame)
 		isShuttingDown = TRUE;
 
@@ -785,6 +817,32 @@ void ResolutionDialogUpdate()
 void DownloadMenuUpdate( WindowLayout *layout, void *userData );
 void MainMenuUpdate( WindowLayout *layout, void *userData )
 {
+    if(buttonPrivateReconnect){
+        const int status=privateLanMenuReconnectStatus();
+        if(status!=privateReconnectUiPhase){
+            privateReconnectUiPhase=status;
+            const wchar_t *label=L"Reconnect to Match";
+            switch(status){
+            case 1:label=L"Connecting to host...";break;
+            case 2:label=L"Authenticating...";break;
+            case 3:label=L"Waiting for host...";break;
+            case 4:label=L"Receiving match...";break;
+            case 5:case 6:label=L"Restoring match...";break;
+            case -1:label=L"Ticket or rules invalid - retry";break;
+            case -2:label=L"Host unavailable - retry";break;
+            case -3:label=L"Host rejected or timed out - retry";break;
+            case -4:label=L"Snapshot invalid - retry";break;
+            case -5:label=L"Storage/transfer error - retry";break;
+            case -6:label=L"Restore failed - retry";break;
+            }
+            buttonPrivateReconnect->winSetText(UnicodeString(label));
+            buttonPrivateReconnect->winEnable(status<=0);
+            privateLanMenuReconnectUi(status);
+        }
+        if(!justEntered && status<=0 && privateLanMenuReconnectFixtureClick()){
+            TheWindowManager->winSendSystemMsg(parentMainMenu,GBM_SELECTED,(WindowMsgData)buttonPrivateReconnect,buttonPrivateReconnect->winGetWindowId());
+        }
+    }
 	if( TheGameLogic->isInGame() && !TheGameLogic->isInShellGame() )
 	{
 		return;
@@ -1253,8 +1311,13 @@ WindowMsgHandledType MainMenuSystem( GameWindow *window, UnsignedInt msg,
 			GameWindow *control = (GameWindow *)mData1;
 			Int controlID = control->winGetWindowId();
 
-			if(buttonPushed)
-				break;
+            if(control==buttonPrivateReconnect){
+                if(!buttonPushed && privateLanMenuReconnectStatus()<=0)privateLanMenuReconnectStart();
+                break;
+            }
+            if(buttonPrivateReconnect && privateLanMenuReconnectStatus()>0)break;
+            if(buttonPushed)
+                break;
 #if defined(RTS_DEBUG) || defined RTS_PROFILE_LEGACY
 			if( control == buttonCampaign )
 			{

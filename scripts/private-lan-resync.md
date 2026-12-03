@@ -691,3 +691,47 @@ the current listener explicitly rejected the stale generation. It took
 no snapshot until valid proof. Exit code 0, REPEATED_CRASH_REJOIN_PASS
 rounds=2. Reproduce with -Players 8 -RejoinRounds 2 -AlternateRejoinSlot
 and the three automatic/release/movement switches above.
+
+### Main-menu reconnect prototype
+
+The experimental automatic-rejoin mode exposes a native Reconnect to Match
+button on the main menu when a valid protected guest ticket is present.
+It discovers the newest valid local ticket, verifies the executable,
+receipt, identity, original lobby and effective rules, and derives the
+reconnect endpoint from the ticket. No command-line match ID or port is
+required. Host authentication, epoch receipt and snapshot transfer happen
+on a worker thread; only the engine thread publishes the verified plan
+and queues the detached load. The native button reports progress and
+retryable failures, and suppresses duplicate actions while pending.
+The command-line proof path still uses the same transfer implementation.
+Menu status/callback diagnostics are in private-rejoin-menu.txt.
+This remains isolated behind the test userdata and automatic-rejoin
+switches; it is not a production release or cross-PC validation.
+
+20261203-143056-RejoinProof-40ec1758: three graphical Windows/Vulkan peers.
+Actual main-menu selection callback (fixture-dispatched GBM_SELECTED,
+not a physical mouse click) discovered tickets without externally supplied
+match, load or port variables. Slot 2 rejoined frame 488 (PID 19736);
+slot 1 rejoined frame 898 (PID 16288). Host PID 13092 remained unchanged.
+Each epoch released at the same verified state, with 301/301 identical
+continuation samples, tagged CRC messages and unit movement (73 and 52
+distinct state signatures), and all watchers re-armed. Invalid proof,
+stale generation and active-duplicate attempts were rejected.
+After closing the isolated host, a copied current guest profile retried
+twice via the menu: both attempts showed host unavailable, the process
+remained alive, and no gameplay bootstrap was queued. Exit code 0.
+
+Reproduce using -Mode RejoinProof -Players 3 -ExerciseRejoinRelease
+-ExerciseRejoinMove -ExerciseAutoRejoin -ExerciseRejoinMenu
+-RejoinRounds 2 -AlternateRejoinSlot.
+
+Eight-player menu-driven repeat: 20261203-143347-RejoinProof-8a9fa558.
+Final build after gadget reuse guard. Original host PID 20396; slot 7
+rejoined frame 534 (PID 23384), slot 6 frame 944 (PID 18460).
+Both menu callbacks discovered tickets without match/load/port variables.
+All eight peers produced identical 301-frame traces after each release,
+verified movement (54 and 111 distinct state signatures), tagged CRC
+messages, and all seven watchers re-armed. Active duplicates, stale
+generation and wrong proof rejected. Two unavailable-host retry attempts
+also passed, with the game process alive and no load. Exit code 0.
+Reproduce with the preceding menu fixture command and -Players 8.

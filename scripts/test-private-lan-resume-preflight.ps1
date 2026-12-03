@@ -12,9 +12,10 @@ param(
  [ValidateRange(1,4)][int]$RejoinRounds=1,
  [switch]$AlternateRejoinSlot,
  [switch]$NativePicker,
- [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove, [switch]$ExerciseAutoRejoin
+ [switch]$ExerciseMove, [switch]$ExerciseRejoinRelease, [switch]$ExerciseRejoinMove, [switch]$ExerciseAutoRejoin, [switch]$ExerciseRejoinMenu
 )
 $ErrorActionPreference='Stop'
+if($ExerciseRejoinMenu -and !$ExerciseAutoRejoin){throw 'Menu requires automatic release verification'}
 if($ExerciseAutoRejoin -and !$ExerciseRejoinRelease){throw 'Automatic rejoin requires release verification'};if($ExerciseRejoinMove -and !$ExerciseRejoinRelease){throw 'Movement requires release fixture'};if($ExerciseRejoinRelease -and $Mode -ne 'RejoinProof'){throw 'Release fixture requires RejoinProof'}
 if($Players+$AIPlayers -gt 8){throw 'Maximum eight total armies'}
 if($RejoinDelaySeconds -and !$ExerciseAutoRejoin){throw 'Late reconnect delay requires automatic mode'}
@@ -34,7 +35,7 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
+$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_AUTOSAVE_TRACE_FRAME','GENERALS_RESYNC_TEST_LOBBY_AI_PLAYERS','GENERALS_RESYNC_TEST_NATIVE_PICKER','GENERALS_RESYNC_TEST_REJOIN_HOST','GENERALS_RESYNC_TEST_REJOIN_MATCH','GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK','GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF','GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION','GENERALS_RESYNC_TEST_REJOIN_LOAD','GENERALS_RESYNC_TEST_REJOIN_CONTROL','GENERALS_RESYNC_TEST_REJOIN_EPOCH_KEY','GENERALS_RESYNC_TEST_REJOIN_MOVE','GENERALS_RESYNC_TEST_REJOIN_AUTO','GENERALS_RESYNC_TEST_LIVE_REBASE_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_PICK_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CHECKPOINT','GENERALS_RESYNC_TEST_TRANSFER_CORRUPT','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
@@ -345,7 +346,22 @@ public static class ResumePickerNativeWindows {
      $env:GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF=if($attempt -eq 'wrong'){'1'}else{$null}
      $env:GENERALS_RESYNC_TEST_REJOIN_STALE_GENERATION=if($attempt -eq 'stale'){'1'}else{$null}
      $env:GENERALS_RESYNC_TEST_REJOIN_LOAD=if(!$wrong){'1'}else{$null}
+     $menuAttempt=$ExerciseRejoinMenu -and !$wrong
+     if($menuAttempt){
+      $menuLog="$run\slot$last\private-rejoin-menu.txt"
+      if(Test-Path $menuLog){Move-Item $menuLog "$run\slot$last\private-rejoin-menu-before-epoch$round.txt"}
+      $savedBase=$env:GENERALS_RESYNC_PRIVATE_PORT
+      $env:GENERALS_RESYNC_PRIVATE_PORT=$null
+      $env:GENERALS_RESYNC_TEST_REJOIN_MATCH=$null
+      $env:GENERALS_RESYNC_TEST_REJOIN_LOAD=$null
+      $env:GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK='1'
+     }
      $replacement=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
+     if($menuAttempt){
+      $env:GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK=$null
+      $env:GENERALS_RESYNC_TEST_REJOIN_MATCH=$matchId
+      $env:GENERALS_RESYNC_PRIVATE_PORT=$savedBase
+     }
      $procs+=$replacement
      $timer=[Diagnostics.Stopwatch]::StartNew()
      while(!(Test-Path $resultFile)){
@@ -369,6 +385,14 @@ public static class ResumePickerNativeWindows {
       $loaded=Get-Content $loadLog -Raw
       if($loaded -notmatch "REJOIN_LOAD_PASS verified=1 load=0 state=1 network=1 held=1 slot=$last frame=(\d+)"){throw "Detached load failed: $loaded"}
       Write-Host "DETACHED_REJOIN_LOAD_PASS $($loaded.Trim())"
+      if($menuAttempt){
+       $menuEvidence=Get-Content $menuLog -Raw
+       if($menuEvidence -notmatch "REJOIN_MENU_TICKET_DISCOVERED slot=$last" -or
+          $menuEvidence -notmatch 'REJOIN_MENU_UI phase=0' -or
+          $menuEvidence -notmatch 'REJOIN_MENU_BUTTON_CLICKED' -or
+          $menuEvidence -notmatch "REJOIN_MENU_BOOTSTRAP_QUEUED slot=$last"){throw "Menu discovery/callback evidence missing: $menuEvidence"}
+       Write-Host "REJOIN_MENU_CALLBACK_PASS slot=$last match_env=False load_env=False port_env=False"
+      }
       if($ExerciseRejoinRelease){
        if($loaded -notmatch 'frame=(\d+) crc=([A-F0-9]{8}) rng=([A-F0-9]{8}) counter=(\d+)'){throw 'Missing verified state'}
        $releaseFrame=[int]$Matches[1];$crc=$Matches[2];$rng=$Matches[3];$counter=[int]$Matches[4]
@@ -461,6 +485,27 @@ public static class ResumePickerNativeWindows {
     }
     }
     if($RejoinRounds -gt 1){Write-Host "REPEATED_CRASH_REJOIN_PASS rounds=$RejoinRounds original_host_pid=$hostPid alternating_slots=$AlternateRejoinSlot"}
+    if($ExerciseRejoinMenu){
+     # Copy the most recent protected ticket, then close only the isolated match.
+     $offlineDir="$run\unavailable-menu";New-Item -ItemType Directory $offlineDir|Out-Null
+     Copy-Item "$run\slot$last\PrivateResume" "$offlineDir\PrivateResume" -Recurse
+     Copy-Item "$run\slot$last\Options.ini" "$offlineDir\Options.ini"
+     foreach($p in $live){if(!$p.HasExited){Stop-Process -Id $p.Id -Force;$p.WaitForExit(15000)|Out-Null}}
+     $env:GENERALS_RESYNC_TEST_USERDATA=$offlineDir
+     $env:GENERALS_RESYNC_TEST_REJOIN_MATCH=$null
+     $env:GENERALS_RESYNC_TEST_REJOIN_LOAD=$null
+     $env:GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK='retry'
+     $env:GENERALS_RESYNC_PRIVATE_PORT=$null
+     $offline=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
+     $procs+=$offline;$timer=[Diagnostics.Stopwatch]::StartNew();$offlineLog="$offlineDir\private-rejoin-menu.txt"
+     do{
+      if($offline.HasExited -or $timer.Elapsed.TotalSeconds -gt 40){throw 'Unavailable-host retry timed out'}
+      $evidence=if(Test-Path $offlineLog){Get-Content $offlineLog -Raw}else{''}
+      Start-Sleep -Milliseconds 200
+     }until(@([regex]::Matches($evidence,'REJOIN_MENU_FAILED phase=-2')).Count -ge 2 -and @([regex]::Matches($evidence,'REJOIN_MENU_UI phase=-2')).Count -ge 2)
+     if((Test-Path "$offlineDir\private-rejoin-load.txt") -or $evidence -match 'REJOIN_MENU_BOOTSTRAP_QUEUED' -or $offline.HasExited){throw 'Offline reconnect incorrectly entered gameplay'}
+     Write-Host "REJOIN_MENU_UNAVAILABLE_RETRY_PASS attempts=2 process_alive=True no_gameplay_load=True"
+    }
    }
    if($Mode -eq 'ExportCrash'){
     $saveHash=(Get-FileHash $file).Hash;$metaHash=(Get-FileHash $sidecar.FullName).Hash

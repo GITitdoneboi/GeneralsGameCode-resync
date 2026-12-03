@@ -3197,9 +3197,9 @@ struct PrivateReconnectBootstrapState {
 };
 static PrivateReconnectBootstrapState privateReconnectBootstrap;
 bool privateLanBeginReconnectBootstrap(const char *options,unsigned localIP,unsigned newPort,unsigned slot,int seed,
-    const std::string &path,const unsigned state[6],const unsigned char digest[32]){
+    const std::string &path,const unsigned state[6],const unsigned char digest[32],bool menuRequest){
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
-        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0) || TheLAN || TheNetwork ||
+        !GetEnvironmentVariableA(menuRequest?"GENERALS_RESYNC_TEST_REJOIN_AUTO":"GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0) || TheLAN || TheNetwork ||
         !slot || slot>=MAX_SLOTS || newPort<1024 || newPort>=65535 || privateReconnectBootstrap.pending)return false;
     class ReconnectBootstrapLAN : public LANAPI {
     public:
@@ -4712,7 +4712,8 @@ static void privateGuiRecoveryObserver()
 
 static void runPrivateLanGuiSmoke()
 {
-    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MATCH",nullptr,0))return;
+    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MATCH",nullptr,0) ||
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK",nullptr,0))return;
     const bool compatTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_COMPAT_LOBBY",nullptr,0)!=0;
     const bool guiPlay=privateGuiLiveTrial();
     const bool cameraOptionsTest=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CAMERA_OPTIONS",nullptr,0)!=0;
@@ -5013,6 +5014,8 @@ void GameEngine::update()
 			TheGameClient->UPDATE();
 			extern bool privateLanTestReconnectProof();
             privateLanTestReconnectProof(); // queue reconnect MSG_NEW_GAME before propagation
+            extern void privateLanMenuReconnectPoll();
+            privateLanMenuReconnectPoll();
             TheMessageStream->propagateMessages();
             runPrivateLanGuiSmoke();
             privateCompleteManualExport();

@@ -996,9 +996,9 @@ bool privateLanTestReconnectProof(){
     const std::string path=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-probe.txt";
     rejoinLog(path,authenticated?"REJOIN_SNAPSHOT_RECEIVED_NOT_JOINED":setupOK?"REJOIN_PROOF_REJECTED":valid?"REJOIN_SETUP_RULES_REJECTED":"REJOIN_TICKET_REJECTED",ticket.receipt.slot);
     if(authenticated && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0)){
-        extern bool privateLanBeginReconnectBootstrap(const char *,unsigned,unsigned,unsigned,int,const std::string &,const unsigned[6],const unsigned char[32]);
+        extern bool privateLanBeginReconnectBootstrap(const char *,unsigned,unsigned,unsigned,int,const std::string &,const unsigned[6],const unsigned char[32],bool);
         const unsigned state[6]={snap.frame,snap.crc,snap.rng,snap.counter,ticket.receipt.mask,snap.bytes};
-        if(ticket.port>=65535u || !privateLanBeginReconnectBootstrap(ticket.options,ticket.localIP,ticket.port+1,ticket.receipt.slot,ticket.seed,receivedPath,state,snap.sha.data())){
+        if(ticket.port>=65535u || !privateLanBeginReconnectBootstrap(ticket.options,ticket.localIP,ticket.port+1,ticket.receipt.slot,ticket.seed,receivedPath,state,snap.sha.data(),false)){
             const std::string loadLog=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-load.txt";
             rejoinLog(loadLog,"REJOIN_LOAD_BOOTSTRAP_FAILED",ticket.receipt.slot);
         }
@@ -1031,3 +1031,38 @@ bool privateLanAutoRejoinHold(){return autoRejoinHold();}
 bool privateLanAutoRejoinPrepareNext(){return autoRejoinPrepareNext();}
 void privateLanAutoRejoinComplete(){autoRejoinComplete(TheLAN?TheLAN->GetMyGame():nullptr);}
 void privateLanCancelAutoRejoin(){autoRejoinCancel();}
+bool privateLanMenuReconnectAvailable(){
+    if(autoRejoinMenuStatus()>0 && autoRejoinMenuStatus()<6)return false;
+    autoRejoinMenuRequest.reset();return autoRejoinMenuDiscover();
+}
+bool privateLanMenuReconnectStart(){return autoRejoinMenuStart();}
+int privateLanMenuReconnectStatus(){return autoRejoinMenuStatus();}
+void privateLanMenuReconnectUi(int phase){autoRejoinMenuLogPhase(autoRejoinMenuLog(),"REJOIN_MENU_UI",phase);}
+bool privateLanMenuReconnectFixtureClick(){
+    char mode[16]={};if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_MENU_CLICK",mode,sizeof(mode)))return false;
+    static int clicks=0;const int status=autoRejoinMenuStatus();
+    if((clicks==0 && status==0) || (clicks==1 && !strcmp(mode,"retry") && status<0)){++clicks;return true;}
+    return false;
+}
+void privateLanMenuReconnectPoll(){
+    auto request=autoRejoinMenuRequest;if(!request)return;
+    const int phase=request->phase.load();
+    if(phase!=request->lastLogged){
+        request->lastLogged=phase;
+        if(phase>0)autoRejoinMenuLogPhase(request->log,"REJOIN_MENU_PHASE",phase);
+    }
+    if(phase!=5)return;
+    const auto &ticket=request->ticket;const auto &snap=request->snapshot;
+    extern bool privateLanBeginReconnectBootstrap(const char *,unsigned,unsigned,unsigned,int,const std::string &,const unsigned[6],const unsigned char[32],bool);
+    const unsigned state[6]={snap.frame,snap.crc,snap.rng,snap.counter,ticket.receipt.mask,snap.bytes};
+    char base[16]={};snprintf(base,sizeof(base),"%u",ticket.port-1-4*ticket.generation);
+    char oldBase[32]={};GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_PORT",oldBase,sizeof(oldBase));
+    SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_PORT",base);
+    autoRejoinPublishGuest(ticket,request->plan);
+    rejoinLog(std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-probe.txt","REJOIN_SNAPSHOT_RECEIVED_NOT_JOINED",ticket.receipt.slot);
+    if(!privateLanBeginReconnectBootstrap(ticket.options,ticket.localIP,ticket.port+1,ticket.receipt.slot,ticket.seed,request->path,state,snap.sha.data(),true)){
+        autoRejoinCancel();SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_PORT",oldBase[0]?oldBase:nullptr);
+        autoRejoinMenuLogPhase(request->log,"REJOIN_MENU_FAILED",-6);request->phase=-6;return;
+    }
+    request->phase=6;rejoinLog(request->log,"REJOIN_MENU_BOOTSTRAP_QUEUED",ticket.receipt.slot);
+}

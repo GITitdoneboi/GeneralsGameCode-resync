@@ -320,28 +320,107 @@ static void autoRejoinStart(const RejoinTicket &ticket,LANGameInfo *game,const s
         catch(...){job->status=-1;}}).detach();}catch(...){return;}
     autoRejoinJob=job;
 }
-static bool autoRejoinGuest(const RejoinTicket &t,bool wrong,std::string &receivedPath,RejoinSnapshot &receivedSnapshot){
-    AutoRejoinWinsock winsock;if(!winsock.ready || !t.receipt.slot)return false;
-    IdentityKey key;AutoRejoinChannel channel;std::atomic<bool> cancelled{false};
-    if(!key.open() || !autoRejoinConnect(t,channel.socket) || !autoRejoinClientProof(channel,t,key,2,wrong,cancelled))return false;
-    AutoRejoinEpoch epoch;AutoRejoinPlan plan;
-    if(!autoRejoinReceiveGrant(channel,t,epoch,plan,cancelled,60000u) || epoch.missing!=t.receipt.slot)return false;
+static int autoRejoinGuestTransfer(const RejoinTicket &t,IdentityKey &key,bool wrong,const std::string &directory,
+    const std::atomic<bool> &cancelled,std::atomic<int> &phase,AutoRejoinPlan &plan,std::string &receivedPath,RejoinSnapshot &receivedSnapshot){
+    AutoRejoinWinsock winsock;if(!winsock.ready || !t.receipt.slot)return -2;
+    AutoRejoinChannel channel;
+    if(!autoRejoinConnect(t,channel.socket))return -2;
+    phase=2;
+    if(!autoRejoinClientProof(channel,t,key,2,wrong,cancelled))return -3;
+    phase=3;
+    AutoRejoinEpoch epoch;
+    if(!autoRejoinReceiveGrant(channel,t,epoch,plan,cancelled,60000u) || epoch.missing!=t.receipt.slot)return -3;
+    phase=4;
     const auto &snap=epoch.snapshot;
     std::vector<unsigned char> bytes(snap.bytes);CompatDigest actual;
     if(!checkpointTransferBytes(channel.socket.value,bytes.data(),snap.bytes,false,cancelled) ||
-        !compatDigest(bytes.data(),snap.bytes,actual) || actual!=snap.sha)return false;
-    const std::string path=identityDirectory()+"\\rejoin-live-"+identityHex(t.receipt.match.data(),16)+"-"+identityHex(epoch.nonce.data(),16)+".sav";
-    if(!identityWriteNew(path,bytes.data(),snap.bytes))return false;
+        !compatDigest(bytes.data(),snap.bytes,actual) || actual!=snap.sha)return -4;
+    const std::string path=directory+"\\rejoin-live-"+identityHex(t.receipt.match.data(),16)+"-"+identityHex(epoch.nonce.data(),16)+".sav";
+    if(!identityWriteNew(path,bytes.data(),snap.bytes))return -5;
     char meta[1024]={};int n=snprintf(meta,sizeof(meta),
         "type=REJOIN_PROBE_ONLY\nframe=%u\ncrc=%08X\nrng=%08X\nobject_counter=%u\nbytes=%u\nsha256=%s\n",
         snap.frame,snap.crc,snap.rng,snap.counter,snap.bytes,identityHex(snap.sha.data(),32).c_str());
-    if(n<=0 || (unsigned)n>=sizeof(meta) || !identityWriteNew(path+".txt",meta,n)){DeleteFileA(path.c_str());return false;}
-    autoRejoinCancel();auto job=std::make_shared<AutoRejoinJob>();job->ticket=t;job->plan=plan;job->status=1;job->log=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt";
+    if(n<=0 || (unsigned)n>=sizeof(meta) || !identityWriteNew(path+".txt",meta,n)){DeleteFileA(path.c_str());return -5;}
+    receivedPath=path;receivedSnapshot=snap;return 5;
+}
+static void autoRejoinPublishGuest(const RejoinTicket &t,AutoRejoinPlan &plan){
+    autoRejoinCancel();auto job=std::make_shared<AutoRejoinJob>();job->ticket=t;job->plan=plan;job->status=1;
+    job->log=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt";
     SecureZeroMemory(plan.key,sizeof(plan.key));autoRejoinJob=job;
-    receivedPath=path;receivedSnapshot=snap;
-    rejoinLog(std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt","REJOIN_SIGNED_EPOCH_RECEIVED",t.receipt.slot);
+    rejoinLog(job->log,"REJOIN_SIGNED_EPOCH_RECEIVED",t.receipt.slot);
+}
+static bool autoRejoinGuest(const RejoinTicket &t,bool wrong,std::string &receivedPath,RejoinSnapshot &receivedSnapshot){
+    IdentityKey key;std::atomic<bool> cancelled{false};std::atomic<int> phase{1};AutoRejoinPlan plan;
+    if(!key.open())return false;
+    const int result=autoRejoinGuestTransfer(t,key,wrong,identityDirectory(),cancelled,phase,plan,receivedPath,receivedSnapshot);
+    if(result==5)autoRejoinPublishGuest(t,plan);
+    SecureZeroMemory(plan.key,sizeof(plan.key));return result==5;
+}
+// Main menu recovery owns a separate job; the worker never touches engine state.
+struct AutoRejoinMenuRequest {
+    RejoinTicket ticket; IdentityKey key; AutoRejoinPlan plan; RejoinSnapshot snapshot;
+    std::string directory,path,log;
+    std::atomic<bool> cancelled{false};std::atomic<int> phase{1};
+    int lastLogged=0;
+    ~AutoRejoinMenuRequest(){SecureZeroMemory(plan.key,sizeof(plan.key));}
+};
+static std::shared_ptr<AutoRejoinMenuRequest> autoRejoinMenuRequest;
+static IdentityMatch autoRejoinMenuMatch={};
+static bool autoRejoinMenuFound=false;
+static int autoRejoinMenuError=0;
+static std::string autoRejoinMenuLog(){return std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-menu.txt";}
+static void autoRejoinMenuLogPhase(const std::string &log,const char *event,int phase){
+    if(FILE *f=fopen(log.c_str(),"a")){fprintf(f,"%s phase=%d\n",event,phase);fclose(f);}
+}
+static bool autoRejoinMenuDiscover(){
+    autoRejoinMenuFound=false;autoRejoinMenuError=0;
+    if(!autoRejoinEnabled() || TheLAN)return false;
+    WIN32_FIND_DATAA data={};const HANDLE find=FindFirstFileA((identityDirectory()+"\\rejoin-*.dpapi").c_str(),&data);
+    if(find==INVALID_HANDLE_VALUE)return false;
+    std::vector<std::pair<ULONGLONG,IdentityMatch>> candidates;
+    do{
+        const std::string name=data.cFileName;IdentityMatch match;
+        if(!(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) && name.size()==45 &&
+            name.compare(0,7,"rejoin-")==0 && name.compare(39,6,".dpapi")==0 &&
+            identityHexRead(name.substr(7,32).c_str(),match.data(),16)){
+            ULARGE_INTEGER timestamp;timestamp.LowPart=data.ftLastWriteTime.dwLowDateTime;timestamp.HighPart=data.ftLastWriteTime.dwHighDateTime;
+            candidates.emplace_back(timestamp.QuadPart,match);
+        }
+    }while(FindNextFileA(find,&data));
+    FindClose(find);std::sort(candidates.begin(),candidates.end(),[](const auto &a,const auto &b){return a.first>b.first;});
+    for(const auto &candidate:candidates){
+        RejoinTicket ticket;
+        if(rejoinReadTicket(candidate.second,ticket) && ticket.receipt.slot && ticket.generation<REJOIN_MAX_GENERATIONS){
+            autoRejoinMenuMatch=candidate.second;autoRejoinMenuFound=true;
+            rejoinLog(autoRejoinMenuLog(),"REJOIN_MENU_TICKET_DISCOVERED",ticket.receipt.slot);break;
+        }
+    }
+    return autoRejoinMenuFound;
+}
+static int autoRejoinMenuStatus(){return autoRejoinMenuRequest?autoRejoinMenuRequest->phase.load():autoRejoinMenuError;}
+static bool autoRejoinMenuStart(){
+    if(!autoRejoinEnabled() || !autoRejoinMenuFound || TheLAN || autoRejoinMenuStatus()>0)return false;
+    autoRejoinMenuRequest.reset();autoRejoinMenuError=0;
+    auto request=std::make_shared<AutoRejoinMenuRequest>();
+    request->directory=identityDirectory();request->log=autoRejoinMenuLog();
+    autoRejoinMenuLogPhase(request->log,"REJOIN_MENU_BUTTON_CLICKED",0);
+    if(!rejoinReadTicket(autoRejoinMenuMatch,request->ticket) || !request->ticket.receipt.slot ||
+        !rejoinCheckSetupAndRules(request->ticket) || !request->key.open()){
+        autoRejoinMenuError=-1;autoRejoinMenuLogPhase(request->log,"REJOIN_MENU_FAILED",-1);return false;
+    }
+    rejoinLog(std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt","REJOIN_SETUP_RULES_VERIFIED",request->ticket.receipt.slot);
+    autoRejoinMenuRequest=request;
+    try{
+        std::thread([request](){
+            int result=-5;
+            try{result=autoRejoinGuestTransfer(request->ticket,request->key,false,request->directory,
+                request->cancelled,request->phase,request->plan,request->path,request->snapshot);}catch(...){}
+            if(result<0)autoRejoinMenuLogPhase(request->log,"REJOIN_MENU_FAILED",result);request->phase=result;
+        }).detach();
+    }catch(...){autoRejoinMenuLogPhase(request->log,"REJOIN_MENU_FAILED",-5);request->phase=-5;return false;}
     return true;
 }
+
 // Main thread copies a plan only after the worker's release publication.
 static bool autoRejoinGetEpoch(unsigned state[6],unsigned digest[8],unsigned epochDigest[8],char key[33],unsigned &missing,unsigned &generation){
     auto job=autoRejoinJob;
