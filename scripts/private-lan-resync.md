@@ -649,3 +649,5 @@ AB47BCE7FAED460D4C790930EEB42689080F84066231EBBE1D90BB487416EA6B.
 The host retained PID 3576; replacement PID 21812. Exit code 0.
 The wall-clock wait takes place after the initial source-state comparison,
 rather than altering process clocks or the simulated frame counter.
+
+Negative gameplay-settings regression: 20261203-135821-WrongSetup-02e93430, 3 peers, changed starting cash; RESUME_PREFLIGHT_WRONGSETUP_PASS actual=COMPAT_BLOCKED, exit code 0. The earlier overlapping attempt could not join slot 1 and was not counted.
