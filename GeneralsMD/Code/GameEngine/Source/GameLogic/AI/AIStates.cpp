@@ -6238,11 +6238,12 @@ void AIEnterState::loadPostProcess()
 
 //----------------------------------------------------------------------------------------------------------
 extern bool operationSalvageCaptureTarget(const Object *target);
+extern bool operationSalvageCanRevive(const Object *actor, const Object *target);
 static bool isSalvageHeroEntry(Object *actor, Object *goal)
 {
 	return actor && actor->isKindOf(KINDOF_HERO) &&
 		operationSalvageParticipant(actor->getControllingPlayer()) &&
-		operationSalvageCaptureTarget(goal);
+		(operationSalvageCaptureTarget(goal) || operationSalvageCanRevive(actor, goal));
 }
 
 StateReturnType AIEnterState::onEnter()

@@ -271,6 +271,22 @@ enum{ DROPPED_MAX_PARTICLE_COUNT = 1000};
 
 #if RTS_ZEROHOUR
 extern bool operationSalvageCaptureTarget(const Object *target);
+extern bool operationSalvageCanRevive(const Object *actor, const Object *target);
+bool canSelectionReviveHero(const Object *target)
+{
+	const Player *local = ThePlayerList->getLocalPlayer();
+	if (!target || !operationSalvageParticipant(local) ||
+		target->getShroudedStatus(local->getPlayerIndex()) > OBJECTSHROUD_PARTIAL_CLEAR)
+		return false;
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	for (DrawableListCIt it = selected->begin(); it != selected->end(); ++it)
+	{
+		const Object *hero = *it ? (*it)->getObject() : nullptr;
+		if (hero && hero->getControllingPlayer() == local && operationSalvageCanRevive(hero, target))
+			return true;
+	}
+	return false;
+}
 static bool canSelectionReclaimVehicle(const Object *target)
 {
 	const Player *local = ThePlayerList->getLocalPlayer();
@@ -2448,6 +2464,16 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 		return handleSpecialPowerOverrideDestinationCommand( pos, type );
 	}
 #if RTS_ZEROHOUR
+	else if (draw && !TheInGameUI->isInForceAttackMode() && canSelectionReviveHero(obj))
+	{
+		if (type == DO_HINT)
+		{
+			GameMessage *hint = TheMessageStream->appendMessage(GameMessage::MSG_GET_HEALED_HINT);
+			hint->appendObjectIDArgument(obj->getID());
+			return GameMessage::MSG_GET_HEALED_HINT;
+		}
+		return createEnterMessage(draw, type);
+	}
 	else if (draw && !TheInGameUI->isInForceAttackMode() && canSelectionReclaimVehicle(obj))
 	{
 		// The target-object command is synchronized, like normal unit entry.

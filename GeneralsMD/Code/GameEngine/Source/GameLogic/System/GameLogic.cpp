@@ -4137,12 +4137,25 @@ bool operationSalvageHeroDowned(const Object *hero)
 		operationSalvageParticipant(hero->getControllingPlayer());
 }
 
+bool operationSalvageCanRevive(const Object *actor, const Object *target)
+{
+	if (!actor || actor == target || !operationSalvageHeroDowned(target) ||
+		target->isEffectivelyDead() || target->isDestroyed() || target->isContained() ||
+		!actor->isKindOf(KINDOF_HERO) || actor->isDisabled() ||
+		actor->isEffectivelyDead() || actor->isDestroyed() || actor->isContained())
+		return false;
+	const Player *owner = actor->getControllingPlayer();
+	return operationSalvageParticipant(owner) && owner->isPlayerActive() &&
+		(owner == target->getControllingPlayer() || owner->getRelationship(target->getTeam()) == ALLIES);
+}
+
 static void operationSalvageDownedVisual(Object *hero)
 {
 	// DYING is a render condition only: never invoke a real death state,
 	// SlowDeath, object removal, or a corpse timer for a rescuable hero.
-	hero->setModelConditionState(MODELCONDITION_DYING);
 	Drawable *draw = hero->getDrawable();
+	if (draw)
+		draw->replaceModelConditionFlags(MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING), FALSE);
 	if (draw && draw->getTerrainDecalType() != TERRAIN_DECAL_HORDE)
 	{
 		draw->setTerrainDecal(TERRAIN_DECAL_HORDE);
@@ -4173,7 +4186,7 @@ static void operationSalvageReviveTick()
 				hero->isDisabled() || (hero->getControllingPlayer() != owner && owner->getRelationship(hero->getTeam()) != ALLIES))
 				continue;
 			AIUpdateInterface *ai = hero->getAI();
-			if (!ai || ai->isMoving())
+			if (!ai || ai->isMoving() || ai->getCurrentStateID() != AI_ENTER || ai->getGoalObject() != down)
 				continue;
 			const UnsignedInt *damage = hero->getBodyModule()->getLastDamageTimestamp();
 			if (damage && *damage <= frame && frame - *damage <= 1)
@@ -4209,6 +4222,12 @@ static void operationSalvageReviveTick()
 			BodyModuleInterface *body = down->getBodyModule();
 			body->setIndestructible(FALSE);
 			down->attemptHealing(body->getMaxHealth()*0.5f - body->getHealth(), helper);
+			for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
+			{
+				AIUpdateInterface *ai = hero->getAI();
+				if (ai && ai->getCurrentStateID() == AI_ENTER && ai->getGoalObject() == down)
+					ai->aiIdle(CMD_FROM_SCRIPT);
+			}
 		}
 	}
 }
@@ -4290,9 +4309,16 @@ static void operationSalvageEngagementTick()
 		if (!owner || owner->getPlayerType() != PLAYER_COMPUTER || !ai ||
 			enemy->isEffectivelyDead() || enemy->isDestroyed() || enemy->isContained() ||
 			enemy->isDisabled() || !enemy->isAbleToAttack() ||
-			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)) ||
-			(ai->isAttacking() && ai->getCurrentVictim()))
+			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)))
 			continue;
+		if (ai->isAttacking() && ai->getCurrentVictim())
+		{
+			if (!operationSalvageHeroDowned(ai->getCurrentVictim()))
+				continue;
+			// A downed hero is no longer a combat target. Release the
+			// stale attack before choosing a new target or returning to duty.
+			ai->aiIdle(CMD_FROM_SCRIPT);
+		}
 
 		const Real sight = enemy->getVisionRange();
 		if (sight <= 0.0f)
@@ -4328,6 +4354,22 @@ static void operationSalvageEngagementTick()
 		}
 		if (best)
 			ai->aiAttackObject(best, NO_MAX_SHOTS_LIMIT, CMD_FROM_AI);
+		else if (ai->isIdle() && TheTerrainLogic &&
+			std::strncmp(enemy->getName().str(), "salvage_guard_", 14) == 0)
+		{
+			// An unattended guard returns to its authored post instead of
+			// remaining around an incapacitated hero. Scouts patrol below.
+			AsciiString name;
+			name.format("salvage_guard_home_%s", enemy->getName().str() + 14);
+			if (Waypoint *home = TheTerrainLogic->getWaypointByName(name))
+			{
+				const Coord3D *pos = home->getLocation();
+				const Real dx = pos->x - enemy->getPosition()->x;
+				const Real dy = pos->y - enemy->getPosition()->y;
+				if (dx*dx + dy*dy > 25.0f*25.0f)
+					ai->aiMoveToPosition(pos, CMD_FROM_SCRIPT);
+			}
+		}
 	}
 }
 

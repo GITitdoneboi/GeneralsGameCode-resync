@@ -606,9 +606,13 @@ Bool Drawable::isVisible()
 }
 
 //-------------------------------------------------------------------------------------------------
+extern bool operationSalvageHeroDowned(const Object *hero);
 Bool Drawable::getShouldAnimate( Bool considerPower ) const
 {
 	const Object *obj = getObject();
+	// The paralysis bit stores a rescue deadline, not a frozen animation.
+	if (operationSalvageHeroDowned(obj))
+		return TRUE;
 
 	if (obj)
 	{

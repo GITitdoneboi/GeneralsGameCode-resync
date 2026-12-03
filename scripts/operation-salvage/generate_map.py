@@ -148,6 +148,7 @@ def generate(solo=False):
     points={f"Player_{i+1}_Start":pos for i,pos in enumerate(STARTS)}
     points.update({f"Player_{i+1}_Rally":(x,y-65) for i,(x,y) in enumerate(STARTS)})
     points.update(WAYPOINTS)
+    points.update({"salvage_guard_home_"+name:(x,y) for name,_template,x,y in GUARDS})
     if solo: points["InitialCameraPosition"]=STARTS[0]
     for i,(n,(x,y)) in enumerate(points.items(),1):
         objs.append(m.obj("Waypoint",x,y,{"waypointID":i,"waypointName":n}))

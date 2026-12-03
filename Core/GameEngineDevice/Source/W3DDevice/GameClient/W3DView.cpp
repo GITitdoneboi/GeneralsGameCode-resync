@@ -2557,6 +2557,38 @@ Drawable *W3DView::pickDrawable( const ICoord2D *screen, Bool forceAttack, PickT
 		window = window->winGetParent();
 	}
 
+#if RTS_ZEROHOUR
+	// The medical icon is a screen-space target, not a simulation unit.
+	extern bool canSelectionReviveHero(const Object *target);
+	extern bool operationSalvageOpeningEnabled();
+	if (!forceAttack && TheGameLogic && operationSalvageOpeningEnabled() &&
+		TheGameLogic->getDrawIconUI() && TheInGameUI && !TheInGameUI->getGUICommand())
+	{
+		Object *best = nullptr;
+		Int bestDistance = 25 * 25;
+		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+		{
+			if (!obj->isKindOf(KINDOF_HERO) || !canSelectionReviveHero(obj) ||
+				!obj->getDrawable() || obj->getDrawable()->isDrawableEffectivelyHidden())
+				continue;
+			Coord3D pos = *obj->getPosition();
+			pos.z += 18.0f;
+			ICoord2D marker;
+			if (!worldToScreen(&pos, &marker))
+				continue;
+			const Int dx = marker.x - screen->x;
+			const Int dy = marker.y - 16 - screen->y;
+			const Int d = dx*dx + dy*dy;
+			if (d < bestDistance)
+			{
+				bestDistance = d;
+				best = obj;
+			}
+		}
+		if (best)
+			return best->getDrawable();
+	}
+#endif
 	Vector3 rayStart,rayEnd;
 	getPickRay(screen,&rayStart,&rayEnd);
 
