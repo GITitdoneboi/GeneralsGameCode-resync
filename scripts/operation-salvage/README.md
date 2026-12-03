@@ -167,3 +167,14 @@ in their own vision, using ordinary weapon eligibility and fog/stealth
 checks. Investigation without sight still uses attack-move. Existing
 attack orders are not replaced, and downed heroes are not new targets.
 Compiled; live engagement and three-client regression remain to be tested.
+
+## Phase 7: field treatment
+
+Two allied active personal heroes standing within 40 world units of one
+another can heal each other for five percent of maximum health per logic
+second. Both must be stationary, neither can be attacking a current victim
+or have taken damage in the last three seconds. No resource cost or
+stacking with a third helper. Uses native healing and damage timestamps;
+does not bypass downed-hero revival. The solo preview permits treatment
+between its three heroes under the same commander. Compiled; gameplay
+regression pending.

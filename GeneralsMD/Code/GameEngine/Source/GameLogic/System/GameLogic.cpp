@@ -4185,6 +4185,68 @@ static void operationSalvageReviveTick()
 	}
 }
 
+static bool operationSalvageCanBandage(const Object *hero, UnsignedInt frame)
+{
+	if (!hero || !hero->isKindOf(KINDOF_HERO) ||
+		!operationSalvageParticipant(hero->getControllingPlayer()) ||
+		!hero->getControllingPlayer()->isPlayerActive() ||
+		hero->isEffectivelyDead() || hero->isDestroyed() || hero->isContained() || hero->isDisabled())
+		return false;
+	const AIUpdateInterface *ai = hero->getAI();
+	if (!ai || ai->isMoving() || (ai->isAttacking() && ai->getCurrentVictim()))
+		return false;
+	const BodyModuleInterface *body = hero->getBodyModule();
+	if (!body)
+		return false;
+	const UnsignedInt *damage = body->getLastDamageTimestamp();
+	const DamageInfo *last = body->getLastDamageInfo();
+	// Stock healing can update the legacy last-damage timestamp. Ignore
+	// healing events themselves rather than interrupting the next bandage.
+	if (damage && *damage <= frame && frame - *damage < 3*LOGICFRAMES_PER_SECOND &&
+		(!last || last->in.m_damageType != DAMAGE_HEALING))
+		return false;
+	return true;
+}
+
+static void operationSalvageHealingTick()
+{
+	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % LOGICFRAMES_PER_SECOND != 0)
+		return;
+
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
+	{
+		if (!operationSalvageCanBandage(hero, frame))
+			continue;
+		const BodyModuleInterface *body = hero->getBodyModule();
+		const Real missing = body->getMaxHealth() - body->getHealth();
+		if (missing <= 0.0f)
+			continue;
+
+		const Player *owner = hero->getControllingPlayer();
+		Object *helper = nullptr;
+		for (Object *ally = TheGameLogic->getFirstObject(); ally; ally = ally->getNextObject())
+		{
+			if (ally == hero || !operationSalvageCanBandage(ally, frame))
+				continue;
+			const Player *allyOwner = ally->getControllingPlayer();
+			if (allyOwner != owner && (owner->getRelationship(ally->getTeam()) != ALLIES ||
+				allyOwner->getRelationship(hero->getTeam()) != ALLIES))
+				continue;
+			const Real dx = ally->getPosition()->x - hero->getPosition()->x;
+			const Real dy = ally->getPosition()->y - hero->getPosition()->y;
+			if (dx*dx + dy*dy <= 40.0f*40.0f && (!helper || ally->getID() < helper->getID()))
+				helper = ally;
+		}
+		if (helper)
+		{
+			// One nearby helper is enough. A third hero cannot stack the rate.
+			const Real amount = body->getMaxHealth()*0.05f;
+			hero->attemptHealing(amount < missing ? amount : missing, helper);
+		}
+	}
+}
+
 static void operationSalvageEngagementTick()
 {
 	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
@@ -4384,6 +4446,7 @@ void GameLogic::update()
 		return;
 
 	operationSalvageReviveTick();
+	operationSalvageHealingTick();
 	operationSalvageCaptureTick();
 	operationSalvageScoutTick();
 	operationSalvageEngagementTick();
