@@ -26,7 +26,7 @@ using CompatDigest=std::array<unsigned char,32>;
 using CompatManifest=std::map<std::string,CompatDigest>;
 struct CompatSource { std::string label, local; };
 using CompatSources=std::map<std::string,CompatSource>;
-constexpr unsigned COMPAT_VERSION=4, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
+constexpr unsigned COMPAT_VERSION=5, COMPAT_LIMIT=1024*1024, COMPAT_WINDOW=4;
 constexpr unsigned COMPAT_ROOT=1, COMPAT_ROOT_REPLY=2, COMPAT_CHUNKS=3, COMPAT_CHUNK_REPLY=4, COMPAT_ERROR=5;
 constexpr unsigned COMPAT_KEY_REQUEST=6, COMPAT_KEY_RESPONSE=7, COMPAT_START=8, COMPAT_KEY_CHALLENGE=9, COMPAT_START_MAGIC=0x4c414e32u;
 #pragma pack(push,1)
@@ -152,7 +152,11 @@ static std::string compatCanonicalManifest(const CompatManifest &m) {
 struct CompatMatchBinding {
     CompatDigest rules={},setup={};
     unsigned roster=0;
-    bool valid=false,resume=false;
+    int seed=0;
+    bool valid=false,resume=false,resumeStart=false;
+    std::string resumePath;
+    unsigned resumeState[6]={};
+    CompatDigest resumeSave={},resumeMeta={};
 };
 static CompatMatchBinding activeMatchBinding;
 static std::string compatDigestHex(const CompatDigest &digest) {
@@ -222,11 +226,11 @@ static bool compatAddResumeSelection(CompatManifest &m,CompatSources &sources,Co
     for(size_t i=0;i<n;++i)if(raw[i]!='\r')parsed+=raw[i];
     unsigned frame=0,crc=0,rng=0,counter=0,roster=0,bytes=0;
     char digestHex[65]={},rulesHex[65]={},setupHex[65]={};
-    int consumed=0;
+    int consumed=0,seed=0;
     const int fields=sscanf(parsed.c_str(),
-        "type=LOCAL_PEER_CHECKPOINT_ONLY\nframe=%u\ncrc=%x\nrng=%x\nobject_counter=%u\nroster_mask=%x\nbytes=%u\nsha256=%64[0-9a-f]\nrules_sha256=%64[0-9a-f]\nsetup_sha256=%64[0-9a-f]\n%n",
-        &frame,&crc,&rng,&counter,&roster,&bytes,digestHex,rulesHex,setupHex,&consumed);
-    if(fields!=9 || consumed!=(int)parsed.size() || frame<=1 || frame>=0x7fff0000u ||
+        "type=LOCAL_PEER_CHECKPOINT_ONLY\nframe=%u\ncrc=%x\nrng=%x\nobject_counter=%u\nroster_mask=%x\nbytes=%u\nsha256=%64[0-9a-f]\nrules_sha256=%64[0-9a-f]\nsetup_sha256=%64[0-9a-f]\nseed=%d\n%n",
+        &frame,&crc,&rng,&counter,&roster,&bytes,digestHex,rulesHex,setupHex,&seed,&consumed);
+    if(fields!=10 || consumed!=(int)parsed.size() || frame<=1 || frame>=0x7fff0000u ||
         !counter || !bytes || bytes>64u*1024u*1024u || strlen(digestHex)!=64 ||
         strlen(rulesHex)!=64 || strlen(setupHex)!=64)
         return compatResumeReject("checkpoint metadata incomplete or invalid");
@@ -237,6 +241,14 @@ static bool compatAddResumeSelection(CompatManifest &m,CompatSources &sources,Co
     if(!compatResumeFileHash(path,save,actualBytes) || actualBytes!=bytes || compatDigestHex(save)!=digestHex)
         return compatResumeReject("checkpoint size or SHA-256 differs");
     if(!compatDigest(raw,(unsigned)n,meta))return compatResumeReject("checkpoint sidecar hash failed");
+    binding.resumeStart=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_START",nullptr,0) &&
+        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_GUI_PLAY",nullptr,0);
+    binding.resumePath=compatFullPath(path);binding.seed=seed;
+    const unsigned state[6]={frame,crc,rng,counter,roster,bytes};
+    memcpy(binding.resumeState,state,sizeof(state));binding.resumeSave=save;binding.resumeMeta=meta;
+    const unsigned loadMode=binding.resumeStart?1u:0u;
+    if(!compatDigest(&loadMode,sizeof(loadMode),m["@resume-mode"]))return false;
+    sources["@resume-mode"].label="checkpoint resume test mode";
     m["@resume-checkpoint"]=save;m["@resume-metadata"]=meta;
     sources["@resume-checkpoint"]={"local checkpoint",compatFullPath(path)};
     sources["@resume-metadata"]={"local checkpoint metadata",compatFullPath(metaPath.c_str())};
@@ -269,6 +281,7 @@ static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatS
     if(!compatDigest(rulesCanonical.data(),(unsigned)rulesCanonical.size(),binding.rules) ||
         !compatSetupDigest(TheLAN?TheLAN->GetMyGame():nullptr,binding.setup,binding.roster))return false;
     m["@lobby-setup"]=binding.setup;sources["@lobby-setup"].label="occupied slots and gameplay options";
+    binding.seed=TheLAN->GetMyGame()->getSeed();
     if(!compatAddResumeSelection(m,sources,binding))return false;
     binding.valid=true;
     // Provenance is diagnostic only: different archives with identical effective
@@ -690,7 +703,7 @@ bool privateLanLobbyStartCheck() {
         return true;
     }
     if(compatHost.status==2 && compatRosterValid() && GetTickCount()-compatHost.completed<60000){
-        if(compatHost.binding.resume){compatReport(UnicodeString(L"Checkpoint verified; resume start is not enabled in this test build."));return false;}
+        if(compatHost.binding.resume && !compatHost.binding.resumeStart){compatReport(UnicodeString(L"Checkpoint verified; resume start is not enabled in this test build."));return false;}
         return true;
     }
     if(compatHost.status==1 && compatRosterValid())return false;
@@ -735,11 +748,13 @@ bool privateLanPrepareStartMessage(LANMessage &msg) {
     activeMatchBinding=CompatMatchBinding();
     if(!lobbySession.enabled)return !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE",nullptr,0) && applyPrivateLanSessionCode(nullptr);
     char token[33]={};
-    if(!privateLanLobbyFinalCheck()||!compatToken(token)||compatHost.binding.resume)return false;
+    if(!privateLanLobbyFinalCheck()||!compatToken(token)||(compatHost.binding.resume && !compatHost.binding.resumeStart))return false;
     CompatWire w={};w.version=COMPAT_VERSION;w.kind=COMPAT_START;w.offset=COMPAT_START_MAGIC;
     memcpy(w.nonce,compatHost.nonce,16);w.count=32;memcpy(w.data,compatHost.root.data(),32);
     if(!compatSign(w,token)||!applyPrivateLanSessionCode(token))return false;
     activeMatchBinding=compatHost.binding;
+    if(activeMatchBinding.resume)compatHost.game->setSeed(activeMatchBinding.seed);
+    else activeMatchBinding.seed=compatHost.game->getSeed();
     memcpy(msg.GameOptions.options,&w,sizeof(w));compatLog("AUTO_KEY_START_COMMITTED");return true;
 }
 bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
@@ -752,7 +767,7 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
        !compatToken(token)||from!=lobbySession.hostIP||!compatGuest.ready||
        compatGuest.game!=lobbySession.game||compatGuest.hostIP!=from||
        compatGuest.map!=lobbySession.game->getMap()||memcmp(w.nonce,compatGuest.nonce,16)||
-       !compatGuest.binding.valid||compatGuest.binding.resume||w.count!=32||memcmp(w.data,compatGuest.root.data(),32)||
+       !compatGuest.binding.valid||(compatGuest.binding.resume && !compatGuest.binding.resumeStart)||w.count!=32||memcmp(w.data,compatGuest.root.data(),32)||
        !compatSetupDigest(lobbySession.game,setup,roster)||setup!=compatGuest.binding.setup||roster!=compatGuest.binding.roster||
        !compatVerify(w,token)||!applyPrivateLanSessionCode(token)){
         compatLog("AUTO_KEY_START_REJECTED");
@@ -760,12 +775,20 @@ bool privateLanAcceptStartMessage(const LANMessage &msg,unsigned from) {
             UnicodeString(L"Re-sync start rejected: lobby verification or session key missing."),LANAPIInterface::LANCHAT_SYSTEM);
         return false;
     }
-    activeMatchBinding=compatGuest.binding;compatLog("AUTO_KEY_START_AUTHENTICATED");return true;
+    activeMatchBinding=compatGuest.binding;
+    if(activeMatchBinding.resume)compatGuest.game->setSeed(activeMatchBinding.seed);
+    else activeMatchBinding.seed=compatGuest.game->getSeed();
+    compatLog("AUTO_KEY_START_AUTHENTICATED");return true;
 }
-bool privateLanGetCheckpointBinding(unsigned roster,char rules[65],char setup[65]) {
+bool privateLanGetCheckpointBinding(unsigned roster,char rules[65],char setup[65],int &seed) {
     if(!activeMatchBinding.valid || activeMatchBinding.resume || activeMatchBinding.roster!=roster)return false;
     memcpy(rules,compatDigestHex(activeMatchBinding.rules).c_str(),65);
-    memcpy(setup,compatDigestHex(activeMatchBinding.setup).c_str(),65);return true;
+    memcpy(setup,compatDigestHex(activeMatchBinding.setup).c_str(),65);seed=activeMatchBinding.seed;return true;
+}
+bool privateLanGetResumeSelection(std::string &path,unsigned state[6],unsigned digest[8],unsigned sidecar[8]) {
+    if(!activeMatchBinding.valid || !activeMatchBinding.resume || !activeMatchBinding.resumeStart)return false;
+    path=activeMatchBinding.resumePath;memcpy(state,activeMatchBinding.resumeState,24);
+    memcpy(digest,activeMatchBinding.resumeSave.data(),32);memcpy(sidecar,activeMatchBinding.resumeMeta.data(),32);return true;
 }
 int privateLanLobbyCompatibilityStatus(){return compatHost.status;}
 void privateLanLobbyCompatibilityReset(){compatHost=CompatHost();compatGuest=CompatGuest();lobbySession=LobbySession();activeMatchBinding=CompatMatchBinding();}

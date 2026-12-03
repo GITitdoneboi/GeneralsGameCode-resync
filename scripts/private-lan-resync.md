@@ -332,3 +332,73 @@ all blocked start, with the expected local or host diagnostic. No resume
 from the real lobby was attempted; the tests intentionally stop at the
 preflight boundary.
 Existing rendered three-peer repeated-mismatch regression also passed, with two recoveries and 502 matching post-decision frames 307-808.
+
+### Coordinated fresh-lobby load/readiness barrier (isolated QA)
+
+This extends the preflight-only stage above, not normal multiplayer play.
+The v5 compatibility metadata includes the original startup seed and an
+authenticated resume-mode marker. Old checkpoint sidecars without the seed
+are not accepted by real-lobby preflight; the independent synthetic probe
+still supports its existing legacy test metadata. Resume remains disabled
+unless the explicit isolated real-lobby test flags are present.
+
+After authenticated start, each participant verifies exact checkpoint and
+sidecar bytes again under read-only file handles, hashes both, and enters
+a separately domain-authenticated TCP PREPARE/READY/RELEASE barrier. Peers
+must match the selection before loading; host must observe every READY
+after save load, exact restored frame/CRC/RNG/object counter, original
+local slot, roster and pregame network rebase. The simulation does not
+update while this barrier is open. Before preparation only, UDP transport
+is serviced to complete the normal pregame loading handshake without
+advancing game logic. Failed validation or load prevents release; an
+interrupted final release is not an atomic distributed commit. The resumed
+session uses a new network connection and starts with empty run-ahead
+frames, so commands not present in the checkpoint are not recovered.
+
+Fresh user profiles also need a Save directory when loading a checkpoint
+selected elsewhere; map extraction now creates it before deserialization.
+Block-level errors are logged for private recovery.
+
+Test commands (using the same isolated candidate and runtime):
+    .\scripts\test-private-lan-resume-preflight.ps1 -Binary <candidate> -Runtime <runtime> -Mode Export -Players 3
+    .\scripts\test-private-lan-resume-preflight.ps1 -Binary <candidate> -Runtime <runtime> -Mode DelayedResume -Players 3 -Checkpoint <exported-save>
+    .\scripts\test-private-lan-resume-preflight.ps1 -Binary <candidate> -Runtime <runtime> -Mode FailedLoad -Players 3 -Checkpoint <exported-save>
+    .\scripts\test-private-lan-resume-preflight.ps1 -Binary <candidate> -Runtime <runtime> -Mode MixedMode -Players 3 -Checkpoint <exported-save>
+    .\scripts\test-private-lan-resume-preflight.ps1 -Binary <candidate> -Runtime <runtime> -Mode Verify -Players 3 -Checkpoint <exported-save>
+
+Observed 2026-12-03 with three independent graphical Vulkan game peers:
+the frame-90 snapshot restored with CRC 4FE027EA, RNG 557A0386, and
+object counter 218. Delaying slot 2 for five seconds held all clients
+until readiness; all three then matched the uninterrupted source's 301
+samples (frames 90-390, idle scenario, trace SHA-256
+93FDE69D6DAA4969C94511F7D70D99437C352A2A7CE565B9D124F460251351B8).
+Local camera and ghost perspectives stayed distinct, each with one
+visible own structure and none obscured. FailedLoad rejected slot 2 and
+recorded no RELEASE or continuation frames on any peer. MixedMode blocked
+start. Verify still checked selection but blocked load/start.
+
+Not a production saved-match feature: historical per-player identity proof,
+normal lobby file selection/distribution, exporting new bound checkpoints
+after a resumed match, and recovery after process/connection loss remain
+outstanding. Same-machine three-peer fixtures do not establish cross-PC
+or long-session reliability.
+
+Movement regression: add -ExerciseMove to both Export and DelayedResume.
+Slot 1 submits a real selection and movement command through the game's
+message stream. The source and restored tests target execution frame
+160, not submission frame: the fresh session initially uses the default
+network run-ahead, while the source has already negotiated a different
+value. In an earlier same-submission-frame test, all restored peers
+matched each other; the source move executed at frame 129, the restored
+move at frame 151, and their final frame-390 signatures matched. This was
+a command scheduling difference rather than a peer mismatch. The fixed
+test compares the full source trace with matching execution timing.
+
+Matching-execution movement regression PASS: all three independent
+restored clients matched all 301 source frames, including 35 distinct
+simulation signatures, from frame 90 through 390. Source submitted the
+move at frame 152 and restored client at frame 155; both executed the
+same command at frame 160. Trace SHA-256:
+83B47288C76B66627CC83F8D420C348CD1EDCF6A7DE1DDE36CA9B3DE0519B94D.
+Five-second delayed readiness also passed in this run. The final build
+was separately retested for rejected load and no release.

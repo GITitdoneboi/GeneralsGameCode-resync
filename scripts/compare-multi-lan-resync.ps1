@@ -770,7 +770,7 @@ public static class PrivateReconnectStallTest {
         $resumeHash=$null
         for($i=0;$i -lt $n;$i++){
           $status=Get-Content "$run\slot$i\private-fresh-resume.txt" -Raw
-          if($status -notmatch "FRESH_RESUME_PASS preflight=1 load=0 state=1 network=1 frame=$resumeFrame\b"){throw "Fresh resume state failed slot=$i"}
+          if($status -notmatch "FRESH_RESUME_PASS preflight=1 load=0 state=1 network=1 barrier=1 frame=$resumeFrame\b"){throw "Fresh resume state failed slot=$i"}
           $tracePath="$run\slot$i\private-fresh-resume-frames.txt"
           $trace=@(Get-Content $tracePath)
           if($trace.Count -ne 301 -or $trace[0] -notmatch "^$resumeFrame " -or $trace[-1] -notmatch "^$($resumeFrame+300) "){throw "Incomplete fresh-resume trace slot=$i"}

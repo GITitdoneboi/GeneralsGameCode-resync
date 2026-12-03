@@ -1012,7 +1012,7 @@ void Network::privateRecoveryPump()
     // Keep the original reliable UDP relay working while this participant is
     // held at a mismatch boundary. Skip DisconnectManager wall-clock votes /
     // timeouts: a deliberate recovery pause is not a player disconnection.
-    if(m_conMgr && m_localStatus==NETLOCALSTATUS_INGAME)m_conMgr->update(FALSE);
+    if(m_conMgr && (m_localStatus==NETLOCALSTATUS_INGAME || m_localStatus==NETLOCALSTATUS_PREGAME))m_conMgr->update(FALSE);
 }
 void privateLanRecoveryNetworkPump()
 {

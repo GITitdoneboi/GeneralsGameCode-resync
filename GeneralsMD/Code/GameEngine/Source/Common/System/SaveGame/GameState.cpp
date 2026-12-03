@@ -809,6 +809,8 @@ SaveCode GameState::loadGame( AvailableGameInfo gameInfo )
 	//
 	TheGameStateMap->clearScratchPadMaps();
 
+	// The source checkpoint may live outside Save, but map extraction always uses Save.
+	CreateDirectory( getSaveDirectory().str(), nullptr );
 	AsciiString filepath = getSaveGamePathForRead(gameInfo.filename);
 
 	// open the save file
@@ -1773,6 +1775,7 @@ void GameState::xferSaveData( Xfer *xfer, SnapshotType which )
 				catch( ... )
 				{
 
+					if(isCheckpointTest())fprintf(stderr,"RECOVERY_LOAD_BLOCK_FAILED block=%s\n",blockInfo->blockName.str());
 					DEBUG_CRASH(( "Error loading block '%s' in file '%s'",
 												blockInfo->blockName.str(), xfer->getIdentifier().str() ));
 					throw;
@@ -1901,7 +1904,7 @@ void GameState::gameStatePostProcessLoad()
     checkpointRandomSnapshot.apply();
     // Rebuild or restore eliminated-player bookkeeping only for network recovery.
     if(TheNetwork && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr,0) &&
-        !checkpointVictorySnapshot.apply())throw SC_INVALID_DATA;
+        !checkpointVictorySnapshot.apply()){fprintf(stderr,"RECOVERY_VICTORY_SNAPSHOT_REJECTED\n");throw SC_INVALID_DATA;}
     checkpointPostLoadPartitionTrace("post-partition-update");
 
 }

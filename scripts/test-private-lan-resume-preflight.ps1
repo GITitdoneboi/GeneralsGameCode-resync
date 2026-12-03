@@ -2,10 +2,11 @@
 param(
  [Parameter(Mandatory=$true)][string]$Binary,
  [Parameter(Mandatory=$true)][string]$Runtime,
- [ValidateSet('Export','Verify','MissingGuest','TamperedGuest','MetadataConflict','WrongRoster','WrongSetup')][string]$Mode='Export',
+ [ValidateSet('Export','Verify','MissingGuest','TamperedGuest','MetadataConflict','WrongRoster','WrongSetup','Resume','DelayedResume','FailedLoad','MixedMode')][string]$Mode='Export',
  [string]$Checkpoint,
  [ValidateRange(2,8)][int]$Players=3,
- [ValidateRange(60,300)][int]$TimeoutSeconds=120
+ [ValidateRange(60,300)][int]$TimeoutSeconds=120,
+ [switch]$ExerciseMove
 )
 $ErrorActionPreference='Stop'
 $Binary=(Resolve-Path -LiteralPath $Binary).Path
@@ -21,7 +22,7 @@ New-Item -ItemType Directory $run -Force|Out-Null
 $exe=Join-Path $Runtime ('generalszh-resume-lobby-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.exe')
 Copy-Item -LiteralPath $Binary $exe
 if((Get-FileHash $Binary).Hash -ne (Get-FileHash $exe).Hash){throw 'Fixture executable mismatch'}
-$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE')
+$vars=@('GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY','GENERALS_RESYNC_TEST_AUTO_LOBBY_OPTOUT_SLOT','GENERALS_RESYNC_TEST_COMPAT_LOBBY','GENERALS_RESYNC_TEST_GUI_PLAY','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_GUI_LOBBY','GENERALS_RESYNC_PRIVATE_FAULT_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_LOBBY_RESUME_START','GENERALS_RESYNC_TEST_RESUME_DELAY_MS','GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD','GENERALS_RESYNC_PRIVATE_PORT')
 $saved=@{};foreach($v in $vars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 $procs=@()
 try {
@@ -32,6 +33,9 @@ try {
  $env:GENERALS_RESYNC_TEST_AUTO_LOBBY_KEY='1'
  $env:GENERALS_RESYNC_TEST_PLAYERS="$Players"
  $env:GENERALS_RESYNC_TEST_EXPORT_FRAME=if($Mode -eq 'Export'){'90'}else{$null}
+ $env:GENERALS_RESYNC_PRIVATE_PORT=[string](Get-Random -Minimum 20000 -Maximum 50000)
+ if($ExerciseMove){$env:GENERALS_RESYNC_TEST_JOURNAL="1";$env:GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME="90";$env:GENERALS_RESYNC_TEST_RESUME_MOVE_EXECUTION_FRAME="160"}
+ $restore=$Mode -in 'Resume','DelayedResume','FailedLoad','MixedMode'
  Write-Host "RESUME_LOBBY_RUN mode=$Mode peers=$Players logs=$run"
  for($i=0;$i -lt $Players;$i++){
   $dir=Join-Path $run "slot$i"
@@ -46,6 +50,9 @@ try {
   $env:GENERALS_RESYNC_TEST_SLOT="$i"
   $env:GENERALS_RESYNC_TEST_PEER_ROLE=if($i -eq 0){'host'}else{'client'}
   $env:GENERALS_RESYNC_TEST_LOBBY_RESUME_FILE=$null
+  $env:GENERALS_RESYNC_TEST_LOBBY_RESUME_START=if($restore -and !($Mode -eq 'MixedMode' -and $i -eq $Players-1)){'1'}else{$null}
+  $env:GENERALS_RESYNC_TEST_RESUME_DELAY_MS=if($Mode -in 'DelayedResume','FailedLoad' -and $i -eq $Players-1){'5000'}else{$null}
+  $env:GENERALS_RESYNC_TEST_RESUME_FAIL_LOAD=if($Mode -eq 'FailedLoad' -and $i -eq $Players-1){'1'}else{$null}
   if($Mode -ne 'Export' -and !($Mode -eq 'MissingGuest' -and $i -eq $Players-1)){
    $local=Join-Path $dir "selected-$i.sav"
    Copy-Item -LiteralPath $Checkpoint $local
@@ -77,7 +84,7 @@ try {
   Start-Sleep -Milliseconds 200
  }
  $actual=(Get-Content $result -Raw).Trim()
- $expected=if($Mode -in 'Export','Verify'){'COMPAT_PASS'}else{'COMPAT_BLOCKED'}
+ $expected=if($Mode -in 'Export','Verify','Resume','DelayedResume','FailedLoad'){'COMPAT_PASS'}else{'COMPAT_BLOCKED'}
  if($actual -ne $expected){throw "Expected $expected got $($actual): $run"}
  if($Mode -eq 'Export'){
   $t.Restart()
@@ -90,8 +97,79 @@ try {
   if($meta -notmatch '(?m)^rules_sha256=[a-f0-9]{64}\r?$' -or $meta -notmatch '(?m)^setup_sha256=[a-f0-9]{64}\r?$'){throw 'Export lacked authenticated lobby binding'}
   $file=$sidecar.FullName.Substring(0,$sidecar.FullName.Length-4)
   if($meta -notmatch "(?im)^sha256=$((Get-FileHash $file).Hash)\r?$"){throw 'Export hash verification failed'}
-  Write-Host "BOUND_CHECKPOINT_EXPORT_PASS $file"
- }else{
+   if($meta -notmatch '(?m)^seed=-?\d+\r?$'){throw 'Original startup seed missing'}
+   $t.Restart()
+   do {
+    $count=@(0..($Players-1)|Where-Object {
+     $trace="$run\slot$_\private-export-continuation.txt"
+     (Test-Path $trace) -and @(Get-Content $trace).Count -eq 301
+    }).Count
+    if($t.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw "Source continuation samples incomplete: $run"}
+    Start-Sleep -Milliseconds 200
+   }until($count -eq $Players)
+   $hash=(Get-FileHash "$run\slot0\private-export-continuation.txt").Hash
+   foreach($i in 0..($Players-1)){if((Get-FileHash "$run\slot$i\private-export-continuation.txt").Hash -ne $hash){throw "Source peer $i diverged"}}
+   Write-Host "BOUND_CHECKPOINT_EXPORT_PASS $file"
+   if($ExerciseMove){
+    $states=@(Get-Content "$run\slot0\private-export-continuation.txt"|ForEach-Object {($_ -split " ",2)[1]}|Sort-Object -Unique)
+    if($states.Count -lt 2 -or !(Select-String -Path "$run\slot1\startup-trace.txt" -Pattern "PRIVATE_JOURNAL_MOVE_SENT" -Quiet)){throw "Movement fixture did not exercise changing simulation state"}
+    Write-Host "SOURCE_MOVEMENT_STATES=$($states.Count)"
+   }
+   Write-Host "SOURCE_CONTINUATION_PASS peers=$Players matching_frames=301 hash=$hash"
+  }elseif($Mode -in 'Resume','DelayedResume','FailedLoad'){
+   $t.Restart()
+   do{
+    $count=@(0..($Players-1)|Where-Object {
+     $status="$run\slot$_\private-fresh-resume.txt"
+     (Test-Path $status) -and (Get-Content $status -Raw) -match 'FRESH_RESUME_(PASS|FAILED)'
+    }).Count
+    if($t.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw "Resume barrier result incomplete: $run"}
+    Start-Sleep -Milliseconds 200
+   }until($count -eq $Players)
+   $logs=@(0..($Players-1)|ForEach-Object {Get-Content "$run\slot$_\private-fresh-resume.txt" -Raw})
+   if($Mode -eq 'FailedLoad'){
+    foreach($i in 0..($Players-1)){
+     if($logs[$i] -notmatch 'FRESH_RESUME_FAILED' -or $logs[$i] -match 'RESUME_BARRIER_RELEASE' -or (Test-Path "$run\slot$i\private-fresh-resume-frames.txt")){throw "Peer $i advanced despite restore failure"}
+    }
+    if($logs[-1] -notmatch 'RESUME_LOCAL_REJECTED' -or $logs[0] -match 'RESUME_BARRIER_ALL_READY'){throw 'Failure path did not reject release'}
+    Write-Host "RESUME_BARRIER_FAILURE_PASS peers=$Players released=0 continuation_frames=0"
+   }else{
+    $readyTicks=@();$releaseTicks=@()
+    foreach($i in 0..($Players-1)){
+     if($logs[$i] -notmatch 'FRESH_RESUME_PASS preflight=1 load=0 state=1 network=1 barrier=1'){throw "Peer $i failed resume: $($logs[$i])"}
+     if($logs[$i] -notmatch 'RESUME_LOCAL_READY slot=\d+ tick=(\d+)'){throw "Peer $i readiness not logged"}
+     $readyTicks+=[uint64]$Matches[1]
+     if($logs[$i] -notmatch 'RESUME_BARRIER_RELEASE slot=\d+ tick=(\d+)'){throw "Peer $i release not logged"}
+     $releaseTicks+=[uint64]$Matches[1]
+    }
+    $maxReady=($readyTicks|Measure-Object -Maximum).Maximum
+    $minRelease=($releaseTicks|Measure-Object -Minimum).Minimum
+    if($minRelease -lt $maxReady -or @([regex]::Matches($logs[0],'RESUME_PEER_READY')).Count -ne ($Players-1) -or $logs[0] -notmatch 'RESUME_BARRIER_ALL_READY'){throw 'Early or incomplete barrier release'}
+    if($Mode -eq 'DelayedResume'){
+     if($logs[-1] -notmatch 'RESUME_BARRIER_PREPARED slot=\d+ tick=(\d+)'){throw 'Delayed peer preparation not logged'}
+     if($readyTicks[-1]-[uint64]$Matches[1] -lt 5000){throw 'Deliberate delay was bypassed'}
+    }
+    $source=Join-Path (Split-Path (Split-Path $Checkpoint -Parent) -Parent) 'private-export-continuation.txt'
+    $expectedHash=(Get-FileHash $source).Hash
+    $t.Restart()
+    do{
+     $count=@(0..($Players-1)|Where-Object {
+      $trace="$run\slot$_\private-fresh-resume-frames.txt"
+      (Test-Path $trace) -and @(Get-Content $trace).Count -eq 301
+     }).Count
+     if($t.Elapsed.TotalSeconds -gt $TimeoutSeconds){throw "Resumed continuation samples incomplete: $run"}
+     Start-Sleep -Milliseconds 200
+    }until($count -eq $Players)
+    foreach($i in 0..($Players-1)){
+     if((Get-FileHash "$run\slot$i\private-fresh-resume-frames.txt").Hash -ne $expectedHash){
+      $sourceLines=Get-Content $source;$actualLines=Get-Content "$run\slot$i\private-fresh-resume-frames.txt"
+      $first=0;while($first -lt 301 -and $sourceLines[$first] -eq $actualLines[$first]){$first++}
+      throw "Source-equivalence failed slot=$i row=$first expected=$($sourceLines[$first]) actual=$($actualLines[$first])"
+     }
+    }
+    Write-Host "RESUME_BARRIER_PASS mode=$Mode peers=$Players all_verified_before_release=True frames=301 source_equivalence=True"
+   }
+  }else{
   Start-Sleep -Seconds 2
   $hostLog=Get-Content "$run\slot0\private-compatibility.txt" -Raw
   if($Mode -eq 'Verify'){
@@ -107,6 +185,8 @@ try {
    if($hostLog -notmatch '@resume-checkpoint'){throw 'Missing checkpoint diagnosis absent'}
   }elseif($Mode -eq 'MetadataConflict'){
    if($hostLog -notmatch '@resume-metadata'){throw 'Different metadata diagnosis absent'}
+  }elseif($Mode -eq 'MixedMode'){
+   if($hostLog -notmatch '@resume-mode'){throw 'Resume mode disagreement diagnosis absent'}
   }
   if($hostLog -match 'AUTO_KEY_START_COMMITTED'){throw 'Checkpoint lobby started a match before coordinated load barrier exists'}
   Write-Host "RESUME_PREFLIGHT_$($Mode.ToUpperInvariant())_PASS peers=$Players actual=$actual"
