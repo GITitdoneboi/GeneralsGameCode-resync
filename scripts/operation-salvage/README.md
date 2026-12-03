@@ -47,3 +47,8 @@ Reproduce with scripts/test-private-lan-resume-preflight.ps1
 -Mode Export -Players 3 -AIPlayers 1 -ExportFrame 400 -ExerciseSalvage,
 providing isolated -Binary and -Runtime paths.
 Model recolour code is compiled, but visual confirmation remains outstanding.
+
+## Normal LAN regression
+With Salvage disabled: ordinary three-player LAN movement, checkpoint export
+and 301 matching continuation frames passed (73 distinct movement states).
+Evidence: build/resume-lobby-tests/20261203-161611-Export-f73ca6d3
