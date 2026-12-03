@@ -971,9 +971,18 @@ bool privateLanTestReconnectProof(){
     const bool setupOK=valid && rejoinCheckSetupAndRules(ticket);
     const std::string setupLog=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin.txt";
     if(valid)rejoinLog(setupLog,setupOK?"REJOIN_SETUP_RULES_VERIFIED":"REJOIN_SETUP_RULES_REJECTED",ticket.receipt.slot);
-    const bool authenticated=setupOK && rejoinGuestProbe(ticket,GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF",nullptr,0)!=0);
+    std::string receivedPath;RejoinSnapshot snap;
+    const bool authenticated=setupOK && rejoinGuestProbe(ticket,GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF",nullptr,0)!=0,receivedPath,snap);
     const std::string path=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-probe.txt";
     rejoinLog(path,authenticated?"REJOIN_SNAPSHOT_RECEIVED_NOT_JOINED":setupOK?"REJOIN_PROOF_REJECTED":valid?"REJOIN_SETUP_RULES_REJECTED":"REJOIN_TICKET_REJECTED",ticket.receipt.slot);
+    if(authenticated && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0)){
+        extern bool privateLanBeginReconnectBootstrap(const char *,unsigned,unsigned,unsigned,int,const std::string &,const unsigned[6],const unsigned char[32]);
+        const unsigned state[6]={snap.frame,snap.crc,snap.rng,snap.counter,ticket.receipt.mask,snap.bytes};
+        if(ticket.port>=65535u || !privateLanBeginReconnectBootstrap(ticket.options,ticket.localIP,ticket.port+1,ticket.receipt.slot,ticket.seed,receivedPath,state,snap.sha.data())){
+            const std::string loadLog=std::string(TheGlobalData->getPath_UserData().str())+"private-rejoin-load.txt";
+            rejoinLog(loadLog,"REJOIN_LOAD_BOOTSTRAP_FAILED",ticket.receipt.slot);
+        }
+    }
     return true;
 }
 // Only invoked on the engine thread. The worker never accesses game objects.

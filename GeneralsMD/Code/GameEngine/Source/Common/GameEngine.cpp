@@ -3188,6 +3188,83 @@ struct PrivateResumeReadLock
         return file!=INVALID_HANDLE_VALUE;
     }
 };
+struct PrivateReconnectBootstrapState {
+    bool pending=false,held=false;
+    std::string path;
+    unsigned state[6]={},digest[8]={},slot=0;
+};
+static PrivateReconnectBootstrapState privateReconnectBootstrap;
+bool privateLanBeginReconnectBootstrap(const char *options,unsigned localIP,unsigned newPort,unsigned slot,int seed,
+    const std::string &path,const unsigned state[6],const unsigned char digest[32]){
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+        !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_REJOIN_LOAD",nullptr,0) || TheLAN || TheNetwork ||
+        !slot || slot>=MAX_SLOTS || newPort<1024 || newPort>65535 || privateReconnectBootstrap.pending)return false;
+    class ReconnectBootstrapLAN : public LANAPI {
+    public:
+        LANGameInfo *setup(unsigned ip,const char *opts,unsigned localSlot){
+            m_localIP=ip;m_inLobby=false;m_isInLANMenu=false;m_currentGame=new LANGameInfo(ip);m_games=m_currentGame;
+            m_currentGame->enterGame();
+            if(!ParseAsciiStringToGameInfo(m_currentGame,AsciiString(opts)) || m_currentGame->getLocalSlotNum()!=(int)localSlot)return nullptr;
+            m_name=m_currentGame->getLANSlot(localSlot)->getName();return m_currentGame;
+        }
+    };
+    Transport *transport=new Transport;
+    if(!transport || !transport->init(localIP,(UnsignedShort)newPort)){delete transport;return false;}
+    auto lan=new ReconnectBootstrapLAN;TheLAN=lan;
+    auto game=lan->setup(localIP,options,slot);
+    if(!game || game->getSeed()!=seed){delete transport;delete lan;TheLAN=nullptr;return false;}
+    unsigned roster=0;
+    for(int i=0;i<MAX_SLOTS;++i)if(game->getLANSlot(i)->isHuman()){
+        roster|=1u<<i;game->getLANSlot(i)->setPort((UnsignedShort)newPort);
+    }
+    if(roster!=state[4]){delete transport;delete lan;TheLAN=nullptr;return false;}
+    TheGameInfo=game;
+    TheNetwork=NetworkInterface::createNetwork();TheNetwork->init();
+    TheNetwork->setLocalAddress(localIP,newPort);TheNetwork->attachTransport(transport);
+    TheNetwork->parseUserList(game);
+    game->startGame(0);
+    TheWritableGlobalData->m_pendingFile=game->getMap();
+    GameMessage *msg=TheMessageStream->appendMessage(GameMessage::MSG_NEW_GAME);
+    msg->appendIntegerArgument(GAME_LAN);
+    TheWritableGlobalData->m_useFpsLimit=false;InitRandom(seed);
+    privateReconnectBootstrap.path=path;privateReconnectBootstrap.slot=slot;
+    memcpy(privateReconnectBootstrap.state,state,24);memcpy(privateReconnectBootstrap.digest,digest,32);
+    privateReconnectBootstrap.pending=true;return true;
+}
+static bool privateReconnectBootstrapProbe(){
+    auto &job=privateReconnectBootstrap;
+    if(!job.pending || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() || !TheGameLogic->getFrame())return false;
+    job.pending=false;job.held=true;
+    const unsigned *state=job.state;
+    PrivateResumeReadLock lock;unsigned actual[8]={};
+    WIN32_FILE_ATTRIBUTE_DATA attrs={};
+    bool valid=TheGameLogic->getFrame()==1 && TheNetwork && TheGameInfo && TheGameLogic->getGameMode()==GAME_LAN &&
+        TheNetwork->getLocalPlayerID()==(int)job.slot && lock.open(job.path.c_str()) &&
+        GetFileAttributesExA(job.path.c_str(),GetFileExInfoStandard,&attrs) && !attrs.nFileSizeHigh && attrs.nFileSizeLow==state[5] &&
+        privateHistoryDigest(AsciiString(job.path.c_str()),actual,RECOVERY_LIMIT) && !memcmp(actual,job.digest,32);
+    SaveCode loaded=SC_ERROR;NetworkInterface *original=TheNetwork;
+    if(valid){
+        struct Scope{
+            Scope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1");SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
+            ~Scope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
+        } scope;
+        try{
+            AvailableGameInfo info;info.filename=job.path.c_str();info.next=nullptr;info.prev=nullptr;
+            TheGameState->getSaveGameInfoFromFile(info.filename,&info.saveGameInfo);loaded=TheGameState->loadGame(info);
+        }catch(...){loaded=SC_ERROR;}
+    }
+    bool same=loaded==SC_OK && TheNetwork==original && TheNetwork->getLocalPlayerID()==(int)job.slot &&
+        TheGameLogic->getFrame()==state[0] && TheGameLogic->getCRC(CRC_RECALC)==state[1] &&
+        GetGameLogicRandomSeedCRC()==state[2] && (unsigned)TheGameLogic->getObjectIDCounter()==state[3];
+    bool networkReady=same && privateLanFreshResumeNetwork(state[0]) && privateCheckRoster(state[4]);
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("private-rejoin-load.txt");
+    if(FILE *out=fopen(path.str(),"w")){
+        fprintf(out,"REJOIN_LOAD_%s verified=%d load=%d state=%d network=%d held=1 slot=%u frame=%u crc=%08X rng=%08X counter=%u\n",
+            networkReady?"PASS":"FAILED",valid,(int)loaded,same,networkReady,job.slot,TheGameLogic->getFrame(),
+            TheGameLogic->getCRC(CRC_RECALC),GetGameLogicRandomSeedCRC(),TheGameLogic->getObjectIDCounter());fclose(out);
+    }
+    return true;
+}
 static bool privateFreshResumeProbe()
 {
     static bool restored=false,failed=false;
@@ -4742,6 +4819,7 @@ void GameEngine::update()
             privateCompleteManualExport();
             privateFixtureFinishPoll();
             privateLanDiagnostics();
+            if(privateReconnectBootstrap.held)return;
 
 			if (TheNetwork != nullptr)
 			{
@@ -4759,7 +4837,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; if(privateFreshResumeProbe())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();

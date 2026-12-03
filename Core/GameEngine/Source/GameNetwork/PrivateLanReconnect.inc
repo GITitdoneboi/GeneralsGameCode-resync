@@ -180,7 +180,7 @@ static void rejoinRecordStart(const CompatMatchBinding &binding,LANGameInfo *gam
     try{std::thread([job](){try{job->run();}catch(...){job->cancelled=true;}}).detach();}catch(...){return;}
     rejoinHostProbe=job;rejoinLog(log,"REJOIN_PROBE_LISTENING",0);
 }
-static bool rejoinGuestProbe(const RejoinTicket &t,bool wrongProof){
+static bool rejoinGuestProbe(const RejoinTicket &t,bool wrongProof,std::string &receivedPath,RejoinSnapshot &receivedSnapshot){
     if(!t.receipt.slot)return false;
     // A restarted process may not yet have initialized the LAN socket layer.
     WSADATA winsock={};if(WSAStartup(MAKEWORD(2,2),&winsock))return false;
@@ -231,5 +231,5 @@ static bool rejoinGuestProbe(const RejoinTicket &t,bool wrongProof){
     if(count<=0 || (unsigned)count>=sizeof(meta) || !identityWriteNew(path+".txt",meta,count)){
         DeleteFileA(path.c_str());return false;
     }
-    return true;
+    receivedPath=path;receivedSnapshot=snap;return true;
 }

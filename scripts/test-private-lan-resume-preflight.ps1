@@ -259,6 +259,7 @@ public static class ResumePickerNativeWindows {
     foreach($wrong in @($true,$false)){
      if(Test-Path $resultFile){Remove-Item -LiteralPath $resultFile}
      $env:GENERALS_RESYNC_TEST_REJOIN_WRONG_PROOF=if($wrong){'1'}else{$null}
+     $env:GENERALS_RESYNC_TEST_REJOIN_LOAD=if(!$wrong){'1'}else{$null}
      $replacement=Start-Process $exe -WorkingDirectory $Runtime -ArgumentList '-win -nologo -noshellmap -useCwd' -PassThru
      $procs+=$replacement
      $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -270,6 +271,16 @@ public static class ResumePickerNativeWindows {
      if((Get-Content $resultFile -Raw).Trim() -ne $expectedProof){throw "Proof result mismatch: $(Get-Content $resultFile -Raw)"}
      if($replacement.Id -eq $oldPid -or $procs[0].HasExited -or $procs[0].Id -ne $hostPid){throw 'Host or original guest process identity invalid'}
      Write-Host "$expectedProof restarted_pid=$($replacement.Id) original_host_pid=$hostPid"
+     if(!$wrong){
+      $loadLog="$run\slot$last\private-rejoin-load.txt";$timer.Restart()
+      while(!(Test-Path $loadLog)){
+       if($replacement.HasExited -or $procs[0].HasExited -or $timer.Elapsed.TotalSeconds -gt 60){throw 'Restarted slot load result missing'}
+       Start-Sleep -Milliseconds 200
+      }
+      $loaded=Get-Content $loadLog -Raw
+      if($loaded -notmatch "REJOIN_LOAD_PASS verified=1 load=0 state=1 network=1 held=1 slot=$last frame=(\d+)"){throw "Detached load failed: $loaded"}
+      Write-Host "DETACHED_REJOIN_LOAD_PASS $($loaded.Trim())"
+     }
      Stop-Process -Id $replacement.Id -Force;$replacement.WaitForExit(15000)|Out-Null
     }
     $rejoinGuestLog=Get-Content "$run\slot$last\private-rejoin.txt" -Raw
