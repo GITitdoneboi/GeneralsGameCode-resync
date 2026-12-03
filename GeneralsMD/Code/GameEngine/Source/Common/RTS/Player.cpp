@@ -3920,6 +3920,9 @@ bool operationSalvageCanSelect(const Object *obj, const Player *player)
 {
 	if (!obj || !player)
 		return false;
+	if (operationSalvageOpeningEnabled() && obj->isKindOf(KINDOF_HERO) &&
+		obj->isDisabledByType(DISABLED_SCRIPT_DISABLED))
+		return false;
 	if (!operationSalvageActive() || !operationSalvageIsSharedUnit(obj))
 		return obj->getControllingPlayer() == player;
 	if (!salvageEligible(obj, player))
@@ -3931,6 +3934,9 @@ bool operationSalvageCanSelect(const Object *obj, const Player *player)
 bool operationSalvageCanIssue(const Object *obj, const Player *player)
 {
 	if (!obj || !player)
+		return false;
+	if (operationSalvageOpeningEnabled() && obj->isKindOf(KINDOF_HERO) &&
+		obj->isDisabledByType(DISABLED_SCRIPT_DISABLED))
 		return false;
 	if (!operationSalvageActive() || !operationSalvageIsSharedUnit(obj))
 		return obj->getControllingPlayer() == player;

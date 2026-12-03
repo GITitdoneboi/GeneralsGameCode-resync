@@ -407,6 +407,23 @@ Bool VictoryConditions::hasSinglePlayerBeenDefeated(Player *player)
 
 	if (operationSalvageOpeningEnabled() && operationSalvageParticipant(player))
 	{
+		// Downing one commander never eliminates that player: any surviving
+		// personal hero can rescue the others. A total incapacitation ends the run.
+		Bool hasHero = FALSE;
+		Bool activeHero = FALSE;
+		for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
+		{
+			Player *owner = hero->getControllingPlayer();
+			if (!hero->isKindOf(KINDOF_HERO) || !operationSalvageParticipant(owner) ||
+				!owner->isPlayerActive() || (owner != player && player->getRelationship(hero->getTeam()) != ALLIES))
+				continue;
+			hasHero = TRUE;
+			if (!hero->isEffectivelyDead() && !hero->isDestroyed() &&
+				!hero->isDisabledByType(DISABLED_SCRIPT_DISABLED))
+				activeHero = TRUE;
+		}
+		if (hasHero && !activeHero)
+			return true;
 		// Cooperating commanders have one army. A hero-only opening and loss
 		// of a personal hero must not trigger the standard no-buildings rule.
 		// An explicit surrender still defeats that particular commander.

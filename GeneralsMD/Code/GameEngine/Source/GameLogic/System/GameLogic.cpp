@@ -3998,7 +3998,7 @@ static void operationSalvageCaptureTick()
 		{
 			Player *commander = hero->getControllingPlayer();
 			if (!hero->isKindOf(KINDOF_HERO) || hero->isEffectivelyDead() ||
-				hero->isDestroyed() || hero->isContained() ||
+				hero->isDestroyed() || hero->isContained() || hero->isDisabledByType(DISABLED_SCRIPT_DISABLED) ||
 				!operationSalvageParticipant(commander) || !commander->isPlayerActive() ||
 				target->getShroudedStatus(commander->getPlayerIndex()) != OBJECTSHROUD_CLEAR)
 				continue;
@@ -4038,6 +4038,64 @@ static void operationSalvageCaptureTick()
 				target->setCaptured(true);
 				commander->getDefaultTeam()->setActive();
 			}
+		}
+	}
+}
+
+static void operationSalvageReviveTick()
+{
+	if (!operationSalvageOpeningEnabled())
+		return;
+	const UnsignedInt frame = TheGameLogic->getFrame();
+	for (Object *down = TheGameLogic->getFirstObject(); down; down = down->getNextObject())
+	{
+		Player *owner = down->getControllingPlayer();
+		if (!down->isKindOf(KINDOF_HERO) || !operationSalvageParticipant(owner) ||
+			!down->isDisabledByType(DISABLED_SCRIPT_DISABLED) ||
+			down->isEffectivelyDead() || down->isDestroyed() || down->isContained())
+			continue;
+		Object *helper = nullptr;
+		for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
+		{
+			if (hero == down || !hero->isKindOf(KINDOF_HERO) ||
+				!operationSalvageParticipant(hero->getControllingPlayer()) ||
+				hero->isEffectivelyDead() || hero->isDestroyed() || hero->isContained() ||
+				hero->isDisabled() || owner->getRelationship(hero->getTeam()) != ALLIES)
+				continue;
+			AIUpdateInterface *ai = hero->getAI();
+			if (!ai || ai->isMoving())
+				continue;
+			const UnsignedInt *damage = hero->getBodyModule()->getLastDamageTimestamp();
+			if (damage && *damage <= frame && frame - *damage <= 1)
+				continue;
+			const Real dx = hero->getPosition()->x - down->getPosition()->x;
+			const Real dy = hero->getPosition()->y - down->getPosition()->y;
+			if (dx*dx + dy*dy <= 40.0f*40.0f && (!helper || hero->getID() < helper->getID()))
+				helper = hero;
+		}
+		// Reuse a serialized disable deadline on the already disabled hero.
+		// Deadline is one frame beyond completion, so the stock expiration
+		// handler cannot clear it before the revive tick sees it.
+		const UnsignedInt deadline = down->getDisabledUntil(DISABLED_PARALYZED);
+		if (!helper)
+		{
+			if (deadline)
+				down->clearDisabled(DISABLED_PARALYZED);
+			continue;
+		}
+		if (!deadline)
+		{
+			down->setDisabledUntil(DISABLED_PARALYZED, frame + 10*LOGICFRAMES_PER_SECOND + 1);
+			continue;
+		}
+		if (deadline - 1 <= frame)
+		{
+			down->clearDisabled(DISABLED_PARALYZED);
+			down->clearDisabled(DISABLED_SCRIPT_DISABLED);
+			down->clearStatus(MAKE_OBJECT_STATUS_MASK(OBJECT_STATUS_UNSELECTABLE));
+			BodyModuleInterface *body = down->getBodyModule();
+			body->setIndestructible(FALSE);
+			down->attemptHealing(body->getMaxHealth()*0.5f - body->getHealth(), helper);
 		}
 	}
 }
@@ -4184,6 +4242,7 @@ void GameLogic::update()
 	if (TheFramePacer->isTimeFrozen())
 		return;
 
+	operationSalvageReviveTick();
 	operationSalvageCaptureTick();
 	operationSalvageScoutTick();
 
@@ -4719,6 +4778,21 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 	if (xferCRC->getXferMode() == XFER_CRC)
 	{
 		xferCRC->xferUnsignedInt( &seed );
+	}
+	if (operationSalvageOpeningEnabled())
+	{
+		marker = "MARKER:SalvageRevive";
+		xferCRC->xferAsciiString(&marker);
+		for (Object *hero = m_objList; hero; hero = hero->getNextObject())
+		{
+			if (!hero->isKindOf(KINDOF_HERO) || !operationSalvageParticipant(hero->getControllingPlayer()))
+				continue;
+			UnsignedInt id = hero->getID(), deadline = hero->getDisabledUntil(DISABLED_PARALYZED);
+			Bool down = hero->isDisabledByType(DISABLED_SCRIPT_DISABLED);
+			xferCRC->xferUnsignedInt(&id);
+			xferCRC->xferBool(&down);
+			xferCRC->xferUnsignedInt(&deadline);
+		}
 	}
 	marker = "MARKER:ThePartitionManager";
 	xferCRC->xferAsciiString(&marker);

@@ -538,7 +538,22 @@ void ActiveBody::attemptDamage( DamageInfo *damageInfo )
 
 		if (!alreadyHandled)
 		{
-			// do the damage simplistic damage subtraction
+			// Personal heroes stay alive but incapacitated after lethal damage.
+			// Only Salvage uses SCRIPT_DISABLED to represent this state.
+			if (amount >= m_currentHealth && operationSalvageOpeningEnabled() &&
+				obj->isKindOf(KINDOF_HERO) && operationSalvageParticipant(obj->getControllingPlayer()))
+			{
+				amount = m_currentHealth > 1.0f ? m_currentHealth - 1.0f : 0.0f;
+				if (m_currentHealth < 1.0f)
+					internalChangeHealth(1.0f - m_currentHealth);
+				obj->clearDisabled(DISABLED_PARALYZED);
+				obj->setDisabled(DISABLED_SCRIPT_DISABLED);
+				obj->setStatus(MAKE_OBJECT_STATUS_MASK(OBJECT_STATUS_UNSELECTABLE));
+				setIndestructible(TRUE);
+				if (obj->getAI())
+					obj->getAI()->aiIdle(CMD_FROM_SCRIPT);
+				TheGameLogic->deselectObject(obj, PLAYERMASK_ALL, TRUE);
+			}
 			internalChangeHealth( -amount );
 		}
 
@@ -813,6 +828,12 @@ void ActiveBody::attemptHealing( DamageInfo *damageInfo )
 	}
 
 	Object* obj = getObject();
+
+	// Ordinary healing cannot bypass the cooperative revival timer.
+	if (operationSalvageOpeningEnabled() && obj->isKindOf(KINDOF_HERO) &&
+		operationSalvageParticipant(obj->getControllingPlayer()) &&
+		obj->isDisabledByType(DISABLED_SCRIPT_DISABLED))
+		return;
 
 	// srj sez: sorry, once yer dead, yer dead.
 	// Special case for bridges, cause the system now things they're dead
