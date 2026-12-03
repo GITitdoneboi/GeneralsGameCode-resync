@@ -641,6 +641,32 @@ void StartPressed()
 
 	if(isReady)
 	{
+		if(myGame->getMap().endsWithNoCase("MD_USA05.map"))
+		{
+			Int humans=0,ais=0,humanTeam=-2,aiTeam=-2;bool heroes[3]={};bool valid=true;
+			for(Int n=0;n<MAX_SLOTS;++n)
+			{
+				const GameSlot *slot=myGame->getSlot(n);
+				if(!slot || !slot->isOccupied())continue;
+				const PlayerTemplate *pt=slot->getPlayerTemplate()>=0?ThePlayerTemplateStore->getNthPlayerTemplate(slot->getPlayerTemplate()):nullptr;
+				Int hero=pt && pt->getName().compareNoCase("FactionAmerica")==0?0:
+					pt && pt->getName().compareNoCase("FactionChina")==0?1:
+					pt && pt->getName().compareNoCase("FactionGLA")==0?2:-1;
+				if(slot->isHuman())
+				{
+					++humans;if(humanTeam==-2)humanTeam=slot->getTeamNumber();
+					if(hero<0 || heroes[hero] || humanTeam<0 || slot->getTeamNumber()!=humanTeam)valid=false;
+					if(hero>=0)heroes[hero]=true;
+				}
+				else if(slot->isAI())
+				{++ais;aiTeam=slot->getTeamNumber();if(hero!=0 || slot->getState()!=SLOT_BRUTAL_AI)valid=false;}
+			}
+			if(!valid || humans<1 || humans>3 || ais!=1 || aiTeam<0 || humanTeam==aiTeam)
+			{
+				GadgetListBoxAddEntryText(listboxChatWindowLanGame,UnicodeString(L"Salvage: choose 1-3 DIFFERENT heroes on one team, and one Brutal Enemy USA on another team."),chatSystemColor,-1,0);
+				return;
+			}
+		}
         extern bool privateLanLobbyStartCheck();
         if(!privateLanLobbyStartCheck())return;
 		for( i = 0; i < MAX_SLOTS; i++ )
@@ -750,6 +776,18 @@ static void handlePlayerTemplateSelection(int index)
 			return;
 
 		Int oldTemplate = slot->getPlayerTemplate();
+		if(myGame->getMap().endsWithNoCase("MD_USA05.map") && slot->isHuman() && playerTemplate>=0)
+		{
+			for(Int n=0;n<MAX_SLOTS;++n)
+			{
+				const GameSlot *other=myGame->getSlot(n);
+				if(n!=index && other && other->isHuman() && other->getPlayerTemplate()==playerTemplate)
+				{
+					GadgetListBoxAddEntryText(listboxChatWindowLanGame,UnicodeString(L"That hero is already taken. Choose a different one."),chatSystemColor,-1,0);
+					lanUpdateSlotList();return;
+				}
+			}
+		}
 		slot->setPlayerTemplate(playerTemplate);
 
 		if (oldTemplate == PLAYERTEMPLATE_OBSERVER)

@@ -74,7 +74,8 @@ static Coord2D salvageKeyVelocity = {0, 0};
 static Bool salvageCameraEnabled()
 {
 	// Isolated Salvage preview only; no input changes in the normal game.
-	static const bool enabled=std::getenv("GENERALS_SALVAGE_SOLO_PREVIEW")!=nullptr;
+	static const bool enabled=std::getenv("GENERALS_SALVAGE_SOLO_PREVIEW")!=nullptr ||
+		std::getenv("GENERALS_SALVAGE_LAN_PREVIEW")!=nullptr;
 	return enabled && !(TheShell && TheShell->isShellActive());
 }
 
@@ -92,6 +93,7 @@ static void salvageCameraTrace(Bool scrolling, Real step)
 	AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-camera-trace.tsv");
 	if(FILE *f=std::fopen(path.str(),"a"))
 	{
+		std::fseek(f,0,SEEK_END);
 		if(std::ftell(f)==0)std::fprintf(f,"frame\tsamples\tscrolling\tmean_ms\tmax_ms\tclamped\tmax_world_step\ttotal_world_step\n");
 		std::fprintf(f,"%u\t%u\t%u\t%.3f\t%.3f\t%u\t%.3f\t%.3f\n",
 			(unsigned)TheGameLogic->getFrame(),samples,scrollSamples,(double)(msTotal/samples),

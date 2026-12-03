@@ -287,7 +287,7 @@ bool canSelectionReviveHero(const Object *target)
 	}
 	return false;
 }
-static bool canSelectionReclaimVehicle(const Object *target)
+static bool canSelectionCaptureSalvageTarget(const Object *target)
 {
 	const Player *local = ThePlayerList->getLocalPlayer();
 	if (!operationSalvageCaptureTarget(target) || !operationSalvageParticipant(local) ||
@@ -2474,10 +2474,10 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 		}
 		return createEnterMessage(draw, type);
 	}
-	else if (draw && !TheInGameUI->isInForceAttackMode() && canSelectionReclaimVehicle(obj))
+	else if (draw && !TheInGameUI->isInForceAttackMode() && canSelectionCaptureSalvageTarget(obj))
 	{
 		// The target-object command is synchronized, like normal unit entry.
-		// Salvage heroes interpret neutral equipment as a capture order.
+		// Salvage heroes interpret capturable neutral buildings or equipment as a capture order.
 		if (type == DO_HINT)
 		{
 			GameMessage *hint = TheMessageStream->appendMessage(GameMessage::MSG_CAPTUREBUILDING_HINT);

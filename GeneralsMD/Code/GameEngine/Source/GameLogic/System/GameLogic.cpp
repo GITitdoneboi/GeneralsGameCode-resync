@@ -822,8 +822,25 @@ static void operationSalvagePopulateCampaignPreview()
 	salvagePreviewPoints.clear();
 	Player *commander=ThePlayerList->findPlayerWithNameKey(NAMEKEY("SalvageCommander"));
 	Player *enemy=ThePlayerList->findPlayerWithNameKey(NAMEKEY("SalvageEnemy"));
+	Player *heroOwners[3]={commander,commander,commander};
+	if(TheGameLogic->isInLanGame())
+	{
+		heroOwners[0]=heroOwners[1]=heroOwners[2]=nullptr;
+		for(Int slot=0;slot<MAX_SLOTS;++slot)
+		{
+			Player *player=ThePlayerList->getPlayerFromSlotIndex(slot);
+			if(!player || !player->isPlayableSide())continue;
+			if(player->getPlayerType()==PLAYER_COMPUTER){enemy=player;continue;}
+			if(player->getPlayerType()!=PLAYER_HUMAN || !player->getPlayerTemplate())continue;
+			const AsciiString &faction=player->getPlayerTemplate()->getName();
+			Int hero=faction.compareNoCase("FactionAmerica")==0?0:
+				faction.compareNoCase("FactionChina")==0?1:
+				faction.compareNoCase("FactionGLA")==0?2:-1;
+			if(hero>=0 && !heroOwners[hero])heroOwners[hero]=player;
+		}
+	}
 	Player *neutral=ThePlayerList->getNeutralPlayer();
-	if (!commander || !enemy || !neutral)
+	if ((!heroOwners[0] && !heroOwners[1] && !heroOwners[2]) || !enemy || !neutral)
 		return;
 
 	Region3D extent;
@@ -841,14 +858,20 @@ static void operationSalvagePopulateCampaignPreview()
 	Coord3D end={extent.lo.x+w*enemyX,extent.lo.y+h*(hard?0.80f:0.76f),0};
 
 	// Keep the three heroes close enough to cooperate immediately.
-	Object *burton=salvagePreviewSpawn("AmericaInfantryColonelBurton","salvage_hero_burton",commander,start);
-	if (!burton) return;
-	start=*burton->getPosition();
+	static const char *heroTypes[]={"AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","Demo_GLAInfantryJarmenKell"};
+	static const char *heroNames[]={"salvage_hero_burton","salvage_hero_lotus","salvage_hero_kell"};
+	Object *burton=nullptr; // first actual hero is the native terrain connectivity anchor.
+	Coord3D pos=start;
+	for(Int hero=0;hero<3;++hero)
+	{
+		if(!heroOwners[hero])continue;
+		pos=start;
+		if(burton){if(hero==1)pos.x+=hard?35:75;else if(hard)pos.y+=35;else pos.x-=75;}
+		Object *unit=salvagePreviewSpawn(heroTypes[hero],heroNames[hero],heroOwners[hero],pos,burton);
+		if(unit && !burton){burton=unit;start=*unit->getPosition();}
+	}
+	if(!burton)return;
 	salvagePreviewRemember("InitialCameraPosition",start);
-	Coord3D pos=start;pos.x+=hard?35:75;
-	salvagePreviewSpawn("ChinaInfantryBlackLotus","salvage_hero_lotus",commander,pos,burton);
-	pos=start;if(hard)pos.y+=35;else pos.x-=75;
-	salvagePreviewSpawn("Demo_GLAInfantryJarmenKell","salvage_hero_kell",commander,pos,burton);
 
 	Object *hq=salvagePreviewSpawn("AmericaCommandCenter","salvage_enemy_hq",enemy,end,burton);
 	if (hq) end=*hq->getPosition();
@@ -891,7 +914,40 @@ static void operationSalvagePopulateCampaignPreview()
 	}
 	// Scouts patrol three lanes; guards defend three caches and the enemy HQ.
 	static const char *lanes[]={"west","east","road"};
-	if (hard) salvagePreviewRoadPatrols(burton,enemy);
+	if (hard)
+	{
+		salvagePreviewRoadPatrols(burton,enemy);
+		// A real enemy-operated dozer travels the road with two armed escorts.
+		// Choose a road node near the forward half of the approach.
+		Coord3D forward={start.x+(end.x-start.x)*0.58f,start.y+(end.y-start.y)*0.58f,0};
+		Int route=-1,node=0;Real best=1.0e20f;
+		for(Int r=0;r<(Int)salvageRoadRoutes.size();++r)
+			for(Int n=0;n<(Int)salvageRoadRoutes[r].size();++n)
+			{
+				const Real d=salvageRoadDistance(forward,salvageRoadRoutes[r][n]);
+				if(d<best){best=d;route=r;node=n;}
+			}
+		if(route>=0)
+		{
+			forward=salvageRoadRoutes[route][node];
+			Object *dozer=salvagePreviewSpawn("AmericaVehicleDozer","salvage_scout_dozer_1",enemy,forward,burton);
+			if(dozer)
+			{
+				const Int dir=node+1<(Int)salvageRoadRoutes[route].size()?1:-1;
+				salvageRoadAgents.push_back({dozer->getID(),route,node,dir,*dozer->getPosition(),0,false});
+				for(Int i=0;i<2;++i)
+				{
+					Coord3D escortPos=*dozer->getPosition();escortPos.x+=(i?45:-45);
+					AsciiString name;name.format("salvage_escort_dozer_%d",i+1);
+					salvagePreviewSpawn(i?"AmericaInfantryMissileDefender":"AmericaInfantryRanger",name.str(),enemy,escortPos,burton);
+				}
+			}
+		}
+		// Forward construction is terrain-checked at actual build time.
+		pos=forward;pos.x+=180;pos.y+=120;salvagePreviewRemember("salvage_enemy_forward_power",pos);
+		pos=forward;pos.x+=260;pos.y+=220;salvagePreviewRemember("salvage_enemy_forward_barracks",pos);
+		pos=forward;pos.x-=160;pos.y+=80;salvagePreviewRemember("salvage_enemy_forward_defense",pos);
+	}
 	else for (Int i=0;i<3;++i)
 	{
 		const Real offset=(i==0 ? -330.0f : i==1 ? 330.0f : 0.0f);
@@ -913,6 +969,18 @@ static void operationSalvagePopulateCampaignPreview()
 			pos=patrol[0];pos.x+=45;
 			scout.format("salvage_scout_%s_2",lanes[i]);
 			salvagePreviewSpawn("AmericaInfantryRanger",scout.str(),enemy,pos,burton);
+		}
+	}
+	if(hard)
+	{
+		// Dedicated home defenders: no road assignments, reinforcements or scout alerts.
+		static const Real posts[][2]={{-380,-120},{-300,-290},{-90,-370},{250,-310},{390,-40},{-330,220}};
+		for(Int i=0;i<6;++i)
+		{
+			pos=end;pos.x+=posts[i][0];pos.y+=posts[i][1];pos.z=0;
+			AsciiString name;name.format("salvage_guard_sniper_%d",i);
+			Object *guard=salvagePreviewSpawn("AmericaInfantryPathfinder",name.str(),enemy,pos,burton);
+			if(guard){name.format("salvage_guard_home_sniper_%d",i);salvagePreviewRemember(name.str(),*guard->getPosition());}
 		}
 	}
 	for (Int i=0;i<(hard?12:8);++i)
@@ -1796,7 +1864,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	DEBUG_ASSERTCRASH(m_frame == 0, ("framecounter expected to be 0 here"));
 
-	const bool salvageCampaign = operationSalvageCampaignPreview() && !loadingSaveGame && !TheGameInfo;
+	const bool salvageCampaign = operationSalvageCampaignPreview() && !loadingSaveGame;
+	const bool salvageNetwork = salvageCampaign && TheGameInfo && isInLanGame();
 	// Campaign mission INI overrides are not part of the Salvage rules.
 	if (!salvageCampaign)
 		loadMapINI( TheGlobalData->m_mapName );
@@ -1808,7 +1877,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		TheSidesList->clear();
 		static const char *const names[] = {"", "PlyrCivilian", "SalvageCommander", "SalvageEnemy"};
 		static const char *const factions[] = {"", "FactionCivilian", "FactionAmerica", "FactionAmerica"};
-		for (Int i=0; i<4; ++i)
+		for (Int i=0; i<(salvageNetwork?2:4); ++i)
 		{
 			Dict d;
 			d.setAsciiString(TheKey_playerName, names[i]);
@@ -1878,6 +1947,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			playerName.format("player%d", i);
 			d.setAsciiString(TheKey_playerName, playerName);
 			d.setBool(TheKey_playerIsHuman, slot->isHuman());
+			if(salvageNetwork && slot->isAI())d.setInt(TheKey_playerStartMoney,30000);
 			d.setUnicodeString(TheKey_playerDisplayName, slot->getName());
 			const PlayerTemplate* pt;
 			if (slot->getPlayerTemplate() >= 0)
@@ -2301,7 +2371,9 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			else
 			{
 				// remove shroud for the player in MP games
-				if (!TheMultiplayerSettings->isShroudInMultiplayer())
+				if(salvageNetwork && operationSalvageParticipant(player))
+					ThePartitionManager->revealMapForPlayerPermanently(player->getPlayerIndex());
+				else if (!salvageNetwork && !TheMultiplayerSettings->isShroudInMultiplayer())
 					ThePartitionManager->revealMapForPlayer( player->getPlayerIndex() );
 			}
 		}
@@ -2483,8 +2555,9 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	if (salvageCampaign)
 		operationSalvagePopulateCampaignPreview();
 
-	// place initial network buildings/units
-	if (TheGameInfo && !loadingSaveGame)
+	// The USA05 runtime layout has already supplied all units.
+	// place initial network buildings/units for ordinary maps
+	if (TheGameInfo && !loadingSaveGame && !salvageNetwork)
 	{
 		Int progressCount = LOAD_PROGRESS_LOOP_INITIAL_NETWORK_BUILDINGS;
 		for (int i=0; i<MAX_SLOTS; ++i)
@@ -4426,13 +4499,30 @@ extern __int64 Total_Load_3D_Assets;
 // ------------------------------------------------------------------------------------------------
 bool operationSalvageCaptureTarget(const Object *target)
 {
-	return target && operationSalvageOpeningEnabled() && ThePlayerList &&
-		target->getControllingPlayer() == ThePlayerList->getNeutralPlayer() &&
-		!target->isEffectivelyDead() && !target->isDestroyed() && !target->isContained() &&
-		!target->isKindOf(KINDOF_STRUCTURE) &&
-		(target->isKindOf(KINDOF_VEHICLE) || target->isKindOf(KINDOF_DOZER)) &&
+	if (!target || !operationSalvageOpeningEnabled() || !ThePlayerList ||
+		target->getControllingPlayer() != ThePlayerList->getNeutralPlayer() ||
+		target->isEffectivelyDead() || target->isDestroyed() || target->isContained())
+		return false;
+	if (target->isKindOf(KINDOF_STRUCTURE))
+	{
+		// Only neutral tech buildings that ordinary infantry can capture;
+		// never scenery, occupied garrisons, or structures under construction.
+		const ContainModuleInterface *contain = target->getContain();
+		return target->isKindOf(KINDOF_CAPTURABLE) &&
+			!target->isKindOf(KINDOF_IMMUNE_TO_CAPTURE) &&
+			!target->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
+			!target->testStatus(OBJECT_STATUS_SOLD) &&
+			(!contain || contain->getContainCount() == 0);
+	}
+	return (target->isKindOf(KINDOF_VEHICLE) || target->isKindOf(KINDOF_DOZER)) &&
 		(std::strncmp(target->getName().str(), "salvage_capture_", 16) == 0 ||
 			target->isDisabledByType(DISABLED_UNMANNED));
+}
+
+Real operationSalvageCaptureRadius(const Object *target)
+{
+	return target && target->isKindOf(KINDOF_STRUCTURE) ?
+		(std::max)(40.0f,target->getGeometryInfo().getBoundingCircleRadius()+10.0f) : 40.0f;
 }
 
 static void operationSalvageAlertEnemies(const Coord3D &position, const Player *commander)
@@ -4446,6 +4536,7 @@ static void operationSalvageAlertEnemies(const Coord3D &position, const Player *
 		if (!owner || owner->getPlayerType() != PLAYER_COMPUTER || enemy->isEffectivelyDead() ||
 			enemy->isDestroyed() || enemy->isContained() || enemy->isDisabled() ||
 			enemy->isKindOf(KINDOF_IMMOBILE) ||
+			enemy->getName().startsWithNoCase("salvage_guard_sniper_") ||
 			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)) ||
 			commander->getRelationship(enemy->getTeam()) != ENEMIES)
 			continue;
@@ -4465,14 +4556,15 @@ static void operationSalvageCaptureTick()
 	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
 		return;
 
-	const Real captureRadiusSquared = 40.0f * 40.0f;
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	for (Object *target = TheGameLogic->getFirstObject(); target; target = target->getNextObject())
 	{
-		// Authored abandoned equipment and vehicles whose crews have been removed.
+		// Neutral tech buildings and vehicles whose crews have been removed.
 		if (!operationSalvageCaptureTarget(target))
 			continue;
-
+		const bool building=target->isKindOf(KINDOF_STRUCTURE);
+		const Real radius=operationSalvageCaptureRadius(target);
+		const Real captureRadiusSquared=radius*radius;
 		Object *best = nullptr;
 		Real bestDistance = captureRadiusSquared;
 		const Coord3D position = *target->getPosition();
@@ -4536,7 +4628,7 @@ static void operationSalvageCaptureTick()
 			if (!deadline)
 			{
 				// The +1 keeps the serialized deadline alive until the final tick.
-				target->setDisabledUntil(DISABLED_SCRIPT_DISABLED, frame + 20*LOGICFRAMES_PER_SECOND + 1);
+				target->setDisabledUntil(DISABLED_SCRIPT_DISABLED, frame + (building?10:20)*LOGICFRAMES_PER_SECOND + 1);
 				operationSalvageAlertEnemies(position, commander);
 				continue;
 			}
@@ -4811,7 +4903,10 @@ static void operationSalvageEnemyBaseTick()
 		{"AmericaWarFactory","salvage_enemy_factory2"},
 		{"AmericaPatriotBattery","salvage_enemy_defense"},
 		{"AmericaStrategyCenter","salvage_enemy_strategy"},
-		{"AmericaAirfield","salvage_enemy_airfield"}
+		{"AmericaAirfield","salvage_enemy_airfield"},
+		{"AmericaPowerPlant","salvage_enemy_forward_power"},
+		{"AmericaBarracks","salvage_enemy_forward_barracks"},
+		{"AmericaPatriotBattery","salvage_enemy_forward_defense"}
 	};
 	const bool hard=operationSalvageHardPreview();
 	const Int planCount=hard ? (Int)(sizeof(plans)/sizeof(plans[0])) : 4;
@@ -4825,12 +4920,14 @@ static void operationSalvageEnemyBaseTick()
 			continue;
 		const AsciiString &name = obj->getTemplate()->getName();
 		for (Int i = 0; i < planCount; ++i)
-			if (!buildings[i] && name.compareNoCase(plans[i].object) == 0)
+			if (!buildings[i] && name.compareNoCase(plans[i].object) == 0 &&
+				(!hard || obj->getName().compareNoCase(plans[i].waypoint)==0))
 			{buildings[i] = obj;break;}
 		if (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))
 			building = true;
 		if (name.compareNoCase("AmericaVehicleDozer") == 0)
 		{
+			if(obj->getName().startsWithNoCase("salvage_scout_dozer_"))continue;
 			++dozers;
 			DozerAIInterface *tasks = obj->getAI() ? obj->getAI()->getDozerAIInterface() : nullptr;
 			if (tasks && !tasks->isAnyTaskPending() && !obj->isDisabled())
@@ -4849,9 +4946,13 @@ static void operationSalvageEnemyBaseTick()
 	// Missing or destroyed structures are rebuilt only if we have resources.
 	if (dozer && (!building || hard))
 	{
-		for (Int i = 0; i < planCount; ++i)
+		// Establish the main economy first, then a forward outpost before
+		// filling out the rear base. Preserve each site's identity on rebuild.
+		static const Int priority[]={0,1,2,3,10,11,12,4,5,6,7,8,9};
+		for (Int step = 0; step < planCount; ++step)
 		{
-			if (buildings[i])
+			const Int i=hard?priority[step]:step;
+			if (buildings[i] || (i>=10 && frame<90*LOGICFRAMES_PER_SECOND))
 				continue;
 			const ThingTemplate *plan = TheThingFactory->findTemplate(AsciiString(plans[i].object));
 			Coord3D origin;
@@ -4884,7 +4985,11 @@ static void operationSalvageEnemyBaseTick()
 					BuildAssistant::CLEAR_PATH,dozer,owner);
 				if(TheTerrainVisual)TheTerrainVisual->removeAllBibs();
 				if(legal!=LBC_OK){if((Int)legal<8)++rejected[(Int)legal];return false;}
-				if(TheBuildAssistant->buildObjectNow(dozer,plan,&pos,0.0f,owner))return true;
+				if(Object *started=TheBuildAssistant->buildObjectNow(dozer,plan,&pos,0.0f,owner))
+				{
+					if(hard)started->setName(AsciiString(plans[i].waypoint));
+					return true;
+				}
 				++failedBuild;return false;
 			};
 			for(const auto &offset:offsets)
@@ -4912,6 +5017,7 @@ static void operationSalvageEnemyBaseTick()
 	{
 		Object *barracks=buildings[2];
 		if(hard && buildings[5] && (frame/60)%2) barracks=buildings[5];
+		if(hard && buildings[11] && (frame/60)%3==0)barracks=buildings[11];
 		if(hard && missiles<10 && (rangers>=30 || missiles*3<rangers))
 			operationSalvageQueueUnit(barracks,"AmericaInfantryMissileDefender");
 		else if (rangers < (hard?30:14))
@@ -4945,6 +5051,25 @@ static void operationSalvageEngagementTick()
 			enemy->isDisabled() || !enemy->isAbleToAttack() ||
 			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)))
 			continue;
+		const bool sniper=enemy->getName().startsWithNoCase("salvage_guard_sniper_");
+		if(sniper)
+		{
+			AsciiString name;name.format("salvage_guard_home_%s",enemy->getName().str()+14);
+			Coord3D home;
+			if(operationSalvagePoint(name,home))
+			{
+				const Real dx=enemy->getPosition()->x-home.x,dy=enemy->getPosition()->y-home.y;
+				if(dx*dx+dy*dy>15.0f*15.0f)
+				{
+					if(!ai->isMoving() || ai->isAttacking())ai->aiMoveToPosition(&home,CMD_FROM_SCRIPT);
+					continue;
+				}
+			}
+			Object *victim=ai->getCurrentVictim();
+			if(victim && ai->isAttacking() &&
+				enemy->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,victim,CMD_FROM_AI)!=ATTACKRESULT_POSSIBLE)
+				ai->aiIdle(CMD_FROM_SCRIPT);
+		}
 		if (ai->isAttacking() && ai->getCurrentVictim())
 		{
 			if (!operationSalvageHeroDowned(ai->getCurrentVictim()))
@@ -4975,7 +5100,7 @@ static void operationSalvageEngagementTick()
 				(target->testStatus(OBJECT_STATUS_STEALTHED) && !target->testStatus(OBJECT_STATUS_DETECTED)))
 				continue;
 			const CanAttackResult canAttack = enemy->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET, target, CMD_FROM_AI);
-			if (canAttack != ATTACKRESULT_POSSIBLE && canAttack != ATTACKRESULT_POSSIBLE_AFTER_MOVING)
+			if (canAttack != ATTACKRESULT_POSSIBLE && (sniper || canAttack != ATTACKRESULT_POSSIBLE_AFTER_MOVING))
 				continue;
 			const Real dx = enemy->getPosition()->x - target->getPosition()->x;
 			const Real dy = enemy->getPosition()->y - target->getPosition()->y;
@@ -5004,6 +5129,54 @@ static void operationSalvageEngagementTick()
 				if (dx*dx + dy*dy > 25.0f*25.0f)
 					ai->aiMoveToPosition(pos, CMD_FROM_SCRIPT);
 			}
+		}
+	}
+}
+
+// An occupied building is a persistent local threat. Only a real observer
+// can call nearby available patrols and mobile reserves toward the garrison.
+static void operationSalvageGarrisonAlertTick()
+{
+	if(!operationSalvageHardPreview() || !operationSalvageOpeningEnabled() ||
+		TheGameLogic->getFrame()%(2*LOGICFRAMES_PER_SECOND))return;
+	for(Object *building=TheGameLogic->getFirstObject();building;building=building->getNextObject())
+	{
+		const ContainModuleInterface *contain=building->getContain();
+		if(!building->isKindOf(KINDOF_STRUCTURE) || !contain || !contain->isGarrisonable() ||
+			!contain->getContainCount() || building->isEffectivelyDead() || building->isDestroyed() ||
+			!operationSalvageParticipant(building->getControllingPlayer()))continue;
+		const Coord3D *pos=building->getPosition();
+		Player *reporter=nullptr;
+		for(Object *enemy=TheGameLogic->getFirstObject();enemy;enemy=enemy->getNextObject())
+		{
+			Player *owner=enemy->getControllingPlayer();
+			if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayableSide() ||
+				enemy->isEffectivelyDead() || enemy->isDestroyed() || enemy->isContained() ||
+				enemy->isDisabled() || !enemy->isAbleToAttack() ||
+				owner->getRelationship(building->getTeam())!=ENEMIES ||
+				building->getShroudedStatus(owner->getPlayerIndex())!=OBJECTSHROUD_CLEAR ||
+				contain->getApparentControllingPlayer(owner)!=building->getControllingPlayer())continue;
+			const Real dx=enemy->getPosition()->x-pos->x,dy=enemy->getPosition()->y-pos->y;
+			const Real sight=enemy->getVisionRange();
+			if(dx*dx+dy*dy<=sight*sight){reporter=owner;break;}
+		}
+		if(!reporter)continue;
+		Int called=0;
+		for(Object *enemy=TheGameLogic->getFirstObject();enemy && called<5;enemy=enemy->getNextObject())
+		{
+			AIUpdateInterface *ai=enemy->getAI();
+			if(enemy->getControllingPlayer()!=reporter || !ai || enemy->isEffectivelyDead() || enemy->isDestroyed() ||
+				enemy->isContained() || enemy->isDisabled() || !enemy->isAbleToAttack() ||
+				enemy->getName().startsWithNoCase("salvage_guard_sniper_") ||
+				!(enemy->isKindOf(KINDOF_INFANTRY)||enemy->isKindOf(KINDOF_VEHICLE)) ||
+				!(enemy->getName().startsWithNoCase("salvage_scout_") || enemy->getName().startsWithNoCase("salvage_guard_")) ||
+				(ai->isAttacking() && ai->getCurrentVictim()))continue;
+			const Real dx=enemy->getPosition()->x-pos->x,dy=enemy->getPosition()->y-pos->y;
+			if(dx*dx+dy*dy>750.0f*750.0f || (!ai->isIdle() && !enemy->getName().startsWithNoCase("salvage_scout_")))continue;
+			const CanAttackResult canAttack=enemy->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,building,CMD_FROM_AI);
+			if(canAttack!=ATTACKRESULT_POSSIBLE && canAttack!=ATTACKRESULT_POSSIBLE_AFTER_MOVING)continue;
+			ai->aiAttackObject(building,NO_MAX_SHOTS_LIMIT,CMD_FROM_AI);
+			++called;
 		}
 	}
 }
@@ -5044,7 +5217,14 @@ static void operationSalvageReinforcementTick()
 				const Real d=salvageRoadDistance(*unit->getPosition(),points[node]);
 				if(d<nearest){nearest=d;closest=node;}
 			}
-			const Real score=(Real)std::sqrt(nearest)+350.0f*assigned[route];
+			Coord3D insertion;Real forwardPenalty=0;
+			if(operationSalvagePoint(AsciiString("InitialCameraPosition"),insertion))
+			{
+				Real front=1.0e20f;
+				for(const auto &point:points)front=(std::min)(front,salvageRoadDistance(insertion,point));
+				forwardPenalty=0.45f*(Real)std::sqrt(front);
+			}
+			const Real score=(Real)std::sqrt(nearest)+350.0f*assigned[route]+forwardPenalty;
 			if(score>=bestScore || !TheAI->pathfinder()->clientSafeQuickDoesPathExist(
 				ai->getLocomotorSet(),unit->getPosition(),&points[closest]))continue;
 			bestScore=score;bestRoute=route;bestNode=closest;
@@ -5055,6 +5235,32 @@ static void operationSalvageReinforcementTick()
 		const Int dir=bestNode+1<(Int)salvageRoadRoutes[bestRoute].size()?1:-1;
 		salvageRoadAgents.push_back({unit->getID(),bestRoute,bestNode,dir,*unit->getPosition(),0,false});
 		++assigned[bestRoute];
+	}
+}
+
+static void operationSalvageEscortTick()
+{
+	if(!operationSalvageHardPreview() || !operationSalvageOpeningEnabled() ||
+		TheGameLogic->getFrame()%LOGICFRAMES_PER_SECOND)return;
+	Object *dozer=nullptr;
+	for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+		if(o->getName().startsWithNoCase("salvage_scout_dozer_") &&
+			!o->isEffectivelyDead() && !o->isDestroyed() && !o->isDisabled() &&
+			o->getControllingPlayer() && o->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER)
+		{dozer=o;break;}
+	for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+	{
+		if(!o->getName().startsWithNoCase("salvage_escort_dozer_") || o->isEffectivelyDead() ||
+			o->isDestroyed() || !o->getAI() || !o->getControllingPlayer() ||
+			o->getControllingPlayer()->getPlayerType()!=PLAYER_COMPUTER)continue;
+		if(dozer && o->getControllingPlayer()==dozer->getControllingPlayer())
+		{if(o->getAI()->isIdle())o->getAI()->aiGuardObject(dozer,GUARDMODE_NORMAL,CMD_FROM_SCRIPT);}
+		else if(!o->getAI()->isAttacking())
+		{
+			o->getAI()->aiIdle(CMD_FROM_SCRIPT);
+			// A captured/dead dozer is no longer protected by enemies.
+			o->setName(AsciiString::TheEmptyString);
+		}
 	}
 }
 
@@ -5107,6 +5313,7 @@ static void operationSalvageScoutTick()
 			{
 				if (guard->getControllingPlayer() != enemy || guard->isEffectivelyDead() ||
 					guard->isDestroyed() || guard->isContained() ||
+					guard->getName().startsWithNoCase("salvage_guard_sniper_") ||
 					std::strncmp(guard->getName().str(), "salvage_guard_", 14) != 0)
 					continue;
 				AIUpdateInterface *guardAI = guard->getAI();
@@ -5208,6 +5415,8 @@ void GameLogic::update()
 	operationSalvageHealingTick();
 	operationSalvageCaptureTick();
 	operationSalvageReinforcementTick();
+	operationSalvageEscortTick();
+	operationSalvageGarrisonAlertTick();
 	operationSalvageScoutTick();
 	operationSalvageEngagementTick();
 

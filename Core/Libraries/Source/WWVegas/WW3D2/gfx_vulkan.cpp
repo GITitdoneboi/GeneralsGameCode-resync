@@ -468,7 +468,7 @@ bool CreateSwapchain()
 	// The isolated Salvage playtest prefers synchronized presentation to
 	// immediate (tearing) presentation. Leave the normal renderer unchanged.
 	const char *salvageVsync = getenv("GENERALS_SALVAGE_VSYNC");
-	const bool syncSalvage = getenv("GENERALS_SALVAGE_SOLO_PREVIEW") &&
+	const bool syncSalvage = (getenv("GENERALS_SALVAGE_SOLO_PREVIEW") || getenv("GENERALS_SALVAGE_LAN_PREVIEW")) &&
 		(!salvageVsync || salvageVsync[0] != '0');
 	if (!syncSalvage)
 	{

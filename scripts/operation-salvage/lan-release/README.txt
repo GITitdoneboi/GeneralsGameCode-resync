@@ -1,0 +1,29 @@
+OPERATION SALVAGE - USA 5 LAN TEST
+==================================
+Windows x64 / Vulkan. Private experimental co-op playtest.
+
+Each player needs their own installed, unmodified Zero Hour game.
+No original game files, campaign maps, or other retail assets are included.
+Use the same test ZIP and matching game version/data on every PC.
+
+1. Extract the entire ZIP to a permanent folder.
+2. Double-click Play-Operation-Salvage.cmd. Choose your installed Zero Hour
+   folder if not automatically found. It launches fullscreen and makes a
+   separate settings profile; the original installation is not modified.
+3. Connect all computers to the same LAN (or a suitable LAN VPN).
+4. Choose Multiplayer > Network. One player creates the game and chooses
+   Operation Salvage - USA 5 (1-3 heroes).
+5. Each of 1-3 human players selects ONE different hero: Burton, Lotus,
+   or Jarmen Kell. Put all humans on the same team (e.g. Team 1).
+6. Add exactly ONE Brutal AI, select Enemy USA, put it on a different
+   team (e.g. Team 2). Close any unused slots. Accept and start.
+   The host rejects duplicate heroes or an invalid roster.
+7. WASD pans the camera; legacy WASD hotkeys use Ctrl+Alt+WASD.
+   Right-click a neutral capturable tech building to claim it with any
+   hero. Capture a vehicle only after neutralizing its crew. Garrison alerts, escorts, and base snipers make this a tougher test.
+   Fog is disabled for human commanders during this preview only.
+
+Use fresh matches; save/rejoin/re-sync recovery for USA 5 is not validated.
+Allow LAN traffic on your private Windows network if prompted. Do not expose
+the game to the public internet. LAN/VPN discovery depends on your network.
+The package includes corresponding engine source and license notices.

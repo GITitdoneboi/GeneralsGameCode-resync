@@ -1,0 +1,78 @@
+[CmdletBinding()]
+param([string]$GameDirectory,[string]$ProfileRoot,[switch]$PrepareOnly,[switch]$Windowed,[switch]$NoShortcut)
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'Find-ZeroHour.ps1')
+$manifest=Get-Content (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
+foreach($file in $manifest.files.PSObject.Properties){
+ $path=Join-Path $PSScriptRoot $file.Name
+ if(!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path).Hash -ne $file.Value){throw "Package verification failed: $($file.Name). Extract the complete archive again."}
+}
+if(!$ProfileRoot){
+ $ProfileRoot=Join-Path $env:LOCALAPPDATA ('OperationSalvageLAN\'+$manifest.sourceRevision.Substring(0,9))
+}
+New-Item -ItemType Directory -Force -Path $ProfileRoot|Out-Null
+$remember=Join-Path $ProfileRoot 'game-directory.txt'
+if(!$GameDirectory -and (Test-Path $remember)){
+ $candidate=(Get-Content -LiteralPath $remember -Raw).Trim()
+ if(Test-ZeroHourDirectory $candidate){$GameDirectory=$candidate}
+}
+if(!$GameDirectory){
+ $candidates=@(Find-ZeroHourInstallations)
+ if($candidates.Count -eq 1){$GameDirectory=$candidates[0]}
+ elseif($candidates.Count -gt 1){
+  Write-Host 'Select a Zero Hour installation:'
+  for($i=0;$i -lt $candidates.Count;$i++){Write-Host "$($i+1). $($candidates[$i])"}
+  $choice=Read-Host 'Installation number, or B to browse'
+  $index=0
+  if([int]::TryParse($choice,[ref]$index) -and $index -ge 1 -and $index -le $candidates.Count){$GameDirectory=$candidates[$index-1]}
+ }
+ if(!$GameDirectory){
+  Add-Type -AssemblyName System.Windows.Forms
+  $dialog=New-Object Windows.Forms.FolderBrowserDialog
+  try{
+   $dialog.Description='Choose your installed Zero Hour folder containing INIZH.big and MapsZH.big'
+   $dialog.ShowNewFolderButton=$false
+   if($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return}
+   $GameDirectory=$dialog.SelectedPath
+  }finally{$dialog.Dispose()}
+ }
+}
+$GameDirectory=(Resolve-Path -LiteralPath $GameDirectory).ProviderPath
+if(!(Test-ZeroHourDirectory $GameDirectory)){throw 'This is not a Zero Hour installation.'}
+foreach($f in 'INIZH.big','MapsZH.big','W3DZH.big','WindowZH.big','TerrainZH.big','TexturesZH.big','Data\Cursors\sccpointer.ani'){
+ if(!(Test-Path -LiteralPath (Join-Path $GameDirectory $f) -PathType Leaf)){throw "Missing installed game file: $f"}
+}
+$GameDirectory|Set-Content -LiteralPath $remember -Encoding UTF8
+$profile=Join-Path $ProfileRoot 'UserData'
+New-Item -ItemType Directory -Force -Path $profile|Out-Null
+$options=Join-Path $profile 'Options.ini'
+$lines=if(Test-Path $options){@(Get-Content -LiteralPath $options)}else{@('IdealStaticGameLOD = High','StaticGameLOD = High')}
+if(!$Windowed){
+ Add-Type -AssemblyName System.Windows.Forms
+ $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+ $res="Resolution = $($bounds.Width) $($bounds.Height)"
+ $lines=@($lines|Where-Object {$_ -notmatch '^\s*Resolution\s*='})+@($res)
+}elseif(!($lines -match '^\s*Resolution\s*=')){$lines+=@('Resolution = 1600 900')}
+$lines|Set-Content -LiteralPath $options -Encoding ASCII
+if(!$NoShortcut){
+ $desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+ if($desktop -and (Test-Path $desktop)){
+  $ws=New-Object -ComObject WScript.Shell
+  $shortcut=$ws.CreateShortcut((Join-Path $desktop 'Operation Salvage - USA 5 LAN.lnk'))
+  $shortcut.TargetPath=Join-Path $PSScriptRoot 'Play-Operation-Salvage.cmd'
+  $shortcut.WorkingDirectory=$PSScriptRoot
+  $shortcut.IconLocation=(Join-Path $PSScriptRoot 'generalszh-salvage-lan.exe')+',0'
+  $shortcut.Save()
+ }
+}
+Write-Host "USA 5 LAN package verified: $($manifest.sourceRevision.Substring(0,9))"
+Write-Host "Using installed game: $GameDirectory"
+Write-Host "Isolated settings: $profile"
+if($PrepareOnly){return}
+# Never enable synthetic QA behavior in a friend's launch.
+Get-ChildItem Env:|Where-Object {$_.Name -like 'GENERALS_RESYNC_TEST_*' -or $_.Name -like 'GENERALS_SALVAGE_*' -or $_.Name -like 'GENERALS_RESYNC_PRIVATE_*'}|ForEach-Object {Remove-Item "Env:$($_.Name)"}
+$env:GENERALS_GFX='vulkan'
+$env:GENERALS_SALVAGE_LAN_PREVIEW='1'
+$env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
+$mode=if($Windowed){'-win'}else{'-fullscreen'}
+Start-Process (Join-Path $PSScriptRoot 'generalszh-salvage-lan.exe') -WorkingDirectory $GameDirectory -ArgumentList "$mode -nologo -noshellmap -useCwd"

@@ -6238,6 +6238,7 @@ void AIEnterState::loadPostProcess()
 
 //----------------------------------------------------------------------------------------------------------
 extern bool operationSalvageCaptureTarget(const Object *target);
+extern Real operationSalvageCaptureRadius(const Object *target);
 extern bool operationSalvageCanRevive(const Object *actor, const Object *target);
 static bool isSalvageHeroEntry(Object *actor, Object *goal)
 {
@@ -6342,7 +6343,8 @@ StateReturnType AIEnterState::update()
 		AIUpdateInterface *ai = obj->getAI();
 		const Real dx = obj->getPosition()->x - goal->getPosition()->x;
 		const Real dy = obj->getPosition()->y - goal->getPosition()->y;
-		if (dx*dx + dy*dy <= 40.0f*40.0f)
+		const Real radius = operationSalvageCaptureTarget(goal) ? operationSalvageCaptureRadius(goal) : 40.0f;
+		if (dx*dx + dy*dy < radius*radius)
 		{
 			ai->setLocomotorGoalNone();
 			ai->friend_endingMove();

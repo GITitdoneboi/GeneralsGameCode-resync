@@ -3424,12 +3424,23 @@ static void privateSalvageBaseTrace()
         return;
     int dozer=0, power=0, supply=0, barracks=0, factory=0, chinook=0, rangers=0, tanks=0, building=0;
     unsigned cash=0;
-    int heroes=0, salvage=0, scouts=0, guards=0;
+    int heroes=0, salvage=0, scouts=0, guards=0, snipers=0, escorts=0, convoy=0, convoyMoving=0, forward=0, neutralBuildings=0;
+    int burton=0, lotus=0, kell=0;
     for (Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
     {
         Player *owner=o->getControllingPlayer();
         if (!o->isEffectivelyDead() && !o->isDestroyed()) {
-            if (o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(owner)) ++heroes;
+            if (o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(owner)) {
+                ++heroes;
+                if(o->getName().startsWithNoCase("salvage_hero_burton"))++burton;
+                if(o->getName().startsWithNoCase("salvage_hero_lotus"))++lotus;
+                if(o->getName().startsWithNoCase("salvage_hero_kell"))++kell;
+            }
+            if(o->getName().startsWithNoCase("salvage_guard_sniper_"))++snipers;
+            if(o->getName().startsWithNoCase("salvage_escort_dozer_"))++escorts;
+            if(o->getName().startsWithNoCase("salvage_scout_dozer_")){++convoy;if(o->getAI() && o->getAI()->isMoving())++convoyMoving;}
+            if(o->getName().startsWithNoCase("salvage_enemy_forward_") && !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))++forward;
+            if(owner==ThePlayerList->getNeutralPlayer() && o->isKindOf(KINDOF_CAPTURABLE) && o->isKindOf(KINDOF_STRUCTURE))++neutralBuildings;
             if (o->getName().startsWithNoCase("salvage_capture_")) ++salvage;
             if (o->getName().startsWithNoCase("salvage_scout_")) ++scouts;
             if (o->getName().startsWithNoCase("salvage_guard_")) ++guards;
@@ -3468,6 +3479,9 @@ static void privateSalvageBaseTrace()
         }
     }
     char line[320];
+    snprintf(line,sizeof(line),"SALVAGE_USA05 frame=%u burton=%d lotus=%d kell=%d convoy=%d convoyMoving=%d escorts=%d snipers=%d forward=%d neutralBuildings=%d",
+        TheGameLogic->getFrame(),burton,lotus,kell,convoy,convoyMoving,escorts,snipers,forward,neutralBuildings);
+    checkpointTrace(line);
     snprintf(line,sizeof(line),"SALVAGE_BASE frame=%u cash=%u dozer=%d power=%d supply=%d barracks=%d factory=%d chinook=%d rangers=%d tanks=%d constructing=%d heroes=%d salvage=%d scouts=%d guards=%d",
         TheGameLogic->getFrame(),cash,dozer,power,supply,barracks,factory,chinook,rangers,tanks,building,heroes,salvage,scouts,guards);
     checkpointTrace(line);
@@ -5268,14 +5282,16 @@ static void runPrivateLanGuiSmoke()
                 const int aiCount=atoi(aiText);
                 if(aiCount<0 || testCount+aiCount>MAX_SLOTS){testWrite("gui-live-setup-error.txt","INVALID_TEST_AI_COUNT");stage=7;return;}
                 for(int n=testCount;n<testCount+aiCount;++n)game->getLANSlot(n)->setState(SLOT_BRUTAL_AI);
-                if (GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0))
+                if(GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0))
+                    game->setMap(AsciiString("Maps\\MD_USA05\\MD_USA05.map"));
+                else if (GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0))
                 {
                     AsciiString path=TheMapCache->getUserMapDir();
                     path.concat("\\operation_salvage\\operation_salvage.map");
                     game->setMap(path);
                 }
                 else game->setMap(AsciiString("Maps\\Twilight Flame\\Twilight Flame.map"));
-                if (GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0))
+                if (GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0) || GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0))
                 {
                     for (int n=0; n<testCount; ++n) game->getLANSlot(n)->setTeamNumber(0);
                     for (int n=testCount; n<testCount+aiCount; ++n) game->getLANSlot(n)->setTeamNumber(1);
@@ -5377,7 +5393,7 @@ static void runPrivateLanGuiSmoke()
                     testWrite("compat-lobby-result.txt","ACCEPT_BLOCKED");stage=6;return;
                 }
             }else blockedSince=0;
-            if (humans==testCount && GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0))
+            if (humans==testCount && (GetEnvironmentVariableA("GENERALS_SALVAGE_TEST", nullptr, 0) || GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)))
             {
                 bool changed=false;
                 for(int n=0;n<MAX_SLOTS;++n)
@@ -5386,10 +5402,11 @@ static void runPrivateLanGuiSmoke()
                     if (!slot->isOccupied()) continue;
                     const int team=slot->isHuman()?0:1;
                     if(slot->getTeamNumber()!=team){slot->setTeamNumber(team);changed=true;}
-                    if (GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0) && slot->getStartPos()!=n)
+                    if ((GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0) || GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)) && slot->getStartPos()!=n)
                     {slot->setStartPos(n);changed=true;}
                     const char *faction = slot->isHuman()
-                        ? (n==0?"FactionAmerica":n==1?"FactionChina":"FactionGLA")
+                        ? (GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0) && testCount==2 ?
+                            (n==0?"FactionChina":"FactionGLA") : (n==0?"FactionAmerica":n==1?"FactionChina":"FactionGLA"))
                         : "FactionAmerica";
                     Int factionIndex=-1;
                     for(Int j=0;j<ThePlayerTemplateStore->getPlayerTemplateCount();++j)

@@ -31,6 +31,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/crc.h"
+#include <cstdlib>
 #include "Common/FileSystem.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/file.h"
@@ -454,6 +455,40 @@ void MapCache::updateCache()
 	{
 		loadMapsFromMapCacheINI(mapDir);
 		m_doLoadStandardMapCacheINI = FALSE;
+	}
+	// Dedicated USA05 LAN preview: register the installed terrain directly.
+	// The actual official archive map CRC/size are advertised to all peers.
+	// No copied map or modified original cache is written to disk.
+	if (std::getenv("GENERALS_SALVAGE_LAN_PREVIEW"))
+	{
+		const AsciiString path("Maps\\MD_USA05\\MD_USA05.map");
+		AsciiString key=path;key.toLower();
+		if(find(key)==end())
+		{
+			FileInfo info;
+			if(TheFileSystem->getFileInfo(path,&info))addMap(mapDir,path,key,info,TRUE);
+		}
+		auto it=find(key);
+		if(it!=end())
+		{
+			MapMetaData &md=it->second;
+			md.m_isMultiplayer=TRUE;md.m_isOfficial=TRUE;md.m_numPlayers=4;
+			md.m_displayName=UnicodeString(L"Operation Salvage - USA 5 (1-3 heroes)");
+			md.m_waypoints.clear();md.m_waypoints.m_numStartSpots=4;
+			const Real w=md.m_extent.hi.x-md.m_extent.lo.x,h=md.m_extent.hi.y-md.m_extent.lo.y;
+			for(Int i=0;i<4;++i)
+			{
+				AsciiString name;name.format("Player_%d_Start",i+1);
+				Coord3D pos={md.m_extent.lo.x+w*(i==3?0.78f:0.12f)+35.0f*(i==1),
+					md.m_extent.lo.y+h*(i==3?0.80f:0.12f)+35.0f*(i==2),0};
+				md.m_waypoints[name]=pos;
+			}
+			// Only USA05 is listed in this special launcher; retail launch unaffected.
+			for(auto e=begin();e!=end();)
+			{
+				if(e->first!=key && e->second.m_isMultiplayer)e=erase(e);else ++e;
+			}
+		}
 	}
 }
 
