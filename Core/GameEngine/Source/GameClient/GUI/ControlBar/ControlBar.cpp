@@ -238,7 +238,7 @@ void ControlBar::populatePurchaseScience( Player* player )
     if(salvageRole>=0)
     {
         const Int first=salvageRole==0?2:salvageRole==1?8:5;
-        const Int skills[]={0,1,salvageRole==1?9:first,salvageRole==1?8:first+1,first+2};
+        const Int skills[]={0,salvageRole==1?9:1,salvageRole==1?1:first,salvageRole==1?8:first+1,first+2};
         GameWindow *slots[]={m_sciencePurchaseWindowsRank1[0],m_sciencePurchaseWindowsRank1[1],
             m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0]};
         const char *labels[]={"Repair","Fire Rate","Bldg Charge","Veh Charge","Aircraft",

@@ -44,7 +44,7 @@ namespace {
 struct SalvageSkill { const char *key; const wchar_t *name, *description; Int role, rank, prerequisite; };
 const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageRepair", L"Vehicle Repair", L"Automatically repair an allied vehicle by 5% of its maximum health per second while aboard. Rank 1.", -1,1,-1},
-    {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Increases an allied vehicle's firing rate by 25% while this hero is aboard. Rank 1.", -1,1,-1},
+    {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Increases an allied vehicle's firing rate by 25% while this hero is aboard. Rank 2 for Lotus; rank 1 for Burton and Kell.", -1,1,-1},
     {"SCIENCE_SalvageBuildingCharge", L"Building Demolition", L"Plant timed or remote demolition charges on enemy buildings. Rank 2.", 0,2,-1},
     {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Demolition charges clear enemy crews and leave vehicles at 10% health or less, ready to capture. Requires Building Demolition. Rank 3.", 0,3,2},
     {"SCIENCE_SalvageAircraftRifle", L"Aircraft Targeting", L"Engage enemy aircraft with Colonel Burton's rifle. Rank 4.", 0,4,-1},
@@ -52,7 +52,7 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageGarrisonSnipe", L"Garrison Sniping", L"Snipe enemy vehicle drivers from inside a garrisoned building. Requires Driver Sniping. Rank 3.", 2,3,5},
     {"SCIENCE_SalvageVehicleSnipe", L"Vehicle Sniping", L"Snipe enemy vehicle drivers while aboard an allied vehicle. Requires Driver Sniping. Rank 4.", 2,4,5},
     {"SCIENCE_SalvageBuildingCapture", L"Building Capture", L"Capture enemy-owned buildings with Black Lotus. Neutral building capture and the manual tranquilliser attack are available from the start. Rank 3.", 1,3,-1},
-    {"SCIENCE_SalvageStealthHeal", L"Stealth Healing", L"Recover 5% of maximum health per second while undetected and concealed. Rank 2.", 1,2,-1},
+    {"SCIENCE_SalvageStealthHeal", L"Stealth Healing", L"Recover 5% of maximum health per second while undetected and concealed. Rank 1.", 1,1,-1},
     {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Rank 4.", 1,4,-1}
 };
 ScienceType salvageSkillIds[ARRAY_SIZE(salvageSkills)];
@@ -350,7 +350,7 @@ Bool ScienceStore::playerHasPrereqsForScience(const Player* player, ScienceType 
     const Int skill=operationSalvageSkillIndex(st);
     if(skill>=0)
         return operationSalvageSkillMatches(player,skill) &&
-            player->getRankLevel()>=salvageSkills[skill].rank &&
+            player->getRankLevel()>=(skill==1 && operationSalvageSkillRole(player)==1?2:salvageSkills[skill].rank) &&
             (salvageSkills[skill].prerequisite<0 || player->hasScience(salvageSkillIds[salvageSkills[skill].prerequisite]));
 
 	const ScienceInfo* si = findScienceInfo(st);
