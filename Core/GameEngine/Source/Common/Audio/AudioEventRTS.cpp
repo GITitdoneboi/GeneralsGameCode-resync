@@ -325,6 +325,14 @@ void AudioEventRTS::generateFilename()
 	Int which = 0;
 
 	if (m_eventInfo->m_soundType == AT_Music || m_eventInfo->m_soundType == AT_Streaming) {
+        // Operation Salvage's supplied menu track lives in its isolated profile,
+        // not the installed game's Data folder (which may be read-only).
+        if(m_eventInfo->m_soundType==AT_Music && m_eventName=="SalvageMenuTheme")
+        {
+            m_filenameToLoad=TheGlobalData->getPath_UserData();
+            m_filenameToLoad.concat("SalvageMenuTheme.mp3");
+            return;
+        }
 		m_filenameToLoad.concat(m_eventInfo->m_filename);
 		adjustForLocalization(m_filenameToLoad);
 		return;

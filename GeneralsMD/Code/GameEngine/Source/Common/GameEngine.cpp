@@ -53,6 +53,10 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "Common/PlayerList.h"
 #include "Common/Player.h"
 #include "Common/GameAudio.h"
+#include "Common/AudioEventInfo.h"
+#include "Common/AudioEventRTS.h"
+#include "Common/AudioHandleSpecialValues.h"
+#include "GameClient/WindowLayout.h"
 #include "Common/GameEngine.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
@@ -6230,6 +6234,52 @@ static void privateReconnectSnapshotProbe(){
     }
     privateLanPublishReconnectSnapshot(bytes,frame,crc,rng,counter,ok);
 }
+// The custom menu music is entirely local, and never part of the simulation.
+// Keep one stream alive over title, multiplayer lobby and menu transitions.
+static void operationSalvageMenuMusic()
+{
+    static const bool enabled=std::getenv("GENERALS_SALVAGE_LAN_PREVIEW")!=nullptr;
+    if(!enabled || !TheAudio || !TheGameLogic || !TheShell)return;
+    static AudioHandle handle=0;
+    static DWORD nextCheck=0;
+    const auto *layout=TheShell->top();
+    const bool menu=TheShell->isShellActive() && layout &&
+        (!TheGameLogic->isInGame() || TheGameLogic->isInShellGame()) &&
+        !std::strstr(layout->getFilename().str(),"ScoreScreen.wnd");
+    if(!menu || !TheAudio->isOn(AudioAffect_Music))
+    {
+        if(handle>=AHSV_FirstHandle)TheAudio->removeAudioEvent(handle);
+        handle=0;
+        nextCheck=0;
+        return;
+    }
+    const DWORD now=GetTickCount();
+    if(nextCheck && (LONG)(now-nextCheck)<0)return;
+    nextCheck=now+1000;
+    if(handle>=AHSV_FirstHandle && TheAudio->isCurrentlyPlaying(handle))return;
+    handle=0;
+    AsciiString path=TheGlobalData->getPath_UserData();
+    path.concat("SalvageMenuTheme.mp3");
+    const DWORD attrs=GetFileAttributesA(path.str());
+    if(attrs==INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))return;
+    const AsciiString name("SalvageMenuTheme");
+    if(!TheAudio->findAudioEventInfo(name))
+    {
+        const AudioEventInfo *defaults=TheAudio->findAudioEventInfo("DefaultMusicTrack");
+        if(!defaults)return;
+        AudioEventInfo *info=TheAudio->newAudioEventInfo(name);
+        *info=*defaults;
+        info->m_audioName=name;
+        info->m_filename="SalvageMenuTheme.mp3";
+        info->m_soundType=AT_Music;
+        info->m_control=AC_LOOP;
+        info->m_loopCount=0;
+    }
+    TheAudio->removeAudioEvent(AHSV_StopTheMusic);
+    AudioEventRTS event(name);
+    handle=TheAudio->addAudioEvent(&event);
+}
+
 void GameEngine::update()
 {
 	static unsigned int traceUpdates = 0; if (++traceUpdates == 1 || traceUpdates % 300 == 0) { char line[256]; snprintf(line, sizeof(line), "update=%u frame=%u inGame=%d shell=%d replay=%d network=%d cameraPreference=%d cameraHeight=%.1f cameraX=%.1f cameraY=%.1f", traceUpdates, (unsigned int)TheGameLogic->getFrame(), (int)TheGameLogic->isInGame(), (int)TheGameLogic->isInShellGame(), (int)TheGameLogic->isInReplayGame(), TheNetwork != nullptr, getEffectiveCameraHeight(), TheTacticalView ? (double)TheTacticalView->getHeightAboveGround() : 0.0, TheTacticalView ? (double)TheTacticalView->getPosition().x : 0.0, TheTacticalView ? (double)TheTacticalView->getPosition().y : 0.0); checkpointTrace(line); }
@@ -6243,6 +6293,7 @@ void GameEngine::update()
 
 			/// @todo Move audio init, update, etc, into GameClient update
 
+			operationSalvageMenuMusic();
 			TheAudio->UPDATE();
 			const auto clientStamp=operationSalvagePerfStamp();
 			TheGameClient->UPDATE();

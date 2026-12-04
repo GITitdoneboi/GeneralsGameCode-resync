@@ -49,6 +49,8 @@ New-Item -ItemType Directory -Force -Path $profile|Out-Null
 $textureFolder=Join-Path $profile 'Textures'
 New-Item -ItemType Directory -Force $textureFolder|Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageTitle.tga') -Destination (Join-Path $textureFolder 'SalvageTitle.tga') -Force
+# Use the supplied theme only in this build's isolated profile.
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageMenuTheme.mp3') -Destination (Join-Path $profile 'SalvageMenuTheme.mp3') -Force
 $options=Join-Path $profile 'Options.ini'
 $lines=if(Test-Path $options){@(Get-Content -LiteralPath $options)}else{@('IdealStaticGameLOD = High','StaticGameLOD = High')}
 # Keep the display choice local to each player's isolated options profile.
