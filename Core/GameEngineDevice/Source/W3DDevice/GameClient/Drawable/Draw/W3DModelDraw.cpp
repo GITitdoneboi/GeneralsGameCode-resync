@@ -3685,8 +3685,16 @@ const ModelConditionInfo* W3DModelDraw::findBestInfo(const ModelConditionFlags& 
 //-------------------------------------------------------------------------------------------------
 Int W3DModelDraw::getBarrelCount(WeaponSlotType wslot) const
 {
-	return (m_curState && (m_curState->m_validStuff & ModelConditionInfo::BARRELS_VALID)) ?
-		m_curState->m_weaponBarrelInfoVec[wslot].size() : 0;
+	/* Weapon barrel progression is synchronized simulation state. The rendered
+	   transition state can vary with each client's camera and render timing.
+	   Select the pristine logic condition exactly as getProjectileLaunchOffset
+	   does, rather than reading m_curState. */
+	const ModelConditionInfo* state = findBestInfo(getDrawable()->getModelConditionFlags());
+	if (!state)
+		return 0;
+	state->validateStuff(nullptr, getDrawable()->getScale(), getW3DModelDrawModuleData()->m_extraPublicBones);
+	return (state->m_validStuff & ModelConditionInfo::BARRELS_VALID) ?
+		state->m_weaponBarrelInfoVec[wslot].size() : 0;
 }
 
 //-------------------------------------------------------------------------------------------------

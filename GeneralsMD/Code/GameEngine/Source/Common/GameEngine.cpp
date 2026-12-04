@@ -5321,6 +5321,15 @@ static void privateArchiveMismatch(FILE *log,const std::string &dir,const Privat
             const Object *object=TheGameLogic->findObjectByID((ObjectID)d.objects[i]);
             fprintf(report,"object_id=%u crc=%08X template=%s\n",d.objects[i],d.objects[i+1],object?object->getTemplate()->getName().str():"unknown");
         }
+        // Keep the automatically transferred report under its 4 MiB limit.
+        // All headline object checksums precede details so they are never displaced.
+        extern void privateWriteObjectCRCFields(FILE *,Object *);
+        for(size_t i=0;i+1<d.objects.size();i+=2){
+            if(ftell(report)>=3*1024*1024){
+                fprintf(report,"object_fields=truncated\n");break;
+            }
+            privateWriteObjectCRCFields(report,TheGameLogic->findObjectByID((ObjectID)d.objects[i]));
+        }
     }catch(...){fprintf(report,"object_diagnostics=failed\n");}
     fprintf(report,"recent_commands=%s\n",privateDumpRecentCommands((dir+"\\recent-commands.bin").c_str())?"saved":"unavailable");
     fclose(report);

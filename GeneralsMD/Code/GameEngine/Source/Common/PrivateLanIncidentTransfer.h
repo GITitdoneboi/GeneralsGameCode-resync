@@ -144,6 +144,7 @@ static bool writeText(const std::string &path,const std::string &data){
 struct StateIndex {
     std::map<std::string,std::string> fields;
     std::map<unsigned,std::pair<unsigned,std::string>> objects;
+    std::map<unsigned,std::string> objectFields;
     unsigned earliest=0;
     explicit StateIndex(const std::string &text){
         std::istringstream in(text);std::string line;
@@ -152,6 +153,9 @@ struct StateIndex {
             unsigned id=0,crc=0;
             if(sscanf(line.c_str(),"object_id=%u crc=%x",&id,&crc)==2){
                 objects[id]=std::make_pair(crc,line);continue;
+            }
+            if(sscanf(line.c_str(),"object_fields_id=%u",&id)==1){
+                objectFields[id]=line;continue;
             }
             unsigned source=0;
             if(sscanf(line.c_str(),"CRC_SAMPLE source=%u",&source)==1 &&
@@ -192,8 +196,22 @@ static void compareState(const Job &j,const std::string &peer,const std::string 
         if(other==b.objects.end()){
             ++onlyHost;if(printed++<100)out<<"HOST ONLY: "<<entry.second.second<<"\n";
         }else if(entry.second.first!=other->second.first){
-            ++differing;if(printed++<100)out<<"DIFFERENT OBJECT: host "<<entry.second.second
-                <<" | peer "<<other->second.second<<"\n";
+            ++differing;if(printed++<100){
+                out<<"DIFFERENT OBJECT: host "<<entry.second.second
+                    <<" | peer "<<other->second.second<<"\n";
+                const auto af=a.objectFields.find(entry.first),bf=b.objectFields.find(entry.first);
+                if(af!=a.objectFields.end() && bf!=b.objectFields.end()){
+                    out<<"  host fields: "<<af->second<<"\n  peer fields: "<<bf->second<<"\n";
+                    std::istringstream as(af->second),bs(bf->second);
+                    std::string x,y;
+                    while(as>>x && bs>>y){
+                        if(x!=y){
+                            out<<"  first differing cumulative field: "<<x<<" | "<<y<<"\n";
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
     for(const auto &entry:b.objects)if(a.objects.find(entry.first)==a.objects.end()){

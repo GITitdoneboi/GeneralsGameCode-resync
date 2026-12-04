@@ -4046,11 +4046,15 @@ void Object::onDisabledEdge(Bool becomingDisabled)
 //-------------------------------------------------------------------------------------------------
 /** Object CRC implementation */
 //-------------------------------------------------------------------------------------------------
+// Diagnostic-only stream, scoped to the incident snapshot on the logic thread.
+static thread_local FILE *privateObjectCRCReport = nullptr;
+
 void Object::crc( Xfer *xfer )
 {
-    FILE *trace=nullptr;
+    FILE *trace=privateObjectCRCReport;
     char phase[64],dir[1024],path[1200];
-    if(xfer->getXferMode()==XFER_CRC &&
+    if(trace)fprintf(trace,"object_fields_id=%u",(unsigned)m_id);
+    if(!trace && xfer->getXferMode()==XFER_CRC &&
        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CRC_PHASE",phase,sizeof(phase)) &&
        GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",dir,sizeof(dir))){
         snprintf(path,sizeof(path),"%s\\object-fields-%s.txt",dir,phase);
@@ -4178,10 +4182,12 @@ void Object::crc( Xfer *xfer )
 		Weapon *thisWeapon = getWeaponInWeaponSlot((WeaponSlotType)i);
 		if (thisWeapon)
 		{
-			xfer->xferSnapshot( thisWeapon ); field("weapon");
+			xfer->xferSnapshot( thisWeapon );
+            if(privateObjectCRCReport){char name[24];snprintf(name,sizeof(name),"weapon%d",i);field(name);}
+            else field("weapon");
 		}
     }
-    if(trace){fputc('\n',trace);fclose(trace);}
+    if(trace){fputc('\n',trace);if(trace!=privateObjectCRCReport)fclose(trace);}
 
 }
 
@@ -4199,6 +4205,21 @@ void Object::crc( Xfer *xfer )
 	* 9: Extra sighting for reveal to all with different range units
 	*/
 //-------------------------------------------------------------------------------------------------
+// Called only while archiving a mismatch; never alters simulation state or CRC input.
+void privateWriteObjectCRCFields(FILE *report, Object *object)
+{
+    if(!report || !object)return;
+    struct ScopedReport {
+        FILE *previous;
+        ScopedReport(FILE *f):previous(privateObjectCRCReport){privateObjectCRCReport=f;}
+        ~ScopedReport(){privateObjectCRCReport=previous;}
+    } scope(report);
+    XferCRC one;
+    one.open("privateIncidentObject");
+    one.xferSnapshot(object);
+    one.close();
+}
+
 void Object::xfer( Xfer *xfer )
 {
 
