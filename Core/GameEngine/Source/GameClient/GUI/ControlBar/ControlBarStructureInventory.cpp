@@ -63,6 +63,12 @@ struct PopulateButtonInfo
 void ControlBar::populateButtonProc( Object *obj, void *userData )
 {
 	PopulateButtonInfo* info = (PopulateButtonInfo*)userData;
+#if RTS_ZEROHOUR
+    // Passenger-only views can use a transport with more slots than this panel.
+    if (info->buttonIndex >= MAX_STRUCTURE_INVENTORY_BUTTONS) return;
+    if (operationSalvagePassengerContainer(info->source,ThePlayerList->getLocalPlayer()) &&
+        !operationSalvageCanExitPassenger(info->source,obj,ThePlayerList->getLocalPlayer())) return;
+#endif
 
 	// sanity
 	DEBUG_ASSERTCRASH( info->buttonIndex < MAX_STRUCTURE_INVENTORY_BUTTONS,
@@ -174,6 +180,13 @@ void ControlBar::populateStructureInventory( Object *building )
 	{
 		m_commandWindows[ EVACUATE_ID ]->winEnable( TRUE );
 		m_commandWindows[ STOP_ID ]->winEnable( TRUE );
+#if RTS_ZEROHOUR
+        if (operationSalvagePassengerContainer(building,ThePlayerList->getLocalPlayer()))
+        {
+            m_commandWindows[EVACUATE_ID]->winEnable(operationSalvageHasOwnPassenger(building,ThePlayerList->getLocalPlayer()));
+            m_commandWindows[STOP_ID]->winEnable(building->isLocallyCommandable());
+        }
+#endif
 	}
 
 	//
@@ -208,6 +221,9 @@ void ControlBar::updateContextStructureInventory()
 	//
 	Player *localPlayer = ThePlayerList->getLocalPlayer();
 	if( source->isLocallyControlled() == FALSE &&
+#if RTS_ZEROHOUR
+            !operationSalvageHasOwnPassenger(source,localPlayer) &&
+#endif
 			localPlayer->getRelationship( source->getTeam() ) != NEUTRAL )
 	{
 		Drawable *draw = source->getDrawable();
@@ -227,7 +243,14 @@ void ControlBar::updateContextStructureInventory()
 	if (!contain)
 		return;
 
-	if( m_lastRecordedInventoryCount != contain->getContainCount() )
+	#if RTS_ZEROHOUR
+    if (operationSalvagePassengerContainer(source,localPlayer))
+    {
+        m_commandWindows[EVACUATE_ID]->winEnable(operationSalvageHasOwnPassenger(source,localPlayer));
+        m_commandWindows[STOP_ID]->winEnable(source->isLocallyCommandable());
+    }
+#endif
+    if( m_lastRecordedInventoryCount != contain->getContainCount() )
 		populateStructureInventory( source );
 
 }

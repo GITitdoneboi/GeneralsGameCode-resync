@@ -4022,6 +4022,36 @@ bool operationSalvageCanIssue(const Object *obj, const Player *player)
 	return salvageEligible(obj, player) && operationSalvageReservation(obj) == player;
 }
 
+bool operationSalvagePassengerContainer(const Object *container, const Player *player)
+{
+    if (!operationSalvageParticipant(player) || !container || container->isDestroyed() ||
+        container->isEffectivelyDead() || !container->getContain() ||
+        container->isKindOf(KINDOF_AIRCRAFT))
+        return false;
+    const Player *owner=container->getControllingPlayer();
+    return owner && (owner==player || owner==ThePlayerList->getNeutralPlayer() ||
+        (player->getRelationship(owner->getDefaultTeam())==ALLIES &&
+         owner->getRelationship(player->getDefaultTeam())==ALLIES)) &&
+        (container->isKindOf(KINDOF_VEHICLE) || container->getContain()->isGarrisonable());
+}
+
+bool operationSalvageCanExitPassenger(const Object *container, const Object *passenger, const Player *player)
+{
+    return operationSalvagePassengerContainer(container,player) && passenger &&
+        passenger->getControllingPlayer()==player && passenger->getContainedBy()==container &&
+        !passenger->isDestroyed() && !passenger->isEffectivelyDead();
+}
+
+bool operationSalvageHasOwnPassenger(const Object *container, const Player *player)
+{
+    if (!operationSalvagePassengerContainer(container,player)) return false;
+    const ContainedItemsList *items=container->getContain()->getContainedItemsList();
+    if (!items) return false;
+    for (const Object *passenger : *items)
+        if (operationSalvageCanExitPassenger(container,passenger,player)) return true;
+    return false;
+}
+
 void Player::getCurrentSelectionAsAIGroup(AIGroup *group) {
 	if (m_currentSelection != nullptr) {
 		m_currentSelection->aiGroupFromSquad(group);

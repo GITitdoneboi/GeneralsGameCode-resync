@@ -1514,6 +1514,22 @@ bool GameLogic::onExit(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &currentlySelec
 {
 	Player *msgPlayer = getMessagePlayer(msg);
 	Object *objectWantingToExit = findObjectByID( msg->getArgument( 0 )->objectID );
+#if RTS_ZEROHOUR
+    // An allied passenger owns its own disembark order, independently of the
+    // synchronized selection reservation on the vehicle or garrison.
+    if (objectWantingToExit && operationSalvageParticipant(msgPlayer))
+    {
+        Object *container=const_cast<Object *>(objectWantingToExit->getContainedBy());
+        if (operationSalvageCanExitPassenger(container,objectWantingToExit,msgPlayer))
+        {
+            objectWantingToExit->releaseWeaponLock(LOCKED_TEMPORARILY);
+            if (AIUpdateInterface *ai=objectWantingToExit->getAIUpdateInterface())
+                ai->aiExit(container,CMD_FROM_PLAYER);
+            return true;
+        }
+        if (container && operationSalvagePassengerContainer(container,msgPlayer)) return false;
+    }
+#endif
 #if RETAIL_COMPATIBLE_AIGROUP
 	Object *objectContainingExiter = getSingleObjectFromSelection(currentlySelectedGroup);
 #else
@@ -1563,7 +1579,11 @@ bool GameLogic::onEvacuate(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &currentlyS
 		//if (hasArgs)
 		//	currentlySelectedGroup->groupMoveToAndEvacuate( &pos, CMD_FROM_PLAYER );
 		//else
-		currentlySelectedGroup->groupEvacuate( CMD_FROM_PLAYER );
+		#if RTS_ZEROHOUR
+        currentlySelectedGroup->groupEvacuate(CMD_FROM_PLAYER,getMessagePlayer(msg));
+#else
+        currentlySelectedGroup->groupEvacuate( CMD_FROM_PLAYER );
+#endif
 
 		// no, this is bad, don't do here, do when POSTING message
 		//			pickAndPlayUnitVoiceResponse( TheInGameUI->getAllSelectedDrawables(), GameMessage::MSG_EVACUATE );

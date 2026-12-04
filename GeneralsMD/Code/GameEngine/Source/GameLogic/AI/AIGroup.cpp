@@ -2473,12 +2473,29 @@ void AIGroup::groupExit( Object *objectToExit,  CommandSourceType cmdSource )
 /**
  * Empty its contents
  */
-void AIGroup::groupEvacuate( CommandSourceType cmdSource )
+void AIGroup::groupEvacuate( CommandSourceType cmdSource, const Player *player )
 {
 	std::list<Object *>::iterator i;
 	for( i = m_memberList.begin(); i != m_memberList.end(); ++i )
 	{
-		AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
+		if (cmdSource==CMD_FROM_PLAYER && operationSalvagePassengerContainer(*i,player))
+        {
+            // Only the issuing player may order their own passengers out.
+            const ContainedItemsList *items=(*i)->getContain()->getContainedItemsList();
+            if (items)
+            {
+                const ContainedItemsList passengers=*items;
+                for (Object *passenger : passengers)
+                    if (operationSalvageCanExitPassenger(*i,passenger,player))
+                    {
+                        passenger->releaseWeaponLock(LOCKED_TEMPORARILY);
+                        if (AIUpdateInterface *exitAI=passenger->getAIUpdateInterface())
+                            exitAI->aiExit(*i,cmdSource);
+                    }
+            }
+            continue;
+        }
+        AIUpdateInterface *ai = (*i)->getAIUpdateInterface();
 		if (ai)
 		{
 			if( (*i)->isKindOf( KINDOF_AIRCRAFT ) && (*i)->isAirborneTarget() )

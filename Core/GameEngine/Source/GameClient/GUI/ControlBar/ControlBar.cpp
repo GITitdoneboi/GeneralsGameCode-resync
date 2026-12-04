@@ -1925,7 +1925,17 @@ void ControlBar::evaluateContextUI()
 			switchToContext( CB_CONTEXT_NONE, draw );
 		}
 
-		//Check for a contain interface and a enemy relationship and reject that!
+		#if RTS_ZEROHOUR
+        // A passenger may inspect their own occupied container even when an
+        // ally holds the exclusive command reservation. Show exit controls only.
+        if (selectedDrawables->size()==1 && operationSalvageHasOwnPassenger(obj,ThePlayerList->getLocalPlayer()))
+        {
+            switchToContext(CB_CONTEXT_STRUCTURE_INVENTORY,draw);
+            return;
+        }
+#endif
+
+        //Check for a contain interface and a enemy relationship and reject that!
 		ContainModuleInterface *contain = obj->getContain();
 		if( contain && contain->getContainMax() > 0 )
 		{

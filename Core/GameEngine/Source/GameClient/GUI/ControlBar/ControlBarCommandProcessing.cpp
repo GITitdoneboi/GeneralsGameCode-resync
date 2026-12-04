@@ -34,6 +34,9 @@
 #include "Common/BuildAssistant.h"
 #include "Common/Money.h"
 #include "Common/Player.h"
+#if RTS_ZEROHOUR
+#include "GameLogic/Module/ContainModule.h"
+#endif
 #include "Common/PlayerList.h"
 #include "Common/Science.h"
 #include "Common/SpecialPower.h"
@@ -725,6 +728,21 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 		case GUI_COMMAND_EVACUATE:
 		{
 			// Cancel GUI command mode.
+#if RTS_ZEROHOUR
+            if (obj && operationSalvagePassengerContainer(obj,ThePlayerList->getLocalPlayer()))
+            {
+                TheInGameUI->setGUICommand(nullptr);
+                const ContainedItemsList *items=obj->getContain()->getContainedItemsList();
+                if (items)
+                    for (const Object *passenger : *items)
+                        if (operationSalvageCanExitPassenger(obj,passenger,ThePlayerList->getLocalPlayer()))
+                        {
+                            GameMessage *exitMsg=TheMessageStream->appendMessage(GameMessage::MSG_EXIT);
+                            exitMsg->appendObjectIDArgument(passenger->getID());
+                        }
+                break;
+            }
+#endif
 			TheInGameUI->setGUICommand( nullptr );
 
 			if (BitIsSet(commandButton->getOptions(), NEED_TARGET_POS) == FALSE) {

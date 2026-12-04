@@ -3859,6 +3859,74 @@ static void privateSalvageGarrisonDefenseProof()
     }
 }
 
+static void privateSalvagePassengerExitProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_PASSENGER_QA",nullptr,0) ||
+       !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
+    const unsigned currentFrame=TheGameLogic->getFrame();
+    static unsigned step=0;
+    static const unsigned steps[]={45,65,90,110,160,200,240,260,310,360};
+    if(step>=ARRAY_SIZE(steps) || currentFrame<steps[step])return;
+    const unsigned frame=steps[step++];
+    if(frame!=45 && frame!=65 && frame!=90 && frame!=110 && frame!=160 && frame!=200 &&
+       frame!=240 && frame!=260 && frame!=310 && frame!=360)return;
+    Player *owner=ThePlayerList->getPlayerFromSlotIndex(0),*guest=ThePlayerList->getPlayerFromSlotIndex(1);
+    if(!owner || !guest)return;
+    static ObjectID tankID=INVALID_ID,buildingID=INVALID_ID,heroID[2]={INVALID_ID,INVALID_ID};
+    Object *tank=TheGameLogic->findObjectByID(tankID),*building=TheGameLogic->findObjectByID(buildingID);
+    Object *hero[2]={TheGameLogic->findObjectByID(heroID[0]),TheGameLogic->findObjectByID(heroID[1])};
+    const Int slot=ThePlayerList->getSlotIndex(ThePlayerList->getLocalPlayer()->getPlayerIndex());
+    auto select=[&](Object *o){if(o){auto *m=TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);m->appendBooleanArgument(TRUE);m->appendObjectIDArgument(o->getID());}};
+    auto leave=[&](Object *o){if(o){auto *m=TheMessageStream->appendMessage(GameMessage::MSG_EXIT);m->appendObjectIDArgument(o->getID());}};
+    if(frame==45){
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject()){
+            if(o->isKindOf(KINDOF_HERO) && o->getControllingPlayer()==owner)hero[0]=o;
+            if(o->isKindOf(KINDOF_HERO) && o->getControllingPlayer()==guest)hero[1]=o;
+        }
+        if(!hero[0] || !hero[1]){checkpointTrace("SALVAGE_PASSENGER_FAIL heroes");return;}
+        heroID[0]=hero[0]->getID();heroID[1]=hero[1]->getID();
+        const ThingTemplate *type=TheThingFactory->findTemplate("AmericaVehicleHumvee");
+        if(!type)return;
+        tank=TheThingFactory->newObject(type,owner->getDefaultTeam());
+        Coord3D pos=*hero[0]->getPosition();pos.x+=45;tank->setPosition(&pos);
+        tank->setCaptured(TRUE);tankID=tank->getID();
+        tank->getContain()->addToContain(hero[0]);tank->getContain()->addToContain(hero[1]);
+        checkpointTrace(operationSalvageHasOwnPassenger(tank,owner)&&operationSalvageHasOwnPassenger(tank,guest)?"SALVAGE_PASSENGER_BOTH_BOARD_PASS":"SALVAGE_PASSENGER_FAIL board");
+    }else if(!hero[0] || !hero[1] || !tank)return;
+    else if(frame==65 && slot==0)select(tank);
+    else if(frame==90 && slot==1)select(tank);
+    else if(frame==110){
+        checkpointTrace(operationSalvageCanIssue(tank,owner)&&!operationSalvageCanIssue(tank,guest)&&operationSalvageHasOwnPassenger(tank,guest)&&!operationSalvageCanExitPassenger(tank,hero[0],guest)?"SALVAGE_PASSENGER_RESERVATION_PASS":"SALVAGE_PASSENGER_FAIL reservation");
+        if(slot==1){leave(hero[0]);leave(hero[1]);}
+    }else if(frame==160){
+        checkpointTrace(hero[0]->getContainedBy()==tank && !hero[1]->isContained()?"SALVAGE_PASSENGER_GUEST_EXIT_PASS":"SALVAGE_PASSENGER_FAIL guest_exit");
+        if(slot==0)leave(hero[0]);
+    }else if(frame==200){
+        checkpointTrace(!hero[0]->isContained()&&!hero[1]->isContained()&&tank->getContain()->getContainCount()==0?"SALVAGE_PASSENGER_OWNER_EXIT_PASS":"SALVAGE_PASSENGER_FAIL owner_exit");
+        Real best=1.0e20f;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(o->getContain() && o->getContain()->isGarrisonable() && o->getContain()->getContainMax()>=2 &&
+               o->getContain()->getContainCount()==0 && o->getControllingPlayer()==ThePlayerList->getNeutralPlayer() && !o->isEffectivelyDead()){
+                const Real dx=o->getPosition()->x-hero[0]->getPosition()->x,dy=o->getPosition()->y-hero[0]->getPosition()->y;
+                const Real dist=dx*dx+dy*dy;
+                if(dist<best){best=dist;building=o;}
+            }
+        if(!building){checkpointTrace("SALVAGE_PASSENGER_FAIL building");return;}
+        buildingID=building->getID();
+        building->getContain()->addToContain(hero[0]);building->getContain()->addToContain(hero[1]);
+    }else if(frame==240){
+        checkpointTrace(building&&operationSalvageHasOwnPassenger(building,owner)&&operationSalvageHasOwnPassenger(building,guest)?"SALVAGE_PASSENGER_GARRISON_BOARD_PASS":"SALVAGE_PASSENGER_FAIL garrison_board");
+        if(slot==0)select(building);
+    }else if(frame==260 && slot==1)leave(hero[1]);
+    else if(frame==310){
+        checkpointTrace(building&&hero[0]->getContainedBy()==building&&!hero[1]->isContained()?"SALVAGE_PASSENGER_GARRISON_GUEST_PASS":"SALVAGE_PASSENGER_FAIL garrison_guest");
+        if(slot==0)leave(hero[0]);
+    }else if(frame==360){
+        checkpointTrace(building&&!hero[0]->isContained()&&!hero[1]->isContained()&&building->getContain()->getContainCount()==0?"SALVAGE_PASSENGER_GARRISON_OWNER_PASS":"SALVAGE_PASSENGER_FAIL garrison_owner");
+    }
+}
+
 static void privateSalvageCrewProof()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
@@ -6340,7 +6408,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
             privatePeriodicCheckpoint();

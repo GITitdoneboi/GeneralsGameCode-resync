@@ -1047,6 +1047,21 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
     #if !RTS_GENERALS
     extern bool operationSalvageSkillUnlocked(const Object *,Int);
     extern bool operationSalvageSnipeUnlocked(const Object *);
+    const Player *localPlayer=ThePlayerList->getLocalPlayer();
+    if (operationSalvagePassengerContainer(obj,localPlayer))
+    {
+        if (command->getCommandType()==GUI_COMMAND_EVACUATE)
+            return operationSalvageHasOwnPassenger(obj,localPlayer) ? COMMAND_AVAILABLE : COMMAND_RESTRICTED;
+        if (command->getCommandType()==GUI_COMMAND_EXIT_CONTAINER)
+        {
+            for (Int i=0;i<MAX_COMMANDS_PER_SET;++i)
+                if (m_containData[i].control==win)
+                    return operationSalvageCanExitPassenger(obj,TheGameLogic->findObjectByID(m_containData[i].objectID),localPlayer) ?
+                        COMMAND_AVAILABLE : COMMAND_RESTRICTED;
+            return COMMAND_RESTRICTED;
+        }
+        if (!obj->isLocallyCommandable()) return COMMAND_RESTRICTED;
+    }
     const SpecialPowerTemplate *salvagePower=command->getSpecialPowerTemplate();
     if(obj->getName().startsWithNoCase("salvage_hero_burton") && salvagePower &&
        (salvagePower->getSpecialPowerType()==SPECIAL_TIMED_CHARGES || salvagePower->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES) &&
