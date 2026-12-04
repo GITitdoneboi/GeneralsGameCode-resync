@@ -5393,11 +5393,17 @@ static bool salvageExpansionLegal(Object *dozer, Player *owner, const ThingTempl
        pos.x>extent.hi.x-margin || pos.y>extent.hi.y-margin ||
        TheTerrainLogic->isUnderwater(pos.x,pos.y))return false;
     pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
-    if(!TheAI->pathfinder()->clientSafeQuickDoesPathExist(dozer->getAI()->getLocomotorSet(),dozer->getPosition(),&pos))return false;
     const LegalBuildCode legal=TheBuildAssistant->isLocationLegalToBuild(&pos,plan,angle,
         BuildAssistant::TERRAIN_RESTRICTIONS|BuildAssistant::NO_OBJECT_OVERLAP|BuildAssistant::CLEAR_PATH,dozer,owner);
     if(TheTerrainVisual)TheTerrainVisual->removeAllBibs();
-    return legal==LBC_OK;
+    if(legal!=LBC_OK)return false;
+    // The native CLEAR_PATH check already uses this same pathfinder in retail-compatible builds.
+    // Other pathfinders use a separate UI approximation, so retain the simulation check there.
+#if RTS_GENERALS && RETAIL_COMPATIBLE_PATHFINDING
+    return true;
+#else
+    return TheAI->pathfinder()->clientSafeQuickDoesPathExist(dozer->getAI()->getLocomotorSet(),dozer->getPosition(),&pos);
+#endif
 }
 
 static void salvageExpansionTrace(Int index,const SalvageExpansionSite &site,const char *action)
@@ -6228,15 +6234,19 @@ static void operationSalvageEscortTick()
 
 static void operationSalvageScoutTick()
 {
-	if (!operationSalvageOpeningEnabled() || !TheTerrainLogic || TheGameLogic->getFrame() % 30 != 0)
+	if (!operationSalvageOpeningEnabled() || !TheTerrainLogic || !ThePartitionManager)
 		return;
 
 	// Patrol schedule depends only on the synchronized frame and map waypoints;
 	// no unsaved static state or local wall clock.
+	// Each scout still checks once per second, but at a stable synchronized ID phase.
+	const UnsignedInt phase = TheGameLogic->getFrame() % 30;
 	const Int route[] = {1, 2, 1, 0};
 	const Int leg = route[(TheGameLogic->getFrame() / 330) % 4];
 	for (Object *scout = TheGameLogic->getFirstObject(); scout; scout = scout->getNextObject())
 	{
+		if ((UnsignedInt)scout->getID() % 30 != phase)
+			continue;
 		const char *name = scout->getName().str();
 		if (scout->isEffectivelyDead() || scout->isDestroyed() || scout->isContained() ||
 		    std::strncmp(name, "salvage_scout_", 14) != 0)
@@ -6248,8 +6258,16 @@ static void operationSalvageScoutTick()
 
 		Object *seen = nullptr;
 		const Coord3D *position = scout->getPosition();
-		Real distance = scout->getVisionRange() * scout->getVisionRange();
-		for (Object *target = TheGameLogic->getFirstObject(); target; target = target->getNextObject())
+		const Real sight = scout->getVisionRange();
+		Real distance = sight * sight;
+		// Query only nearby enemies, including the edge of structures.
+		PartitionFilterPlayerAffiliation affiliation(enemy, ALLOW_ENEMIES, true);
+		PartitionFilterOnMap onMap;
+		PartitionFilter *filters[] = { &affiliation, &onMap, nullptr };
+		SimpleObjectIterator *iter = ThePartitionManager->iterateObjectsInRange(
+			position, sight, FROM_BOUNDINGSPHERE_2D, filters, ITER_FASTEST);
+		MemoryPoolObjectHolder hold(iter);
+		for (Object *target = iter->first(); target; target = iter->next())
 		{
 			if (!operationSalvageParticipant(target->getControllingPlayer()) || target->isEffectivelyDead() ||
 				operationSalvageHeroDowned(target) || target->isDestroyed() || target->isContained() ||
