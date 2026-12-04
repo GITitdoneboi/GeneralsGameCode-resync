@@ -28,6 +28,9 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
+#include <cstdlib>
+#include "GameClient/SalvageMenuTheme.h"
+#include "GameClient/GadgetPushButton.h"
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "gamespy/ghttp/ghttp.h"
@@ -345,6 +348,43 @@ static void TimetToFileTime( time_t t, LPFILETIME pft )
 }
 */
 
+static bool salvageMenuMode()
+{
+	return std::getenv("GENERALS_SALVAGE_LAN_PREVIEW")!=nullptr;
+}
+static void simplifySalvageMainMenu(bool setup=false)
+{
+	if(!salvageMenuMode() || !parentMainMenu)return;
+	// Only the three primary actions and an available reconnect ticket remain.
+	GameWindow *unused[]={buttonSinglePlayer,buttonLoadReplay,buttonCredits,buttonMOTD,buttonWorldBuilder};
+	for(GameWindow *child:unused)if(child){child->winEnable(FALSE);child->winHide(TRUE);}
+	for(const char *name:{"MainMenu.wnd:ButtonGetUpdate","MainMenu.wnd:ButtonGetMapPack","MainMenu.wnd:GreenDot","MainMenu.wnd:Clock"})
+	{
+		GameWindow *child=TheWindowManager->winGetWindowFromId(parentMainMenu,TheNameKeyGenerator->nameToKey(name));
+		if(child){child->winEnable(FALSE);child->winHide(TRUE);}
+	}
+	for(Int i=0;i<DROPDOWN_COUNT;++i)
+		if(i!=DROPDOWN_MAIN && dropDownWindows[i])dropDownWindows[i]->winHide(TRUE);
+	if(setup)
+	{
+		GadgetButtonSetText(buttonMultiPlayer,UnicodeString(L"PLAY"));
+		GadgetButtonSetText(buttonOptions,UnicodeString(L"SETTINGS"));
+		GadgetButtonSetText(buttonExit,UnicodeString(L"EXIT"));
+		buttonMultiPlayer->winSetTooltip(UnicodeString(L"Host or join Operation Salvage - USA 5. Play solo or with up to two friends."));
+	}
+	// Positions in the clear right-hand area of the supplied artwork.
+	Int x,y,w,h;parentMainMenu->winGetScreenPosition(&x,&y);parentMainMenu->winGetSize(&w,&h);
+	GameWindow *actions[]={buttonMultiPlayer,buttonOptions,buttonExit};
+	for(Int i=0;i<3;++i)
+	{
+		GameWindow *action=actions[i];if(!action || !action->winGetParent())continue;
+		Int px,py;action->winGetParent()->winGetScreenPosition(&px,&py);
+		const Int bx=x+w*69/100-px,by=y+h*(32+i*9)/100-py,bw=w*25/100,bh=h*7/100;
+		Int ow,oh,ox,oy;action->winGetPosition(&ox,&oy);action->winGetSize(&ow,&oh);
+		if(ow!=bw || oh!=bh)action->winSetSize(bw,bh);
+		if(ox!=bx || oy!=by)action->winSetPosition(bx,by);
+	}
+}
 void initialHide()
 {
 GameWindow *win = nullptr;
@@ -664,6 +704,7 @@ void MainMenuInit( WindowLayout *layout, void *userData )
 		rule->winHide(FALSE);
 	}
 
+	if(salvageMenuMode())simplifySalvageMainMenu(true);
 	layout->bringForward();
 	// set keyboard focus to main parent
 	TheWindowManager->winSetFocus( parentMainMenu );
@@ -879,6 +920,8 @@ void MainMenuUpdate( WindowLayout *layout, void *userData )
 
 	if(dontAllowTransitions && TheTransitionHandler->isFinished())
 		dontAllowTransitions = FALSE;
+	if(salvageMenuMode() && !isShuttingDown && !notShown && !dontAllowTransitions)
+		simplifySalvageMainMenu();
 
 	if(showLogo && dontAllowTransitions == FALSE)
 	{
@@ -1400,7 +1443,7 @@ WindowMsgHandledType MainMenuSystem( GameWindow *window, UnsignedInt msg,
 				dropDownWindows[DROPDOWN_MAIN]->winHide(FALSE);
 				TheTransitionHandler->reverse("MainMenuDefaultMenu");
 			}
-			else if( controlID == buttonMultiPlayerID)
+			else if( controlID == buttonMultiPlayerID && !salvageMenuMode())
 			{
 				if(dontAllowTransitions)
 					break;
@@ -1489,14 +1532,19 @@ WindowMsgHandledType MainMenuSystem( GameWindow *window, UnsignedInt msg,
 				dropDown = DROPDOWN_NONE;
 
 			}
-			else if( controlID == networkID )
+			else if( controlID == networkID || (salvageMenuMode() && controlID==buttonMultiPlayerID) )
 			{
 				if(dontAllowTransitions)
 					break;
 				dontAllowTransitions = TRUE;
 				buttonPushed = TRUE;
-				dropDownWindows[DROPDOWN_MULTIPLAYER]->winHide(FALSE);
-				TheTransitionHandler->reverse("MainMenuMultiPlayerMenuTransitionToNext");
+				if(salvageMenuMode())
+					TheTransitionHandler->reverse("MainMenuDefaultMenu");
+				else
+				{
+					dropDownWindows[DROPDOWN_MULTIPLAYER]->winHide(FALSE);
+					TheTransitionHandler->reverse("MainMenuMultiPlayerMenuTransitionToNext");
+				}
 				TheShell->push( "Menus/LanLobbyMenu.wnd" );
 
 				TheScriptEngine->signalUIInteract(TheShellHookNames[SHELL_SCRIPT_HOOK_MAIN_MENU_NETWORK_SELECTED]);

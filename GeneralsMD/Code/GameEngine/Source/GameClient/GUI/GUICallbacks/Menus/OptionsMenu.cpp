@@ -28,6 +28,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
+#include "GameClient/SalvageMenuTheme.h"
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "gamespy/ghttp/ghttp.h"
@@ -1598,6 +1599,24 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	}
 
 
+    if(std::getenv("GENERALS_SALVAGE_LAN_PREVIEW"))
+    {
+        GameWindow *apply=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey("OptionsMenu.wnd:ButtonAccept"));
+        GameWindow *cancel=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey("OptionsMenu.wnd:ButtonBack"));
+        GameWindow *keys=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey("OptionsMenu.wnd:ButtonKeyboardOptions"));
+        if(apply)GadgetButtonSetText(apply,UnicodeString(L"APPLY"));
+        if(cancel)GadgetButtonSetText(cancel,UnicodeString(L"CANCEL"));
+        if(keys)GadgetButtonSetText(keys,UnicodeString(L"CONTROLS"));
+        // Internet master-server settings aren't used by the private LAN mode.
+        for(const char *name:{"OptionsMenu.wnd:ComboBoxOnlineIP","OptionsMenu.wnd:StaticTextOnlineIpAddresses","OptionsMenu.wnd:TextEntryHTTPProxy","OptionsMenu.wnd:StaticTextHTTPProxy"})
+        {
+            GameWindow *control=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey(name));
+            if(control){control->winHide(TRUE);control->winEnable(FALSE);}
+        }
+        applySalvageMenuTheme(parent,true);
+        for(const char *name:{"OptionsMenu.wnd:NetworkParent","OptionsMenu.wnd:VideoParent","OptionsMenu.wnd:ScrollParent","OptionsMenu.wnd:AudioParent"})
+            applySalvageMenuTheme(TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey(name)),true);
+    }
 	TheWindowManager->winSetModal(parent);
 	ignoreSelected = FALSE;
 }

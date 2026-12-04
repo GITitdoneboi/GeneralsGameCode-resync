@@ -46,6 +46,7 @@
 //-----------------------------------------------------------------------------
 // SYSTEM INCLUDES ////////////////////////////////////////////////////////////
 //-----------------------------------------------------------------------------
+#include "GameClient/SalvageMenuTheme.h"
 #include <windows.h>
 #include <mmsystem.h>
 #include <time.h>
@@ -180,24 +181,27 @@ static void W3DSalvageBackdropDraw(GameWindow *window, WinInstanceData *instData
 	TheDisplay->drawImage(image,0,0,w,h,0xFFFFFFFF,Display::DRAW_IMAGE_SOLID);
 	// Subtle dark menu panel. Keep the three portraits unobscured.
 	const Int x=w*66/100;
-	TheDisplay->drawFillRect(x-12,0,w-x+12,h,GameMakeColor(9,15,21,92));
-	TheDisplay->drawLine(x,h*166/1000,w*96/100,h*166/1000,2,GameMakeColor(196,145,78,220));
+	TheDisplay->drawFillRect(x-12,0,w-x+12,h,GameMakeColor(15,17,16,136));
+	TheDisplay->drawLine(x,h*270/1000,w*96/100,h*270/1000,2,GameMakeColor(196,150,91,230));
 }
 static void W3DSalvageButtonDraw(GameWindow *window, WinInstanceData *instData)
 {
 	ICoord2D pos,size;window->winGetScreenPosition(&pos.x,&pos.y);window->winGetSize(&size.x,&size.y);
 	const bool enabled=BitIsSet(window->winGetStatus(),WIN_STATUS_ENABLED);
 	const bool hover=enabled && BitIsSet(instData->getState(),WIN_STATE_HILITED);
-	TheDisplay->drawFillRect(pos.x,pos.y,size.x,size.y,hover?GameMakeColor(77,61,40,235):GameMakeColor(19,28,34,215));
-	TheDisplay->drawOpenRect(pos.x,pos.y,size.x,size.y,1,hover?GameMakeColor(219,173,106,255):GameMakeColor(96,110,113,210));
-	TheDisplay->drawFillRect(pos.x,pos.y, (std::max)(3,size.x/100),size.y,hover?GameMakeColor(229,184,108,255):GameMakeColor(120,109,82,255));
+	const bool pressed=enabled && BitIsSet(instData->getState(),WIN_STATE_SELECTED);
+	const Color base=!enabled?GameMakeColor(32,34,31,232):pressed?GameMakeColor(100,76,45,250):hover?GameMakeColor(74,65,45,245):GameMakeColor(33,39,35,242);
+	const Color edge=!enabled?GameMakeColor(69,72,63,255):hover?GameMakeColor(226,183,109,255):GameMakeColor(145,129,91,255);
+	TheDisplay->drawFillRect(pos.x,pos.y,size.x,size.y,base);
+	TheDisplay->drawOpenRect(pos.x,pos.y,size.x,size.y,1,edge);
+	TheDisplay->drawFillRect(pos.x,pos.y,(std::max)(3,size.x/100),size.y,edge);
 	drawText(window,instData);
 }
 static void salvageMenuStyleButtons(GameWindow *window)
 {
 	for(GameWindow *child=window->winGetChild();child;child=child->winGetNext())
 	{
-		if(BitIsSet(child->winGetStyle(),GWS_PUSH_BUTTON))
+		if(BitIsSet(child->winGetStyle(),GWS_PUSH_BUTTON) && child->winGetTextLength()>0)
 		{
 			child->winSetDrawFunc(W3DSalvageButtonDraw);
 			const Color shadow=GameMakeColor(9,13,17,255);
@@ -205,8 +209,32 @@ static void salvageMenuStyleButtons(GameWindow *window)
 			child->winSetHiliteTextColors(GameMakeColor(255,224,173,255),shadow);
 			child->winSetDisabledTextColors(GameMakeColor(125,135,136,255),shadow);
 		}
+		else if(BitIsSet(child->winGetStyle(),GWS_STATIC_TEXT))
+		{
+			const Color shadow=GameMakeColor(16,19,16,255);
+			child->winSetEnabledTextColors(GameMakeColor(226,217,192,255),shadow);
+			child->winSetHiliteTextColors(GameMakeColor(255,224,173,255),shadow);
+		}
 		salvageMenuStyleButtons(child);
 	}
+}
+
+// Original matte charcoal and bronze panels for Operation Salvage menus.
+static void W3DSalvagePanelDraw(GameWindow *window, WinInstanceData *instData)
+{
+	ICoord2D pos,size;window->winGetScreenPosition(&pos.x,&pos.y);window->winGetSize(&size.x,&size.y);
+	if(size.x<=0 || size.y<=0)return;
+	TheDisplay->drawFillRect(pos.x,pos.y,size.x,size.y,GameMakeColor(22,26,23,250));
+	TheDisplay->drawOpenRect(pos.x,pos.y,size.x,size.y,1,GameMakeColor(122,112,80,255));
+	TheDisplay->drawFillRect(pos.x,pos.y,size.x,(std::max)(2,size.y/180),GameMakeColor(187,146,83,255));
+}
+
+// Called after each layout creates its dynamic gadgets.
+void applySalvageMenuTheme(GameWindow *root, bool panel)
+{
+	if(!root || !std::getenv("GENERALS_SALVAGE_LAN_PREVIEW"))return;
+	if(panel)root->winSetDrawFunc(W3DSalvagePanelDraw);
+	salvageMenuStyleButtons(root);
 }
 
 void W3DShellMenuSchemeDraw( GameWindow *window, WinInstanceData *instData )
@@ -1069,7 +1097,11 @@ void W3DMainMenuInit( WindowLayout *layout, void *userData )
 			}
 			GameWindow *ruler=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey("MainMenu.wnd:MainMenuRuler"));
 			if(ruler)ruler->winSetDrawFunc(W3DNoDraw);
-			salvageMenuStyleButtons(parent);
+			GameWindow *border=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey("MainMenu.wnd:MapBorder2"));
+			GameWindow *earth=TheWindowManager->winGetWindowFromId(parent,TheNameKeyGenerator->nameToKey("MainMenu.wnd:EarthMap2"));
+			if(border)border->winSetDrawFunc(W3DNoDraw);
+			if(earth)earth->winSetDrawFunc(W3DNoDraw);
+			applySalvageMenuTheme(parent,false);
 		}
 	}
 }

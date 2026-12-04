@@ -50,6 +50,7 @@
 //-----------------------------------------------------------------------------
 // USER INCLUDES //////////////////////////////////////////////////////////////
 //-----------------------------------------------------------------------------
+#include "GameClient/SalvageMenuTheme.h"
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/AudioAffect.h"
@@ -414,6 +415,13 @@ void ScoreScreenInit( WindowLayout *layout, void *userData )
 
 	// Make Sure the layout is visible
 	layout->hide( FALSE );
+    if(TheGameLogic->isInLanGame() && operationSalvageOpeningEnabled())
+    {
+        if(buttonOk)GadgetButtonSetText(buttonOk,UnicodeString(L"BACK TO LOBBY"));
+        if(buttonSaveReplay)GadgetButtonSetText(buttonSaveReplay,UnicodeString(L"SAVE REPLAY"));
+        if(buttonBuddies)buttonBuddies->winHide(TRUE);
+        applySalvageMenuTheme(parent,false);
+    }
 
 	// set keyboard focus to main parent
 	TheWindowManager->winSetFocus( parent );

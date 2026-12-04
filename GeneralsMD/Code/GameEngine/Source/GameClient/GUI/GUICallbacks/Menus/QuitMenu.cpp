@@ -28,6 +28,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
+#include "GameClient/SalvageMenuTheme.h"
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/FramePacer.h"
@@ -428,6 +429,15 @@ void ToggleQuitMenu()
 		}
 
 
+        if(salvageRestartMenuEnabled())
+        {
+            GameWindow *resume=TheWindowManager->winGetWindowFromId(nullptr,buttonReturn);
+            if(resume)GadgetButtonSetText(resume,UnicodeString(L"RESUME"));
+            GadgetButtonSetText(buttonOptionsWin,UnicodeString(L"SETTINGS"));
+            GadgetButtonSetText(buttonExitWin,UnicodeString(L"LEAVE MISSION"));
+            if(buttonSaveLoadWin){buttonSaveLoadWin->winEnable(FALSE);buttonSaveLoadWin->winHide(TRUE);}
+            applySalvageMenuTheme(buttonOptionsWin->winGetParent(),true);
+        }
 		if (quitConfirmationWindow)
 			TheWindowManager->winDestroy(quitConfirmationWindow);
 		quitConfirmationWindow = nullptr;

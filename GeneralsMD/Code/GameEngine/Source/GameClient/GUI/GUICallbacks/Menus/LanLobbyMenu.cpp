@@ -29,6 +29,9 @@
 ///////////////////////////////////////////////////////////////////////////////////////
 
 // INCLUDES ///////////////////////////////////////////////////////////////////////////////////////
+#include <cstdlib>
+#include "GameClient/SalvageMenuTheme.h"
+#include "GameClient/GadgetPushButton.h"
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/crc.h"
@@ -510,6 +513,17 @@ void LanLobbyMenuInit( WindowLayout *layout, void *userData )
 	TheLAN->checkMOTD();
 	layout->hide(FALSE);
 	layout->bringForward();
+	if(std::getenv("GENERALS_SALVAGE_LAN_PREVIEW"))
+	{
+		GadgetButtonSetText(buttonHost,UnicodeString(L"HOST MISSION"));
+		GadgetButtonSetText(buttonJoin,UnicodeString(L"JOIN MISSION"));
+		GadgetButtonSetText(buttonDirectConnect,UnicodeString(L"CONNECT BY IP"));
+		GadgetButtonSetText(buttonBack,UnicodeString(L"BACK"));
+		if(buttonClear)GadgetButtonSetText(buttonClear,UnicodeString(L"CLEAR CHAT"));
+		applySalvageMenuTheme(parentLanLobby,true);
+		GameWindow *panel=TheWindowManager->winGetWindowFromId(parentLanLobby,TheNameKeyGenerator->nameToKey("LanLobbyMenu.wnd:GadgetParent"));
+		applySalvageMenuTheme(panel,true);
+	}
 
 	justEntered = TRUE;
 	initialGadgetDelay = 2;

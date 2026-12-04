@@ -27,6 +27,7 @@
 // Author: Chris Huybregts, October 2001
 // Description: Lan Game Options Menu
 ///////////////////////////////////////////////////////////////////////////////////////
+#include "GameClient/SalvageMenuTheme.h"
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 
@@ -169,7 +170,7 @@ static void updateCheckpointControl(){
     const bool host=TheLAN->AmIHost();
     buttonCheckpoint->winHide(!host);
     buttonCheckpoint->winEnable(host && privateLanLobbyOptedIn());
-    buttonCheckpoint->winSetText(UnicodeString(privateLanLobbyCheckpointSelected()?L"Clear checkpoint":L"Select checkpoint..."));
+    buttonCheckpoint->winSetText(UnicodeString(privateLanLobbyCheckpointSelected()?L"NEW MISSION":L"LOAD CHECKPOINT"));
 }
 static void createCheckpointControl(){
     if(!buttonStart || !buttonBack || !parentLanGameOptions || !TheLAN->AmIHost())return;
@@ -543,12 +544,17 @@ static void lockSalvageLobbyControls()
         updatingSalvageFogCheckbox=false;
     }
     hideSalvageFixedCombo(superweaponDropdown);
-    if(cameraHeightDropdown)cameraHeightDropdown->winEnable(FALSE);
-    if(checkboxResync)checkboxResync->winEnable(FALSE);
-    if(buttonSelectMap)buttonSelectMap->winEnable(FALSE);
+    hideSalvageFixedCombo(cameraHeightDropdown);
+    if(checkboxResync){checkboxResync->winEnable(FALSE);checkboxResync->winHide(TRUE);}
+    if(buttonSelectMap){buttonSelectMap->winEnable(FALSE);buttonSelectMap->winHide(TRUE);}
+    hideSalvageCashLabel(parentLanGameOptions,TheGameText->fetch("GUI:Team"));
+    GameWindow *faction=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextFaction"));
+    if(faction)GadgetStaticTextSetText(faction,UnicodeString(L"HERO"));
+    if(buttonStart)GadgetButtonSetText(buttonStart,UnicodeString(TheLAN->AmIHost()?L"DEPLOY":L"READY"));
+    if(buttonBack)GadgetButtonSetText(buttonBack,UnicodeString(L"LEAVE LOBBY"));
     for(Int n=0;n<MAX_SLOTS;++n)
     {
-        if(comboBoxTeam[n]){comboBoxTeam[n]->winHide(TRUE);comboBoxTeam[n]->winEnable(FALSE);}
+        hideSalvageFixedCombo(comboBoxTeam[n]);
         if(comboBoxPlayer[n])comboBoxPlayer[n]->winEnable(FALSE);
         if(buttonMapStartPosition[n])buttonMapStartPosition[n]->winEnable(FALSE);
         if(n>=3)
@@ -558,9 +564,9 @@ static void lockSalvageLobbyControls()
         }
         if(n>=4)
         {
-            if(comboBoxPlayer[n])comboBoxPlayer[n]->winHide(TRUE);
-            if(comboBoxPlayerTemplate[n])comboBoxPlayerTemplate[n]->winHide(TRUE);
-            if(comboBoxColor[n])comboBoxColor[n]->winHide(TRUE);
+            hideSalvageFixedCombo(comboBoxPlayer[n]);
+            hideSalvageFixedCombo(comboBoxPlayerTemplate[n]);
+            hideSalvageFixedCombo(comboBoxColor[n]);
             if(buttonAccept[n])buttonAccept[n]->winHide(TRUE);
         }
     }
@@ -1434,6 +1440,16 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	// Show the Menu
 	layout->hide( FALSE );
     lockSalvageLobbyControls();
+    if(fixedSalvageLobby())
+    {
+        GameWindow *title=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextTitle"));
+        if(title)GadgetStaticTextSetText(title,UnicodeString(L"MISSION BRIEFING"));
+        GameWindow *mapTitle=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextMapPreview"));
+        if(mapTitle)GadgetStaticTextSetText(mapTitle,UnicodeString(L"USA 5"));
+        applySalvageMenuTheme(parentLanGameOptions,true);
+        GameWindow *panel=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:GadgetParent"));
+        applySalvageMenuTheme(panel,true);
+    }
 
 	// Set Keyboard to Main Parent
 	TheWindowManager->winSetFocus( parentLanGameOptions );
