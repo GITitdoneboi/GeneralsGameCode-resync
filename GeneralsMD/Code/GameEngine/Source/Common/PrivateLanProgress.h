@@ -5,7 +5,7 @@
 // simulation calls or network-message pumping from its paint procedure.
 // Updates are synchronous WM_PAINT only and throttled during long loops.
 namespace {
-enum class RecoveryStage { Capture, Connecting, Authenticate, Select, Transfer, Restore, Replay, Verify, Complete };
+enum class RecoveryStage { Capture, Connecting, Authenticate, Select, Transfer, Restore, Replay, Verify, Complete, CollectLogs };
 class PrivateRecoveryProgress {
     HWND window = nullptr;
     RecoveryStage stage = RecoveryStage::Capture;
@@ -44,6 +44,7 @@ class PrivateRecoveryProgress {
         case RecoveryStage::Replay: caption=L"Replaying simulation"; break;
         case RecoveryStage::Verify: caption=L"Final verification"; break;
         case RecoveryStage::Complete: caption=L"Re-sync successful"; break;
+        case RecoveryStage::CollectLogs: caption=L"Collecting mismatch diagnostics"; break;
         }
         text(dc,body,22,91,caption,RGB(125,207,143));
         wchar_t details[128] = {}, percent[24] = {};
@@ -72,7 +73,7 @@ class PrivateRecoveryProgress {
         }
         text(dc,detailFont,22,143,details,RGB(194,205,214));
         rect(dc,22,170,bw,1,RGB(65,73,81));
-        const int s=(int)stage;
+        const int s=stage==RecoveryStage::CollectLogs?0:(int)stage;
         const wchar_t *labels[] = { L"Mismatch detected", L"Players authenticated",
             historical?L"Checkpoint restored":L"Game state restored",
             historical?L"Replaying commands":L"Replay not required", L"Final verification" };

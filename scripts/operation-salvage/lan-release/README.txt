@@ -5,6 +5,11 @@ Windows x64 / Vulkan. Private experimental co-op playtest.
 Each player needs their own installed, unmodified Zero Hour game.
 No original game files, campaign maps, or other retail assets are included.
 Use the same test ZIP and matching game version/data on every PC.
+When the game detects a mismatch, it automatically shares that incident's
+game-generated text diagnostics with the authenticated LAN match coordinator,
+whether re-sync succeeds or fails. The host receives per-slot state and recovery
+logs under UserData\MismatchReports; failed transfers preserve local reports. A peer-slot comparison lists earliest recorded disagreement and same-frame CRC/object differences. Diagnostic transfer uses TCP 38091 by default (the re-sync port plus 3).
+No divergent save files, unrelated files, or credentials are requested or sent.
 
 1. Extract the entire ZIP to a permanent folder.
 2. Double-click Play-Operation-Salvage.cmd. Choose your installed Zero Hour

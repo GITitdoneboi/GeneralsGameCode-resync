@@ -72,6 +72,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "Common/crc.h"
 #include <winsock.h>
 #include <bcrypt.h>
+#include "PrivateLanIncidentTransfer.h"
 #include "GameNetwork/PrivateLanAddress.h"
 #include "GameClient/GadgetCheckBox.h"
 #include "PrivateLanProgress.h"
@@ -5048,6 +5049,12 @@ static void runPrivateLanRecovery()
     logPath.concat(regression?"checkpoint-result.txt":logName);
     FILE *log=fopen(logPath.str(),regression?"ab":"wb");
     const bool logOpened=log!=nullptr;
+    const UnsignedInt incidentFrame=TheGameLogic->getFrame();
+    const UnsignedInt previousIncidentFrame=privateLastSuccessfulRecovery;
+    // Stop any unfinished upload before a new incident uses the same LAN
+    // port. The worker contains no simulation or game object references.
+    static PrivateIncident::Worker incidentWorker;
+    incidentWorker.stop();
     std::string incidentDir;
     long incidentOffset=-1;
     if(log && fseek(log,0,SEEK_END)==0)incidentOffset=ftell(log);
@@ -5099,6 +5106,24 @@ static void runPrivateLanRecovery()
         if(regression) fprintf(log,"%s\n",pass?"LIVE_RECOVERY_PASS":"LIVE_RECOVERY_FAILED");
         fclose(log);
         try{privateFinishIncidentArchive(incidentDir,logPath.str(),incidentOffset,logName);}catch(...){}
+        // Collect only the incident's text diagnostics (not the private
+        // divergent snapshot, command journal, save directory or other files).
+        // The successful path is asynchronous; the failed path waits briefly
+        // before showing the quit dialog so available peers can finish sending.
+        if(cfg.port<=65532 && cfg.humanCount>1 && MAX_SLOTS<=PrivateIncident::maxSlots)
+        {
+            PrivateIncident::Job job;
+            job.localIP=cfg.localIP;job.hostIP=cfg.remoteIP;
+            for(int n=0;n<MAX_SLOTS;++n)job.ips[n]=cfg.peerIPs[n];
+            job.slot=cfg.localSlot;job.hostSlot=cfg.coordinatorSlot;
+            job.roster=privateRosterMask(cfg);job.frame=incidentFrame;job.previousFrame=previousIncidentFrame;
+            job.outcome=privateKickLocal?2:pass?1:0;
+            job.port=(unsigned short)(cfg.port+3u);
+            memcpy(job.token,cfg.token,sizeof(job.token));
+            job.dir=incidentDir;job.logPath=logPath.str();job.logOffset=incidentOffset;
+            if(!pass)recoveryProgress(RecoveryStage::CollectLogs);
+            incidentWorker.start(job,!pass);
+        }
         privateResetRecentCommands();
     }
     if(pass)recoveryProgress(RecoveryStage::Complete);
@@ -5129,6 +5154,8 @@ static void runPrivateLanRecovery()
         std::string prompt="Re-sync failed. The match will close to avoid continuing with inconsistent game state.";
         if(logOpened)prompt+=std::string("\n\nRe-sync log: ")+logName+"\nIn your Zero Hour user-data folder.";
         else prompt+="\n\nThe re-sync log could not be created.";
+        if(!incidentDir.empty() && cfg.host)
+            prompt+="\n\nOther players' available diagnostics: MismatchReports\\"+incidentDir.substr(incidentDir.find_last_of('\\')+1)+"\\peer-log-collection.txt";
         MessageBoxA(nullptr,prompt.c_str(),"Zero Hour - Re-sync failed",MB_OK|MB_ICONERROR);
         TheGameEngine->setQuitting(TRUE);
     }
