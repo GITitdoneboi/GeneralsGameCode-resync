@@ -418,7 +418,7 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
             if(lotus && lotus->getName().startsWithNoCase("salvage_hero_lotus"))
             {
                 name=UnicodeString(L"Capture / Tranquilliser");
-                descrip=UnicodeString(L"Right-click exposed enemy infantry to fire a manual tranquilliser shot: no damage, 15 seconds unconscious, four-second recharge. Capture neutral buildings from the start; enemy-owned buildings require Rank 3.");
+                descrip=UnicodeString(L"Right-click exposed enemy infantry to fire a manual tranquilliser shot: no damage, 15 seconds unconscious, four-second recharge. Right-click the downed soldier again and approach to recruit in three seconds (25 XP). Capture neutral buildings from the start; enemy-owned buildings require Rank 3.");
             }
         }
 #endif

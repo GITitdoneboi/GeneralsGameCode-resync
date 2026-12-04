@@ -6241,6 +6241,7 @@ void AIEnterState::loadPostProcess()
 extern bool operationSalvageCaptureTarget(const Object *target);
 extern Real operationSalvageCaptureRadius(const Object *target);
 extern bool operationSalvageCanRevive(const Object *actor, const Object *target);
+extern bool operationSalvageCanRecruit(const Object *actor,const Object *target);
 extern bool operationSalvageCanBoardVehicle(const Object *actor,const Object *target);
 extern bool operationSalvageBoardVehicle(Object *actor,Object *target);
 static bool isSalvageHeroEntry(Object *actor, Object *goal)
@@ -6248,7 +6249,7 @@ static bool isSalvageHeroEntry(Object *actor, Object *goal)
 	return operationSalvageCanBoardVehicle(actor,goal) ||
         (actor && actor->isKindOf(KINDOF_HERO) &&
         operationSalvageParticipant(actor->getControllingPlayer()) &&
-        (operationSalvageCaptureTarget(goal) || operationSalvageCanRevive(actor, goal)));
+        (operationSalvageCaptureTarget(goal) || operationSalvageCanRevive(actor, goal) || operationSalvageCanRecruit(actor,goal)));
 }
 
 StateReturnType AIEnterState::onEnter()
@@ -6347,7 +6348,7 @@ StateReturnType AIEnterState::update()
 		AIUpdateInterface *ai = obj->getAI();
 		const Real dx = obj->getPosition()->x - goal->getPosition()->x;
 		const Real dy = obj->getPosition()->y - goal->getPosition()->y;
-		const Real radius = operationSalvageCaptureTarget(goal) ? operationSalvageCaptureRadius(goal) : 40.0f;
+		const Real radius = operationSalvageCaptureTarget(goal) ? operationSalvageCaptureRadius(goal) : operationSalvageCanRecruit(obj,goal)?24.0f:40.0f;
 		if (dx*dx + dy*dy < radius*radius)
 		{
             if(operationSalvageCanBoardVehicle(obj,goal))

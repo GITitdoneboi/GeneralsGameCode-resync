@@ -30,6 +30,7 @@
 #include "PreRTS.h" // This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/GameAudio.h"
+#include "Common/DrawModule.h"
 #include "Common/GlobalData.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -666,7 +667,15 @@ Bool SpecialAbilityUpdate::isPowerCurrentlyInUse( const CommandButton *command )
 
 //-------------------------------------------------------------------------------------------------
 // No infantry changes team in the replacement ability.
-const Object *operationSalvageRecruiter(const Object *) { return nullptr; }
+extern bool operationSalvageTranquilized(const Object *target);
+const Object *operationSalvageRecruiter(const Object *target)
+{
+    if(!operationSalvageTranquilized(target))return nullptr;
+    for(const Object *lotus=TheGameLogic->getFirstObject();lotus;lotus=lotus->getNextObject())
+        if(lotus->getName().startsWithNoCase("salvage_hero_lotus") &&
+           operationSalvageParticipant(lotus->getControllingPlayer()))return lotus;
+    return nullptr;
+}
 
 void SpecialAbilityUpdate::interruptSalvageCapture()
 {
@@ -1382,7 +1391,45 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
       if(!salvageTranquilizerValid(object,tranqTarget))return;
       SpecialPowerModuleInterface *power=getMySPM();
       if(!power || !power->isReady())return;
+      // Native drawable-only tracer: cosmetic, not a simulated damaging weapon.
+      if(!TheGlobalData->m_headless)
+      {
+          if(TheAudio->findAudioEventInfo("RebelWeaponTranquilizer"))
+          {
+              AudioEventRTS shot("RebelWeaponTranquilizer");
+              shot.setObjectID(object->getID());
+              TheAudio->addAudioEvent(&shot);
+          }
+          const ThingTemplate *tmpl=TheThingFactory->findTemplate("GenericTracer");
+          if(tmpl)
+          {
+              Coord3D start=*object->getPosition(),end=*tranqTarget->getPosition();
+              start.z+=12.0f;end.z+=9.0f;
+              Vector3 pos(start.x,start.y,start.z),dir(end.x-start.x,end.y-start.y,end.z-start.z);
+              const Real dist=dir.Length();
+              if(dist>1.0f)
+              {
+                  Drawable *dart=TheThingFactory->newDrawable(tmpl);
+                  if(dart)
+                  {
+                      dir.Normalize();
+                      Matrix3D mtx;mtx.buildTransformMatrix(pos,dir);
+                      dart->setTransformMatrix(&mtx);dart->setPosition(&start);
+                      RGBColor green;green.red=0.3f;green.green=1.0f;green.blue=0.25f;
+                      const Real speed=12.0f;
+                      for(DrawModule **d=dart->getDrawModules();*d;++d)
+                          if(auto *tracer=(*d)->getTracerDrawInterface())
+                              tracer->setTracerParms(speed,6.0f,0.65f,green,1.0f);
+                      dart->setExpirationDate(TheGameLogic->getFrame()+max(2,(Int)REAL_TO_INT_CEIL(dist/speed)));
+                  }
+              }
+          }
+      }
       tranqTarget->getAI()->aiIdle(CMD_FROM_SCRIPT);
+      tranqTarget->setTemporaryTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
+      // The second native disabled flag is an authoritative, serialized marker.
+      // It remains until the EMP expires or a separate recruit order completes.
+      tranqTarget->setDisabled(DISABLED_SCRIPT_DISABLED);
       tranqTarget->setDisabledUntil(DISABLED_EMP,TheGameLogic->getFrame()+15*LOGICFRAMES_PER_SECOND);
       power->setReadyFrame(TheGameLogic->getFrame()+4*LOGICFRAMES_PER_SECOND);
       if(StealthUpdate *stealth=object->getStealth())stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND);

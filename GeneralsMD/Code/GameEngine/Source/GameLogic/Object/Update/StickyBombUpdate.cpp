@@ -116,10 +116,11 @@ void StickyBombUpdate::initStickyBomb( Object *target, const Object *bomber, con
 	LifetimeUpdate *update = (LifetimeUpdate*)getObject()->findUpdateModule( key_LifetimeUpdate );
 	if( update )
 	{
-		// Burton's timed charge always has a ten-second fuse from placement.
+		// Both Salvage heroes' timed charges have a ten-second fuse.
         if(operationSalvageOpeningEnabled() && bomber &&
            operationSalvageParticipant(bomber->getControllingPlayer()) &&
-           bomber->getName().startsWithNoCase("salvage_hero_burton"))
+           (bomber->getName().startsWithNoCase("salvage_hero_burton") ||
+            bomber->getName().startsWithNoCase("salvage_hero_kell")))
             update->setLifetimeRange(10*LOGICFRAMES_PER_SECOND,10*LOGICFRAMES_PER_SECOND);
         //we are a timer bomb
 		m_dieFrame = update->getDieFrame();

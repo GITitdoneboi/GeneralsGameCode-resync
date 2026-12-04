@@ -3902,7 +3902,7 @@ static void privateSalvageInterruptProof()
        !GetEnvironmentVariableA("GENERALS_SALVAGE_CREW_TEST",nullptr,0) ||
        !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
     const unsigned frame=TheGameLogic->getFrame();
-    if(frame!=52 && frame!=1055 && frame!=1515)return;
+    if(frame!=52 && frame!=1055 && frame!=1740)return;
     static unsigned lastFrame=0;
     if(frame==lastFrame)return;
     lastFrame=frame;
@@ -3919,7 +3919,7 @@ static void privateSalvageInterruptProof()
         }
         if(o->getName().compareNoCase("salvage_radar_station")==0)station=o;
         if(!enemy && o->isKindOf(KINDOF_INFANTRY) && !o->isKindOf(KINDOF_HERO) &&
-           !o->isKindOf(KINDOF_IMMUNE_TO_CAPTURE) && o->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER)enemy=o;
+           !o->isKindOf(KINDOF_IMMUNE_TO_CAPTURE) && o->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER && o->getControllingPlayer()!=ThePlayerList->getNeutralPlayer())enemy=o;
     }
     if(count<2 || !enemy){checkpointTrace("SALVAGE_INTERRUPT_FAIL fixture");return;}
     auto hit=[](Object *actor,Object *source)
@@ -3966,7 +3966,14 @@ static void privateSalvageInterruptProof()
     }
     else
     {
-        Object *down=heroes[0],*hero=heroes[1];
+        // A prior combat fixture can leave a different hero downed. Select
+        // an able helper instead of assuming the second object-list entry.
+        Object *hero=nullptr,*down=nullptr;
+        for(int i=0;i<count;++i)
+            if(!heroes[i]->isDisabled() && !heroes[i]->isContained()){hero=heroes[i];break;}
+        for(int i=0;i<count;++i)
+            if(heroes[i]!=hero && !heroes[i]->isContained()){down=heroes[i];break;}
+        if(!hero || !down){checkpointTrace("SALVAGE_INTERRUPT_FAIL no_able_reviver");return;}
         DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
         dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000;dmg.in.m_kill=TRUE;down->attemptDamage(&dmg);
         Coord3D pos=*down->getPosition();pos.x+=15;hero->setPosition(&pos);
@@ -3976,6 +3983,9 @@ static void privateSalvageInterruptProof()
         const bool hostile=hit(hero,enemy);
         const bool cancelled=!pending(hero,down) && !down->getDisabledUntil(DISABLED_PARALYZED) &&
             down->isDisabledByType(DISABLED_SCRIPT_DISABLED);
+        if(!(started && hostile && cancelled)){
+            char line[240];snprintf(line,sizeof(line),"SALVAGE_INTERRUPT_DETAIL revive started=%d hostile=%d cancelled=%d helperDisabled=%d helperHP=%.1f downDisabled=%d deadline=%u",started,hostile,cancelled,hero->isDisabled(),hero->getBodyModule()->getHealth(),down->isDisabled(),down->getDisabledUntil(DISABLED_PARALYZED));checkpointTrace(line);
+        }
         checkpointTrace(started && hostile && cancelled?"SALVAGE_INTERRUPT_REVIVE_PASS":"SALVAGE_INTERRUPT_FAIL revive");
     }
 }
@@ -4208,7 +4218,7 @@ static void privateSalvageCrewProof()
        !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
     const unsigned frame=TheGameLogic->getFrame();
     if(frame!=180 && frame!=245 && frame!=300 && frame!=750 && frame!=850 &&
-       frame!=855 && frame!=860 && frame!=930 && frame!=950 && frame!=960 && frame!=1010 && frame!=1040 && frame!=1060 && frame!=1100 && frame!=1530 && frame!=1560)return;
+       frame!=855 && frame!=860 && frame!=930 && frame!=950 && frame!=960 && frame!=1010 && frame!=1040 && frame!=1060 && frame!=1100 && frame!=1145 && frame!=1210 && frame!=1240 && frame!=1280 && frame!=1730 && frame!=1760)return;
     static ObjectID tankID=INVALID_ID, buildingID=INVALID_ID, tranqID=INVALID_ID;
     static unsigned oilBefore=0;
     static Real tranqHealth=0;
@@ -4349,18 +4359,52 @@ static void privateSalvageCrewProof()
     }else if(frame==1100){
         Object *target=TheGameLogic->findObjectByID(tranqID);
         auto *power=lotus?lotus->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING):nullptr;
-        checkpointTrace(target && target->getControllingPlayer()==tranqOwner &&
+        extern bool operationSalvageCanRecruit(const Object *,const Object *);
+        const bool hit=target && target->getControllingPlayer()==ThePlayerList->getNeutralPlayer() &&
             target->getBodyModule()->getHealth()==tranqHealth && target->isDisabledByType(DISABLED_EMP) &&
-            power && !power->isReady() && !TheActionManager->canCaptureBuilding(lotus,target,CMD_FROM_SCRIPT)?
-            "SALVAGE_LOTUS_TRANQ_HIT_PASS":"SALVAGE_LOTUS_TRANQ_FAIL hit_or_cooldown");
-    }else if(frame==1530){
+            power && !power->isReady() && !TheActionManager->canCaptureBuilding(lotus,target,CMD_FROM_SCRIPT) &&
+            operationSalvageCanRecruit(lotus,target) &&
+            (!target->getDrawable() || target->getDrawable()->getModelConditionFlags().test(MODELCONDITION_DYING));
+        checkpointTrace(hit?"SALVAGE_LOTUS_TRANQ_HIT_PASS":"SALVAGE_LOTUS_TRANQ_FAIL hit_or_cooldown");
+        if(hit){
+            Coord3D pos=*target->getPosition();pos.x+=10;lotus->setPosition(&pos);
+            lotus->getAI()->aiEnter(target,CMD_FROM_PLAYER);
+        }
+    }else if(frame==1145){
+        Object *target=TheGameLogic->findObjectByID(tranqID);
+        checkpointTrace(target && target->getControllingPlayer()==ThePlayerList->getNeutralPlayer() &&
+            target->getDisabledUntil(DISABLED_PARALYZED)>frame?
+            "SALVAGE_LOTUS_RECRUIT_PROGRESS_PASS":"SALVAGE_LOTUS_TRANQ_FAIL recruit_progress");
+    }else if(frame==1210){
+        Object *target=TheGameLogic->findObjectByID(tranqID);
+        checkpointTrace(target && lotus && target->getControllingPlayer()==lotus->getControllingPlayer() &&
+            !target->isDisabledByType(DISABLED_EMP) && target->getBodyModule()->getHealth()==tranqHealth?
+            "SALVAGE_LOTUS_RECRUIT_PASS":"SALVAGE_LOTUS_TRANQ_FAIL recruit_complete");
+        if(target)target->getBodyModule()->setIndestructible(FALSE);
+    }else if(frame==1240){
+        if(lotus && troop && tank){
+            Coord3D pos=*tank->getPosition();pos.x+=15;lotus->setPosition(&pos);
+            pos.x+=25;troop->setPosition(&pos);troop->getAI()->aiIdle(CMD_FROM_SCRIPT);
+            tranqID=troop->getID();tranqOwner=troop->getControllingPlayer();
+            troop->getBodyModule()->setIndestructible(TRUE);
+            auto *power=lotus->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+            if(power && TheActionManager->canCaptureBuilding(lotus,troop,CMD_FROM_SCRIPT))
+                lotus->doSpecialPowerAtObject(power->getSpecialPowerTemplate(),troop,0);
+            else checkpointTrace("SALVAGE_LOTUS_TRANQ_FAIL second_target");
+        }
+    }else if(frame==1280){
+        Object *target=TheGameLogic->findObjectByID(tranqID);
+        checkpointTrace(target && target->getControllingPlayer()==ThePlayerList->getNeutralPlayer() && target->isDisabledByType(DISABLED_EMP)?
+            "SALVAGE_LOTUS_TRANQ_SECOND_PASS":"SALVAGE_LOTUS_TRANQ_FAIL second_hit");
+    }else if(frame==1730){
         Object *target=TheGameLogic->findObjectByID(tranqID);
         auto *power=lotus?lotus->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING):nullptr;
+        if(target){char line[240];snprintf(line,sizeof(line),"SALVAGE_TRANQ_RECOVERY_DETAIL owner=%d original=%d emp=%d marker=%d expiry=%u power=%d", target->getControllingPlayer()->getPlayerIndex(),tranqOwner->getPlayerIndex(),target->isDisabledByType(DISABLED_EMP),target->isDisabledByType(DISABLED_SCRIPT_DISABLED),target->getDisabledUntil(DISABLED_EMP),power && power->isReady());checkpointTrace(line);}
         checkpointTrace(target && target->getControllingPlayer()==tranqOwner &&
-            !target->isDisabledByType(DISABLED_EMP) && power && power->isReady()?
+            !target->isDisabledByType(DISABLED_EMP) && !target->isDisabledByType(DISABLED_SCRIPT_DISABLED) && power && power->isReady()?
             "SALVAGE_LOTUS_TRANQ_PASS":"SALVAGE_LOTUS_TRANQ_FAIL recovery");
         if(target)target->getBodyModule()->setIndestructible(FALSE);
-    }else if(frame==1560){
+    }else if(frame==1760){
         for(int i=0;i<count;++i){
             DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
             dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000.0f;dmg.in.m_kill=TRUE;

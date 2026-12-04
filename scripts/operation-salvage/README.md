@@ -341,10 +341,10 @@ adjustments. Build succeeded; actual visual feel needs interactive testing.
   serialized for recovery.
 - Lotus uses manual tranquilliser shots on exposed non-hero enemy infantry
   through the existing Capture / Tranquilliser command. Infantry collapse
-  with the native EMP disable effect for 15 seconds without damage or conversion.
-  The four-second recharge is shared with the capture command; no automatic fire.
+  with the native EMP disable effect, neutral ownership and no damage for 15 seconds.
+  A visible four-second recharge bar appears above Lotus; the dart is manual only. Right-click a collapsed soldier separately to approach and recruit them over three seconds for 25 XP. Unrecruited soldiers recover their original allegiance.
   Vehicle capture remains crew-only.
-- Jarmen's charge/trap setup is instant, retaining existing explosive fuses.
+- Jarmen's charge/trap setup is instant; timed demolition charges use a ten-second fuse.
   Lotus's vehicle-disable preparation is 1.5 seconds.
 - The ten-second revival is unchanged, with a progress bar but no text.
   Rescue does not force either hero to become detected; ordinary detection and interruption by hostile hits still apply.

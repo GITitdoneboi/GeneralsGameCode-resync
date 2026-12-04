@@ -3775,6 +3775,7 @@ void AIUpdateInterface::privateGetRepaired( Object *repairDepot, CommandSourceTy
  */
 extern bool operationSalvageCaptureTarget(const Object *target);
 extern bool operationSalvageCanRevive(const Object *actor, const Object *target);
+extern bool operationSalvageCanRecruit(const Object *actor,const Object *target);
 extern bool operationSalvageCanBoardVehicle(const Object *actor,const Object *target);
 void AIUpdateInterface::privateEnter( Object *obj, CommandSourceType cmdSource )
 {
@@ -3789,7 +3790,7 @@ void AIUpdateInterface::privateEnter( Object *obj, CommandSourceType cmdSource )
 	//chooseLocomotorSet(LOCOMOTORSET_NORMAL);
 
 	const bool salvageCapture = operationSalvageCanBoardVehicle(me,obj) || (me->isKindOf(KINDOF_HERO) &&
-		operationSalvageParticipant(me->getControllingPlayer()) && (operationSalvageCaptureTarget(obj) || operationSalvageCanRevive(me, obj)));
+		operationSalvageParticipant(me->getControllingPlayer()) && (operationSalvageCaptureTarget(obj) || operationSalvageCanRevive(me, obj) || operationSalvageCanRecruit(me,obj)));
 	if( salvageCapture || TheActionManager->canEnterObject( me, obj, cmdSource, DONT_CHECK_CAPACITY ) )
 	{
 		getStateMachine()->clear();

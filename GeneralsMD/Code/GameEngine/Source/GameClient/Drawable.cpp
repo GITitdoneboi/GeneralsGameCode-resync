@@ -60,6 +60,8 @@
 #include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Module/StealthUpdate.h"
 #include "GameLogic/Module/StickyBombUpdate.h"
+#include "GameLogic/Module/SpecialPowerModule.h"
+#include "Common/SpecialPower.h"
 #include "GameLogic/Module/BattlePlanUpdate.h"
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/Weapon.h"
@@ -2625,6 +2627,7 @@ void Drawable::setStealthLook(StealthLookType look)
 /** default draw is to just call the database defined draw */
 //-------------------------------------------------------------------------------------------------
 extern const Object *operationSalvageRecruiter(const Object *recruit);
+extern bool operationSalvageTranquilized(const Object *target);
 void Drawable::draw()
 {
     // Choose ONE cosmetic colour per frame. Applying the owning colour
@@ -2633,6 +2636,9 @@ void Drawable::draw()
     const bool salvageActive=operationSalvageActive();
     const Object *obj=getObject();
     const bool shared=salvageActive && operationSalvageIsSharedUnit(obj);
+    if(operationSalvageTranquilized(obj))
+        replaceModelConditionFlags(MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING),FALSE);
+
     Bool showRecruitDecal=FALSE;
     if(salvageActive && obj && obj->isKindOf(KINDOF_INFANTRY))
     {
@@ -2869,6 +2875,43 @@ void Drawable::drawIconUI()
 
 		//Icons that can be drawn on dead things
         drawHealthBar( healthBarRegion );
+        // Tranquilliser recharge is independent of the downed target's recruit timer.
+        const Player *salvageViewer=rts::getObservedOrLocalPlayer();
+        if(salvageViewer && obj->getName().startsWithNoCase("salvage_hero_lotus") &&
+           operationSalvageParticipant(obj->getControllingPlayer()) &&
+           (salvageViewer==obj->getControllingPlayer() ||
+            salvageViewer->getRelationship(obj->getTeam())==ALLIES) && !obj->isEffectivelyDead())
+        {
+            const auto *power=obj->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+            if(power && !power->isReady())
+            {
+                Coord3D pos=*obj->getPosition();pos.z+=24.0f;
+                ICoord2D screen;
+                if(TheTacticalView->worldToScreen(&pos,&screen))
+                {
+                    Real progress=power->getPercentReady();
+                    if(progress<0.0f)progress=0.0f;if(progress>1.0f)progress=1.0f;
+                    TheDisplay->drawFillRect(screen.x-14,screen.y-12,28,4,GameMakeColor(16,16,16,225));
+                    TheDisplay->drawFillRect(screen.x-13,screen.y-11,(Int)(progress*26.0f),2,GameMakeColor(90,205,255,255));
+                }
+            }
+        }
+        if(operationSalvageTranquilized(obj) && salvageViewer && operationSalvageParticipant(salvageViewer))
+        {
+            const UnsignedInt end=obj->getDisabledUntil(DISABLED_PARALYZED),now=TheGameLogic->getFrame();
+            if(end>now)
+            {
+                Coord3D pos=*obj->getPosition();pos.z+=8.0f;ICoord2D screen;
+                if(TheTacticalView->worldToScreen(&pos,&screen))
+                {
+                    const UnsignedInt duration=3*LOGICFRAMES_PER_SECOND;
+                    const UnsignedInt remain=min(duration,end-now-1);
+                    TheDisplay->drawFillRect(screen.x-14,screen.y-10,28,4,GameMakeColor(16,16,16,225));
+                    TheDisplay->drawFillRect(screen.x-13,screen.y-9,(duration-remain)*26/duration,2,GameMakeColor(120,255,120,255));
+                }
+            }
+        }
+
         // Display the same timer above Jarmen or the container he occupies.
         // Never reveal his location to enemies; no state changes are made by UI.
         if(!obj->isEffectivelyDead() && !obj->getContainedBy())

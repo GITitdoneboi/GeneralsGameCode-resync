@@ -287,6 +287,21 @@ bool canSelectionReviveHero(const Object *target)
 	}
 	return false;
 }
+extern bool operationSalvageCanRecruit(const Object *actor,const Object *target);
+extern bool operationSalvageTranquilized(const Object *target);
+bool canSelectionRecruitSalvageTarget(const Object *target)
+{
+    const Player *local=ThePlayerList->getLocalPlayer();
+    if(!operationSalvageTranquilized(target) || !operationSalvageParticipant(local) ||
+       target->getShroudedStatus(local->getPlayerIndex())>OBJECTSHROUD_PARTIAL_CLEAR)return false;
+    const DrawableList *selected=TheInGameUI->getAllSelectedDrawables();
+    for(auto it=selected->begin();it!=selected->end();++it)
+    {
+        const Object *hero=*it?(*it)->getObject():nullptr;
+        if(hero && hero->getControllingPlayer()==local && operationSalvageCanRecruit(hero,target))return true;
+    }
+    return false;
+}
 static bool canSelectionCaptureSalvageTarget(const Object *target)
 {
 	const Player *local = ThePlayerList->getLocalPlayer();
@@ -2519,6 +2534,16 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 		}
 		return createEnterMessage(draw, type);
 	}
+    else if(draw && !TheInGameUI->isInForceAttackMode() && canSelectionRecruitSalvageTarget(obj))
+    {
+        if(type==DO_HINT)
+        {
+            GameMessage *hint=TheMessageStream->appendMessage(GameMessage::MSG_DEFECTOR_HINT);
+            hint->appendObjectIDArgument(obj->getID());
+            return GameMessage::MSG_DEFECTOR_HINT;
+        }
+        return createEnterMessage(draw,type);
+    }
 	else if (draw && !TheInGameUI->isInForceAttackMode() && canSelectionCaptureSalvageTarget(obj))
 	{
 		// The target-object command is synchronized, like normal unit entry.

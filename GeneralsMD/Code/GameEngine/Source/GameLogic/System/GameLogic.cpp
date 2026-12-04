@@ -5070,6 +5070,71 @@ Real operationSalvageCaptureRadius(const Object *target)
 }
 
 extern const Object *operationSalvageRecruiter(const Object *recruit);
+bool operationSalvageTranquilized(const Object *target)
+{
+    return target && target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO) &&
+        target->isDisabledByType(DISABLED_EMP) && target->isDisabledByType(DISABLED_SCRIPT_DISABLED) &&
+        operationSalvageOpeningEnabled() && ThePlayerList &&
+        target->getControllingPlayer()==ThePlayerList->getNeutralPlayer() &&
+        !target->isEffectivelyDead() && !target->isDestroyed() && !target->isContained();
+}
+bool operationSalvageCanRecruit(const Object *actor,const Object *target)
+{
+    return actor && operationSalvageTranquilized(target) &&
+        actor->getName().startsWithNoCase("salvage_hero_lotus") &&
+        operationSalvageParticipant(actor->getControllingPlayer()) &&
+        actor->getControllingPlayer()->isPlayerActive() &&
+        !actor->isEffectivelyDead() && !actor->isDestroyed() && !actor->isDisabled() && !actor->isContained();
+}
+static void operationSalvageRecruitTick()
+{
+    if(!operationSalvageOpeningEnabled())return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    for(Object *target=TheGameLogic->getFirstObject();target;target=target->getNextObject())
+    {
+        if(!operationSalvageTranquilized(target))continue;
+        if(Drawable *draw=target->getDrawable())
+            draw->replaceModelConditionFlags(MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING),FALSE);
+        Object *lotus=nullptr;
+        for(Object *actor=TheGameLogic->getFirstObject();actor;actor=actor->getNextObject())
+        {
+            if(!operationSalvageCanRecruit(actor,target))continue;
+            AIUpdateInterface *ai=actor->getAI();
+            if(!ai || ai->isMoving() || ai->getCurrentStateID()!=AI_ENTER ||
+               ai->getGoalObject()!=target)continue;
+            const Real dx=actor->getPosition()->x-target->getPosition()->x;
+            const Real dy=actor->getPosition()->y-target->getPosition()->y;
+            if(dx*dx+dy*dy<24.0f*24.0f && (!lotus || actor->getID()<lotus->getID()))
+                lotus=actor;
+        }
+        const UnsignedInt deadline=target->getDisabledUntil(DISABLED_PARALYZED);
+        if(!lotus)
+        {
+            if(deadline)target->clearDisabled(DISABLED_PARALYZED);
+            continue;
+        }
+        if(StealthUpdate *stealth=lotus->getStealth())stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND);
+        if(!deadline)
+        {
+            // Never extend the 15-second incapacitation window.
+            if(target->getDisabledUntil(DISABLED_EMP)>frame+3*LOGICFRAMES_PER_SECOND)
+                target->setDisabledUntil(DISABLED_PARALYZED,frame+3*LOGICFRAMES_PER_SECOND+1);
+            continue;
+        }
+        if(deadline-1>frame || target->getDisabledUntil(DISABLED_EMP)<=frame)continue;
+        Player *owner=lotus->getControllingPlayer();
+        // Clear the marker first: EMP expiration must restore the original
+        // army only when recruitment has NOT completed.
+        target->clearDisabled(DISABLED_SCRIPT_DISABLED);
+        target->clearDisabled(DISABLED_PARALYZED);
+        target->clearDisabled(DISABLED_EMP);
+        target->setTeam(owner->getDefaultTeam());
+        target->getAI()->aiIdle(CMD_FROM_SCRIPT);
+        lotus->getAI()->aiIdle(CMD_FROM_SCRIPT);
+        owner->addSkillPoints(25);
+    }
+}
+
 
 // Neutral salvage is a boarding opportunity, not a combat target. Derive this
 // from authoritative gameplay state, so it ends as soon as a crew retakes it.
@@ -5082,7 +5147,7 @@ bool operationSalvageProtectedTarget(const Object *target)
        target->isDisabledByType(DISABLED_UNMANNED) && target->getContain() &&
        target->getContain()->getContainCount()==0)
         return true;
-    return operationSalvageRecruiter(target)!=nullptr;
+    return operationSalvageTranquilized(target);
 }
 
 static void operationSalvageAlertEnemies(const Coord3D &position, const Player *commander)
@@ -5403,7 +5468,7 @@ ObjectID operationSalvageDamagedActionTarget(Object *actor)
     if(!ai || ai->getCurrentStateID()!=AI_ENTER)return INVALID_ID;
     Object *goal=ai->getGoalObject();
     if(goal && ((operationSalvageCaptureTarget(goal) && goal->getDisabledUntil(DISABLED_SCRIPT_DISABLED)) ||
-        (operationSalvageHeroDowned(goal) && goal->getDisabledUntil(DISABLED_PARALYZED))))
+        ((operationSalvageHeroDowned(goal) || operationSalvageTranquilized(goal)) && goal->getDisabledUntil(DISABLED_PARALYZED))))
         return goal->getID();
     return INVALID_ID;
 }
@@ -5412,7 +5477,7 @@ void operationSalvageCancelDamagedAction(ObjectID targetID)
 {
     Object *target=TheGameLogic->findObjectByID(targetID);
     if(!target)return;
-    if(operationSalvageHeroDowned(target))target->clearDisabled(DISABLED_PARALYZED);
+    if(operationSalvageHeroDowned(target) || operationSalvageTranquilized(target))target->clearDisabled(DISABLED_PARALYZED);
     else if(operationSalvageCaptureTarget(target))target->clearDisabled(DISABLED_SCRIPT_DISABLED);
     else return;
     // A shared timer must not silently resume via another pending helper.
@@ -7160,6 +7225,7 @@ void GameLogic::update()
 	operationSalvageEnemyBaseTick();
     operationSalvagePerfRecord(5,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageReviveTick();
+	operationSalvageRecruitTick();
 	operationSalvageHealingTick();
 	operationSalvageHackedDriverTick();
 	operationSalvageCaptureTick();
@@ -7750,6 +7816,15 @@ UnsignedInt GameLogic::getCRC( Int mode, AsciiString deepCRCFileName )
 			xferCRC->xferUnsignedInt(&id);
 			xferCRC->xferUnsignedInt(&deadline);
 		}
+        marker = "MARKER:SalvageTranquilized";
+        xferCRC->xferAsciiString(&marker);
+        for(Object *target=m_objList;target;target=target->getNextObject())
+        {
+            if(!operationSalvageTranquilized(target))continue;
+            UnsignedInt id=target->getID(),stun=target->getDisabledUntil(DISABLED_EMP),
+                recruit=target->getDisabledUntil(DISABLED_PARALYZED);
+            xferCRC->xferUnsignedInt(&id);xferCRC->xferUnsignedInt(&stun);xferCRC->xferUnsignedInt(&recruit);
+        }
 		marker = "MARKER:SalvageRevive";
 		xferCRC->xferAsciiString(&marker);
 		for (Object *hero = m_objList; hero; hero = hero->getNextObject())

@@ -2564,6 +2564,7 @@ Drawable *W3DView::pickDrawable( const ICoord2D *screen, Bool forceAttack, PickT
 #if RTS_ZEROHOUR
 	// The medical icon is a screen-space target, not a simulation unit.
 	extern bool canSelectionReviveHero(const Object *target);
+    extern bool canSelectionRecruitSalvageTarget(const Object *target);
 	extern bool operationSalvageOpeningEnabled();
 	if (!forceAttack && TheGameLogic && operationSalvageOpeningEnabled() &&
 		TheGameLogic->getDrawIconUI() && TheInGameUI && !TheInGameUI->getGUICommand())
@@ -2572,16 +2573,17 @@ Drawable *W3DView::pickDrawable( const ICoord2D *screen, Bool forceAttack, PickT
 		Int bestDistance = 25 * 25;
 		for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 		{
-			if (!obj->isKindOf(KINDOF_HERO) || !canSelectionReviveHero(obj) ||
+			if (!((obj->isKindOf(KINDOF_HERO) && canSelectionReviveHero(obj)) ||
+                  (obj->isKindOf(KINDOF_INFANTRY) && canSelectionRecruitSalvageTarget(obj))) ||
 				!obj->getDrawable() || obj->getDrawable()->isDrawableEffectivelyHidden())
 				continue;
 			Coord3D pos = *obj->getPosition();
-			pos.z += 18.0f;
+			pos.z += obj->isKindOf(KINDOF_HERO)?18.0f:3.0f;
 			ICoord2D marker;
 			if (!worldToScreen(&pos, &marker))
 				continue;
 			const Int dx = marker.x - screen->x;
-			const Int dy = marker.y - 16 - screen->y;
+			const Int dy = marker.y - (obj->isKindOf(KINDOF_HERO)?16:0) - screen->y;
 			const Int d = dx*dx + dy*dy;
 			if (d < bestDistance)
 			{

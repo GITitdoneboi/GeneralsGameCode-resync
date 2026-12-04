@@ -2438,8 +2438,26 @@ Bool Object::clearDisabled( DisabledType type )
 
 	}
 
+    // The EMP expiry is the failed-recruitment outcome. The original team
+    // is retained natively by setTemporaryTeam and included in snapshot xfer.
+    const bool expiredRecruit=type==DISABLED_EMP && operationSalvageOpeningEnabled() &&
+        isKindOf(KINDOF_INFANTRY) && !isKindOf(KINDOF_HERO) &&
+        isDisabledByType(DISABLED_SCRIPT_DISABLED) &&
+        getControllingPlayer()==ThePlayerList->getNeutralPlayer();
 	m_disabledTillFrame[ type ] = NEVER;
 	m_disabledMask.set( type, 0 );
+    if(expiredRecruit)
+    {
+        clearDisabled(DISABLED_SCRIPT_DISABLED);
+        clearDisabled(DISABLED_PARALYZED);
+        if(!isEffectivelyDead() && !isDestroyed())
+        {
+            restoreOriginalTeam();
+            clearModelConditionState(MODELCONDITION_DYING);
+        }
+        return TRUE; // nested clear already handled tint and the final disable edge
+    }
+
     if(type==DISABLED_EMP && operationSalvageOpeningEnabled() && isKindOf(KINDOF_INFANTRY) &&
        !isKindOf(KINDOF_HERO) && !isEffectivelyDead() && !isDestroyed())
         clearModelConditionState(MODELCONDITION_DYING);

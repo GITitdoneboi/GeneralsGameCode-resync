@@ -3083,7 +3083,7 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 					case GameMessage::MSG_HACK_HINT:
                         if(srcObj && obj && srcObj->getName().startsWithNoCase("salvage_hero_lotus") &&
                            obj->isKindOf(KINDOF_INFANTRY) && TheActionManager->canCaptureBuilding(srcObj,obj,CMD_FROM_PLAYER))
-                            setMouseCursor(Mouse::ATTACK_OBJECT);
+                            setMouseCursor(Mouse::DEFECTOR);
                         else
                             setMouseCursor( Mouse::HACK );
 						break;
@@ -3165,7 +3165,7 @@ void InGameUI::createCommandHint( const GameMessage *msg )
                            m_pendingGUICommand->getSpecialPowerTemplate() &&
                            m_pendingGUICommand->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
                         {
-                            setMouseCursor(Mouse::ATTACK_OBJECT);
+                            setMouseCursor(Mouse::DEFECTOR);
                             break;
                         }
 						Int index = TheMouse->getCursorIndex(cursorName);
