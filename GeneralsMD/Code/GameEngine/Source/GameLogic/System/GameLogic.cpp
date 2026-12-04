@@ -49,6 +49,9 @@
 #include "Common/OSDisplay.h"
 #include "Common/PerfTimer.h"
 #include "Common/Player.h"
+#include "Common/Upgrade.h"
+#include "Common/ActionManager.h"
+#include "Common/Energy.h"
 #include "Common/PlayerList.h"
 #include "Common/PlayerTemplate.h"
 #include "Common/Radar.h"
@@ -96,6 +99,8 @@
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+#include "GameLogic/Module/SpecialPowerModule.h"
+#include "GameLogic/Module/SpecialAbilityUpdate.h"
 #include "GameLogic/Module/CreateModule.h"
 #include "GameLogic/Module/DestroyModule.h"
 #include "GameLogic/Module/OpenContain.h"
@@ -695,9 +700,23 @@ struct SalvageExpansionSearch
 };
 static std::vector<SalvageExpansionSearch> salvageExpansionSearches;
 
+// Persistent native economy construction job. Decisions use simulation state.
+struct SalvageEconomyJob
+{
+    ObjectID builder;
+    Int kind; // 0 idle, 1 power, 2 supply drop zone
+    Int cursor;
+    Bool targetChosen;
+    Coord3D origin,target;
+    Real angle;
+    UnsignedInt deadline,retry;
+};
+static SalvageEconomyJob salvageEconomyJob={};
+static Int salvageEconomyReserve=0;
+
 // A patrol's route, direction and stall timer influence the simulation.
 // Carry all of them (and generated AI construction sites) in the authority snapshot.
-static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true)
+static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
     if(rebuildTimers)
@@ -775,6 +794,18 @@ static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool e
         }
     }
     else if(load)salvageExpansionSearches.clear();
+    if(economyState)
+    {
+        auto &job=salvageEconomyJob;
+        xfer->xferObjectID(&job.builder);xfer->xferInt(&job.kind);
+        xfer->xferInt(&job.cursor);xfer->xferBool(&job.targetChosen);
+        xfer->xferCoord3D(&job.origin);xfer->xferCoord3D(&job.target);
+        xfer->xferReal(&job.angle);xfer->xferUnsignedInt(&job.deadline);
+        xfer->xferUnsignedInt(&job.retry);xfer->xferInt(&salvageEconomyReserve);
+        if(job.kind<0 || job.kind>2 || job.cursor<0 || job.cursor>1089 ||
+            salvageEconomyReserve<0)throw SC_INVALID_DATA;
+    }
+    else if(load){salvageEconomyJob={};salvageEconomyReserve=0;}
 }
 static Real salvageRoadDistance(const Coord3D &a,const Coord3D &b)
 {
@@ -2125,6 +2156,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
         for(auto &retry:salvageBuildRetryFrame)retry=0;
         salvageExpansionSites.clear();salvageExpansionSearches.clear();salvageExpansionNextAttempt=0;
+        salvageEconomyJob={};salvageEconomyReserve=0;
 	}
 	// Campaign mission INI overrides are not part of the Salvage rules.
 	if (!salvageCampaign)
@@ -5570,12 +5602,11 @@ static bool salvageQueueExpansionSearch(Object *hq,Object *dozer,Player *owner)
 {
     struct Candidate{Object *dock;Real distance;};
     std::vector<Candidate> candidates;
-    Coord3D start=*hq->getPosition();operationSalvagePoint("InitialCameraPosition",start);
     for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
     {
         auto *warehouse=salvageSupplyDock(o);
         if(!warehouse || warehouse->getBoxesStored()<=0 || owner->getRelationship(o->getTeam())==ENEMIES ||
-           salvageDockClaimed(o,owner) || salvageRoadDistance(start,*o->getPosition())<450.0f*450.0f)continue;
+           salvageDockClaimed(o,owner))continue;
         candidates.push_back({o,salvageRoadDistance(*dozer->getPosition(),*o->getPosition())});
     }
     std::sort(candidates.begin(),candidates.end(),[](const Candidate &a,const Candidate &b){
@@ -5593,7 +5624,7 @@ enum SalvageSearchResult { SALVAGE_SEARCH_PENDING, SALVAGE_SEARCH_FOUND, SALVAGE
 // Spend at most the fixed candidate budget, independent of wall-clock time.
 // All five footprints are revalidated together before claiming the dock.
 static SalvageSearchResult salvageStepExpansionSearch(SalvageExpansionSearch &search,Object *dozer,
-    Player *owner,Int &budget,SalvageExpansionSite &site)
+    Player *owner,Int &budget,SalvageExpansionSite &site,bool funded)
 {
     const ThingTemplate *plans[5]={};
     for(Int i=0;i<5;++i){plans[i]=TheThingFactory->findTemplate(salvageExpansionTypes[i]);if(!plans[i])return SALVAGE_SEARCH_EXHAUSTED;}
@@ -5636,12 +5667,12 @@ static SalvageSearchResult salvageStepExpansionSearch(SalvageExpansionSearch &se
         const Real facing=angle+turns[dirIndex]*1.5707963268f;
         if(search.stage==5)
         {
-            if(budget<5)return SALVAGE_SEARCH_PENDING;
-            budget-=5;
-            bool valid=true;
-            for(Int i=0;i<5;++i)
-                if(!salvageExpansionLegal(dozer,owner,plans[i],search.plots[i],facing)){valid=false;break;}
-            if(!valid){salvageNextExpansionSupply(search);continue;}
+            if(!funded)return SALVAGE_SEARCH_PENDING;
+            --budget;
+            // Only the supply center is essential. Follow-up structures are
+            // checked again at construction time and may use alternate plots.
+            if(!salvageExpansionLegal(dozer,owner,plans[0],search.plots[0],facing))
+            {salvageNextExpansionSupply(search);continue;}
             site.center=search.plots[0];site.target=search.plots[0];
             site.dock=dockID;site.angle=facing;
             for(Int i=0;i<5;++i)site.plots[i]=search.plots[i];
@@ -5658,10 +5689,15 @@ static SalvageSearchResult salvageStepExpansionSearch(SalvageExpansionSearch &se
             search.plots[0]=p;search.stage=1;search.plotCursor=0;
             continue;
         }
-        if(search.plotCursor>=81){salvageNextExpansionSupply(search);continue;}
         static const Real preferred[5][2]={{0,0},{145,0},{70,-155},{-25,150},{235,150}};
         const Int stage=search.stage;
         const Coord3D origin=salvageAlignedOffset(search.plots[0],preferred[stage][0],preferred[stage][1],facing);
+        if(search.plotCursor>=81)
+        {
+            // Keep the preferred location for later native placement. A tight
+            // warehouse does not need a complete five-building grid to be useful.
+            search.plots[stage]=origin;++search.stage;search.plotCursor=0;continue;
+        }
         Int x,y;salvageRingOffset(search.plotCursor++,x,y);
         Coord3D p=salvageAlignedOffset(origin,x*30.0f,y*30.0f,facing);
         if(salvageRoadDistance(p,anchor)>maxPlot*maxPlot ||
@@ -5696,7 +5732,7 @@ static bool salvageExpansionAssigned(ObjectID id)
 {
     for(const auto &site:salvageExpansionSites)if(site.stage>=0 && site.stage<5 && site.builder==id)return true;
     for(const auto &search:salvageExpansionSearches)if(search.builder==id)return true;
-    return false;
+    return salvageEconomyJob.kind && salvageEconomyJob.builder==id;
 }
 static void operationSalvageAdvanceExpansion(Int working,Player *owner)
 {
@@ -5734,7 +5770,19 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
     if(!plan || TheBuildAssistant->canMakeUnit(builder,plan)!=CANMAKE_OK)return;
     if(!site.targetChosen)
     {
-        if(!salvageFindExpansionBuilding(builder,owner,plan,site,site.target))return;
+        if(!salvageFindExpansionBuilding(builder,owner,plan,site,site.target))
+        {
+            // Keep a functional supply outpost even if a secondary building
+            // cannot fit there. Continue with the next native construction.
+            if(site.stage>0)
+            {
+                salvageExpansionTrace(working,site,"secondary_plot_unavailable");
+                ++site.stage;site.deadline=frame+70*LOGICFRAMES_PER_SECOND;
+                if(site.stage==5)
+                {salvageExpansionTrace(working,site,"base_established");site.builder=INVALID_ID;}
+            }
+            return;
+        }
         site.targetChosen=TRUE;
     }
     if(salvageRoadDistance(*builder->getPosition(),site.target)>130.0f*130.0f)
@@ -5774,11 +5822,22 @@ static void operationSalvageExpansionSearchTick()
         Int active=0;
         for(const auto &site:salvageExpansionSites)if(site.stage>=0 && site.stage<5)++active;
         if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayerActive() ||
-            !salvageExpansionReadyBuilder(builder,owner,false) ||
-            owner->getMoney()->countMoney()<(UnsignedInt)(3500*(active+1)))
+            !salvageExpansionReadyBuilder(builder,owner,false))
         {salvageExpansionSearches.erase(salvageExpansionSearches.begin());--budget;continue;}
         SalvageExpansionSite site={};
-        const auto result=salvageStepExpansionSearch(search,builder,owner,budget,site);
+        const bool funded=owner->getMoney()->countMoney()>=(UnsignedInt)(3500*(active+1)+salvageEconomyReserve);
+        if(search.stage==5 && !funded)
+        {
+            // Avoid repeated per-frame geometry checks while saving. Recheck
+            // warehouse ownership/resources on the ordinary planning tick.
+            if(frame%60!=0)return;
+            Object *dock=(size_t)search.dockCursor<search.docks.size()?TheGameLogic->findObjectByID(search.docks[search.dockCursor]):nullptr;
+            auto *warehouse=salvageSupplyDock(dock);
+            if(warehouse && warehouse->getBoxesStored()>0 &&
+                owner->getRelationship(dock->getTeam())!=ENEMIES && !salvageDockClaimed(dock,owner))return;
+            salvageNextExpansionDock(search);
+        }
+        const auto result=salvageStepExpansionSearch(search,builder,owner,budget,site,funded);
         if(result==SALVAGE_SEARCH_PENDING)return;
         salvageExpansionSearches.erase(salvageExpansionSearches.begin());
         if(result==SALVAGE_SEARCH_EXHAUSTED)
@@ -5812,8 +5871,10 @@ static Int operationSalvageExpansionTick(Object *hq,Player *owner,bool economyRe
     const Int pending=(Int)salvageExpansionSearches.size();
     if(!economyReady)
     {salvageExpansionSearches.clear();return active;}
-    if(frame<40*LOGICFRAMES_PER_SECOND || frame<salvageExpansionNextAttempt ||
-       owner->getMoney()->countMoney()<(UnsignedInt)(3500*(active+pending+1)))return active;
+    if(frame<40*LOGICFRAMES_PER_SECOND || frame<salvageExpansionNextAttempt)return active;
+    // Survey before the budget is available; a proven site creates the
+    // reserve. Avoid starting an unlimited queue when the treasury is low.
+    if(pending && owner->getMoney()->countMoney()<(UnsignedInt)(3500*(active+pending+1)+salvageEconomyReserve))return active;
     // With one main-base constructor reserved, all spare dozers can seek
     // distinct plots simultaneously. No established-base or attempt cap.
     std::vector<Object*> available;
@@ -5823,13 +5884,257 @@ static Int operationSalvageExpansionTick(Object *hq,Player *owner,bool economyRe
         const Real da=salvageRoadDistance(*a->getPosition(),*hq->getPosition()),db=salvageRoadDistance(*b->getPosition(),*hq->getPosition());
         return da!=db?da>db:a->getID()<b->getID();
     });
-    for(size_t i=0;i+1<available.size() &&
-        owner->getMoney()->countMoney()>=(UnsignedInt)(3500*(active+salvageExpansionSearches.size()+1));++i)
+    // While the main dozer is assigned to an economy project, the
+    // remaining spare dozers need not reserve a second main constructor.
+    const size_t reserved=salvageEconomyJob.kind?0:1;
+    for(size_t i=0;i+reserved<available.size() &&
+        (salvageExpansionSearches.empty() ||
+         owner->getMoney()->countMoney()>=(UnsignedInt)(3500*(active+salvageExpansionSearches.size()+1)+salvageEconomyReserve));++i)
     {
         if(!salvageQueueExpansionSearch(hq,available[i],owner))
         {salvageExpansionNextAttempt=frame+10*LOGICFRAMES_PER_SECOND;break;}
     }
     return active;
+}
+
+static void salvageEconomyTrace(const char *action,Object *object,Player *owner)
+{
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-economy-trace.tsv");
+    if(FILE *out=fopen(path.str(),"a"))
+    {
+        fseek(out,0,SEEK_END);
+        if(ftell(out)==0)fprintf(out,"frame\taction\tobject\tcash\n");
+        fprintf(out,"%u\t%s\t%u\t%u\n",TheGameLogic->getFrame(),action,
+            object?(unsigned)object->getID():0,owner->getMoney()->countMoney());
+        fclose(out);
+    }
+}
+static bool salvageOilTarget(Object *target,Player *owner)
+{
+    return target && !target->isDestroyed() && !target->isEffectivelyDead() &&
+        target->getTemplate()->getName().compareNoCase("TechOilDerrick")==0 &&
+        target->getControllingPlayer()==ThePlayerList->getNeutralPlayer() &&
+        owner->getRelationship(target->getTeam())!=ALLIES;
+}
+static bool salvageOilOrder(Object *ranger,Object *oil)
+{
+    auto *power=ranger->findSpecialPowerModuleInterface(SPECIAL_INFANTRY_CAPTURE_BUILDING);
+    if(!power || !ranger->getAI())return false;
+    const auto *plan=power->getSpecialPowerTemplate();
+    // Check a reachable approach, then explore if shroud prevents capture.
+    const Coord3D center=*oil->getPosition(),pos=*ranger->getPosition();
+    const Real dx=pos.x-center.x,dy=pos.y-center.y,len=(Real)std::sqrt(dx*dx+dy*dy);
+    Coord3D approach=center;
+    const Real radius=oil->getGeometryInfo().getBoundingCircleRadius()+24.0f;
+    approach.x+=len>0.1f?dx*radius/len:radius;
+    approach.y+=len>0.1f?dy*radius/len:0.0f;
+    approach.z=TheTerrainLogic->getGroundHeight(approach.x,approach.y);
+    if(!TheAI->pathfinder()->clientSafeQuickDoesPathExist(ranger->getAI()->getLocomotorSet(),&pos,&approach))return false;
+    if(plan && TheActionManager->canDoSpecialPowerAtObject(ranger,oil,CMD_FROM_AI,plan,0))
+    {
+        power->doSpecialPowerAtObject(oil,0);
+        return true;
+    }
+    if(salvageRoadDistance(pos,approach)>25.0f*25.0f)
+        ranger->getAI()->aiMoveToPosition(&approach,CMD_FROM_AI);
+    return true;
+}
+static Int salvageOilEconomy(Player *owner)
+{
+    std::vector<Object*> oils,rangers;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    Object *barracks=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(salvageOilTarget(o,owner))oils.push_back(o);
+        if(!salvageExpansionObjectAlive(o,owner) || o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))continue;
+        if(o->getTemplate()->getName().compareNoCase("AmericaBarracks")==0 && o->getProductionUpdateInterface())
+        {
+            if(!barracks || o->getProductionUpdateInterface()->getProductionCount()<barracks->getProductionUpdateInterface()->getProductionCount())
+                barracks=o;
+        }
+        if(o->getTemplate()->getName().compareNoCase("AmericaInfantryRanger")==0 && o->getAI() && !o->isContained() && !o->isDisabled())
+            rangers.push_back(o);
+    }
+    const UpgradeTemplate *upgrade=TheUpgradeCenter->findUpgrade("Upgrade_InfantryCaptureBuilding");
+    if(!upgrade)return 0;
+    if(!oils.empty() && !owner->hasUpgradeComplete(upgrade))
+    {
+        if(owner->hasUpgradeInProduction(upgrade))return 0;
+        if(!barracks)return 0;
+        auto *pu=barracks->getProductionUpdateInterface();
+        if(pu->canQueueUpgrade(upgrade)==CANMAKE_OK && pu->queueUpgrade(upgrade))
+        {salvageEconomyTrace("capture_upgrade",barracks,owner);return 0;}
+        return upgrade->calcCostToBuild(owner);
+    }
+    // A named ranger holds a genuine capture assignment until completion,
+    // danger, death or timeout. Do not steal permanent base guards.
+    std::vector<ObjectID> assigned;
+    for(Object *ranger:rangers)
+    {
+        unsigned targetID,deadline;
+        if(std::sscanf(ranger->getName().str(),"salvage_oil_capture_%u_%u",&targetID,&deadline)!=2)continue;
+        Object *oil=TheGameLogic->findObjectByID((ObjectID)targetID);
+        if(!salvageOilTarget(oil,owner) || frame>=deadline)
+        {
+            if(oil && oil->getControllingPlayer()==owner)salvageEconomyTrace("oil_captured",oil,owner);
+            ranger->setName(AsciiString::TheEmptyString);
+            continue;
+        }
+        assigned.push_back((ObjectID)targetID);
+        auto *ability=ranger->findSpecialAbilityUpdate(SPECIAL_INFANTRY_CAPTURE_BUILDING);
+        if(ranger->getAI()->isIdle() && (!ability || !ability->isActive()))salvageOilOrder(ranger,oil);
+    }
+    if(!owner->hasUpgradeComplete(upgrade))return 0;
+    for(Object *oil:oils)
+    {
+        if(std::find(assigned.begin(),assigned.end(),oil->getID())!=assigned.end())continue;
+        std::vector<Object*> candidates;
+        for(Object *ranger:rangers)
+        {
+            const auto &name=ranger->getName();
+            if(!name.isEmpty() && !name.startsWithNoCase("salvage_scout_"))continue;
+            if(ranger->getAI()->isAttacking() || ranger->getAI()->getCurrentVictim())continue;
+            candidates.push_back(ranger);
+        }
+        std::sort(candidates.begin(),candidates.end(),[oil](const Object *a,const Object *b){
+            const Real da=salvageRoadDistance(*a->getPosition(),*oil->getPosition());
+            const Real db=salvageRoadDistance(*b->getPosition(),*oil->getPosition());
+            return da!=db?da<db:a->getID()<b->getID();
+        });
+        Object *best=nullptr;
+        // Bound per-tick path checks; prefer nearby troops and avoid
+        // re-scanning the whole map for every ordinary combat unit.
+        for(size_t i=0;i<candidates.size() && i<8;++i)
+            if(salvageOilOrder(candidates[i],oil)){best=candidates[i];break;}
+        if(!best)continue;
+        const ObjectID id=best->getID();
+        salvageRoadAgents.erase(std::remove_if(salvageRoadAgents.begin(),salvageRoadAgents.end(),
+            [id](const SalvageRoadAgent &agent){return agent.id==id;}),salvageRoadAgents.end());
+        AsciiString name;name.format("salvage_oil_capture_%u_%u",(unsigned)oil->getID(),
+            frame+120*LOGICFRAMES_PER_SECOND);
+        best->setName(name);
+        salvageEconomyTrace("oil_capture_order",oil,owner);
+    }
+    return 0;
+}
+
+// Build actual secondary-income structures using the native dozer, normal
+// prices, prerequisites, and energy. Limit the *search work*, not base size.
+static void salvageEconomyStatus(Player *owner,Int active)
+{
+    if(TheGameLogic->getFrame()%(30*LOGICFRAMES_PER_SECOND))return;
+    Int zones=0,oil=0,centers=0,collectors=0;
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-economy-status.tsv");
+    FILE *out=fopen(path.str(),"a");
+    if(!out)return;
+    fseek(out,0,SEEK_END);
+    if(ftell(out)==0)fprintf(out,"frame\trole\tid\tx\ty\tcount\tclaimed\tcash\treserve\tpower_surplus\n");
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(auto *warehouse=salvageSupplyDock(o))
+            fprintf(out,"%u\tdock\t%u\t%.1f\t%.1f\t%d\t%d\t%u\t%d\t%d\n",TheGameLogic->getFrame(),
+                (unsigned)o->getID(),(double)o->getPosition()->x,(double)o->getPosition()->y,
+                warehouse->getBoxesStored(),salvageDockClaimed(o,owner),owner->getMoney()->countMoney(),
+                salvageEconomyReserve+3500*active,owner->getEnergy()->getProduction()-owner->getEnergy()->getConsumption());
+        if(!salvageExpansionObjectAlive(o,owner))continue;
+        const auto &type=o->getTemplate()->getName();
+        if(type.compareNoCase("AmericaSupplyDropZone")==0 && !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))++zones;
+        else if(type.compareNoCase("TechOilDerrick")==0)++oil;
+        else if(type.compareNoCase("AmericaSupplyCenter")==0 && !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))++centers;
+        else if(type.compareNoCase("AmericaVehicleChinook")==0)++collectors;
+    }
+    const char *roles[]={"dropzones","oil","centers","collectors"};
+    Int counts[]={zones,oil,centers,collectors};
+    for(Int i=0;i<4;++i)fprintf(out,"%u\t%s\t0\t0\t0\t%d\t0\t%u\t%d\t%d\n",
+        TheGameLogic->getFrame(),roles[i],counts[i],owner->getMoney()->countMoney(),salvageEconomyReserve+3500*active,
+        owner->getEnergy()->getProduction()-owner->getEnergy()->getConsumption());
+    fclose(out);
+}
+
+static Int salvageDropZoneEconomy(Object *hq,Player *owner)
+{
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    auto &job=salvageEconomyJob;
+    const ThingTemplate *drop=TheThingFactory->findTemplate("AmericaSupplyDropZone");
+    const ThingTemplate *power=TheThingFactory->findTemplate("AmericaPowerPlant");
+    if(!drop || !power)return 0;
+    Int zones=0,centers=0,factories=0;
+    bool strategy=false,powerPending=false;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(!salvageExpansionObjectAlive(o,owner))continue;
+        const auto &type=o->getTemplate()->getName();
+        const bool building=o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION);
+        if(type.compareNoCase("AmericaStrategyCenter")==0 && !building)strategy=true;
+        else if(type.compareNoCase("AmericaSupplyDropZone")==0)++zones;
+        else if(type.compareNoCase("AmericaSupplyCenter")==0)++centers;
+        else if(type.compareNoCase("AmericaWarFactory")==0)++factories;
+        else if(type.compareNoCase("AmericaPowerPlant")==0 && building)powerPending=true;
+    }
+    if(!strategy){job={};return 0;}
+    const Int surplus=owner->getEnergy()->getProduction()-owner->getEnergy()->getConsumption();
+    // Scale secondary income with industry and outposts; surplus cash can
+    // fund additional zones rather than imposing a hard building cap.
+    const Int target=(std::max)(3,centers+factories);
+    const bool wantDrop=zones<target || owner->getMoney()->countMoney()>18000;
+    const bool wantPower=surplus<0 || (wantDrop && surplus<4);
+    if(!job.kind)
+    {
+        if(frame<job.retry || (!wantDrop && !wantPower))return 0;
+        if(wantPower && powerPending)return drop->calcCostToBuild(owner);
+        Object *builder=nullptr;Real closest=1.0e20f;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(salvageExpansionReadyBuilder(o,owner) && !salvageExpansionAssigned(o->getID()))
+            {
+                const Real d=salvageRoadDistance(*o->getPosition(),*hq->getPosition());
+                if(d<closest || (d==closest && builder && o->getID()<builder->getID())){builder=o;closest=d;}
+            }
+        if(!builder)return 0;
+        job={};job.builder=builder->getID();job.kind=wantPower?1:2;
+        job.origin=*hq->getPosition();job.angle=salvageRoadAlignedAngle(job.origin,hq->getOrientation());
+        job.cursor=25;job.deadline=frame+120*LOGICFRAMES_PER_SECOND;
+    }
+    Object *builder=TheGameLogic->findObjectByID(job.builder);
+    if(!salvageExpansionReadyBuilder(builder,owner,false) || frame>=job.deadline)
+    {job={};job.retry=frame+10*LOGICFRAMES_PER_SECOND;return 0;}
+    const ThingTemplate *plan=job.kind==1?power:drop;
+    const Int cost=plan->calcCostToBuild(owner);
+    if(!job.targetChosen)
+    {
+        // Twenty candidate checks every two seconds; retain the cursor.
+        for(Int i=0;i<20 && job.cursor<1089;++i)
+        {
+            Int x,y;salvageRingOffset(job.cursor++,x,y);
+            Coord3D p=salvageAlignedOffset(job.origin,x*55.0f,y*55.0f,job.angle);
+            if(salvageExpansionLegal(builder,owner,plan,p,job.angle))
+            {job.target=p;job.targetChosen=TRUE;break;}
+        }
+        if(!job.targetChosen)
+        {
+            if(job.cursor>=1089){job={};job.retry=frame+15*LOGICFRAMES_PER_SECOND;return 0;}
+            return 0;
+        }
+    }
+    if(owner->getMoney()->countMoney()<(UnsignedInt)cost ||
+        TheBuildAssistant->canMakeUnit(builder,plan)!=CANMAKE_OK)return cost;
+    auto *ai=builder->getAI();
+    if(salvageRoadDistance(*builder->getPosition(),job.target)>130.0f*130.0f)
+    {
+        if(ai->isIdle())ai->aiMoveToPosition(&job.target,CMD_FROM_AI);
+        return cost;
+    }
+    Coord3D p=job.target;
+    if(!salvageExpansionLegal(builder,owner,plan,p,job.angle))
+    {job.targetChosen=FALSE;return cost;}
+    if(Object *built=TheBuildAssistant->buildObjectNow(builder,plan,&p,job.angle,owner))
+    {
+        AsciiString name;name.format("salvage_enemy_economy_%u",(unsigned)built->getID());built->setName(name);
+        salvageEconomyTrace(job.kind==1?"power_construction":"dropzone_construction",built,owner);
+        job={};return 0;
+    }
+    job.targetChosen=FALSE;
+    return cost;
 }
 
 // Every finished production facility recruits continuously, constrained by
@@ -5863,10 +6168,24 @@ static void operationSalvageArmyProduce(Player *owner,Int active)
             for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
                 if(salvageExpansionObjectAlive(o,owner) && o->getProducerID()==factory->getID() &&
                    o->getTemplate()->getName().compareNoCase("AmericaVehicleChinook")==0)++collectors;
-            if(collectors<2)operationSalvageQueueUnit(factory,"AmericaVehicleChinook");
+            if(collectors<2)
+            {
+                const ThingTemplate *collector=TheThingFactory->findTemplate("AmericaVehicleChinook");
+                const Int reserve=collectors==0?0:salvageEconomyReserve+3500*active;
+                if(collector && owner->getMoney()->countMoney()>=(UnsignedInt)(reserve+collector->calcCostToBuild(owner)))
+                    operationSalvageQueueUnit(factory,"AmericaVehicleChinook");
+            }
             continue;
         }
-        if(!plan || owner->getMoney()->countMoney()<(UnsignedInt)(1500+3500*active) || !operationSalvageQueueUnit(factory,plan))continue;
+        bool surveyed=false;
+        for(const auto &search:salvageExpansionSearches)if(search.stage==5){surveyed=true;break;}
+        if(!plan)continue;
+        const ThingTemplate *unitPlan=TheThingFactory->findTemplate(plan);
+        if(!unitPlan)continue;
+        // Pay the advertised unit cost from funds ABOVE the construction reserve.
+        const Int reserve=3500*active+salvageEconomyReserve+(surveyed?3500:0);
+        if(owner->getMoney()->countMoney()<(UnsignedInt)(reserve+unitPlan->calcCostToBuild(owner)) ||
+            !operationSalvageQueueUnit(factory,plan))continue;
         if(type.compareNoCase("AmericaBarracks")==0)
         {if(!strcmp(plan,"AmericaInfantryRanger"))++rangers;else ++missiles;}
         else {if(!strcmp(plan,"AmericaVehicleHumvee"))++humvees;else ++tanks;}
@@ -5910,7 +6229,7 @@ static void operationSalvageEnemyBaseTick()
 		}
 	}
 	if (!hq)
-	{salvageExpansionSearches.clear();return;}
+	{salvageExpansionSearches.clear();salvageEconomyJob={};salvageEconomyReserve=0;return;}
 	Player *owner = hq->getControllingPlayer();
     if(frame==120 && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
     {
@@ -5985,12 +6304,24 @@ static void operationSalvageEnemyBaseTick()
             !buildings[0]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
             !buildings[1]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
             !buildings[2]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION);
+        salvageEconomyReserve=salvageOilEconomy(owner);
+        salvageEconomyReserve+=salvageDropZoneEconomy(hq,owner);
+        // Reach the native late-game economy prerequisite before spending
+        // every supply delivery on troops. Construction itself still pays.
+        if(!buildings[8])
+            if(const ThingTemplate *strategy=TheThingFactory->findTemplate("AmericaStrategyCenter"))
+                salvageEconomyReserve+=strategy->calcCostToBuild(owner);
         const auto expansionStamp=operationSalvagePerfStamp();
         activeExpansions=operationSalvageExpansionTick(hq,owner,economyReady);
         operationSalvagePerfRecord(11,expansionStamp);
         // A main builder plus a reserve and one builder for every project.
-        if(dozers<activeExpansions+2 && owner->getMoney()->countMoney()>=(UnsignedInt)(2500+3500*activeExpansions))
-            operationSalvageQueueUnit(hq,"AmericaVehicleDozer");
+        if(dozers<activeExpansions+2)
+        {
+            const ThingTemplate *builderPlan=TheThingFactory->findTemplate("AmericaVehicleDozer");
+            if(builderPlan && !operationSalvageQueueUnit(hq,"AmericaVehicleDozer") &&
+                hq->getProductionUpdateInterface() && !hq->getProductionUpdateInterface()->getProductionCount())
+                salvageEconomyReserve+=builderPlan->calcCostToBuild(owner);
+        }
         dozer=nullptr;Real closest=1.0e20f;
         for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
             if(!salvageExpansionAssigned(o->getID()) && salvageExpansionReadyBuilder(o,owner))
@@ -6079,6 +6410,7 @@ static void operationSalvageEnemyBaseTick()
     if(hard)
     {
         operationSalvageArmyProduce(owner,activeExpansions);
+        salvageEconomyStatus(owner,activeExpansions);
         return;
     }
     if(chinooks<1)operationSalvageQueueUnit(buildings[1],"AmericaVehicleChinook");
@@ -6103,7 +6435,10 @@ static void operationSalvageEngagementTick()
 			enemy->isDisabled() || !enemy->isAbleToAttack() ||
 			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)))
 			continue;
-		if(enemy->getName().startsWithNoCase("salvage_hack_driver_"))continue;
+		        if(enemy->getName().startsWithNoCase("salvage_hack_driver_"))continue;
+        if(enemy->getName().startsWithNoCase("salvage_oil_capture_"))
+            if(auto *ability=enemy->findSpecialAbilityUpdate(SPECIAL_INFANTRY_CAPTURE_BUILDING))
+                if(ability->isActive())continue;
 		const bool sniper=enemy->getName().startsWithNoCase("salvage_guard_sniper_");
 		if(sniper)
 		{
@@ -7978,7 +8313,7 @@ void GameLogic::xfer( Xfer *xfer )
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
-    const XferVersion currentVersion = salvageCheckpoint ? 17 : checkpoint ? 12 : ordinaryVersion;
+    const XferVersion currentVersion = salvageCheckpoint ? 18 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -8405,7 +8740,7 @@ void GameLogic::xfer( Xfer *xfer )
         }
     }
     if(version>=13)
-        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17);
+        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18);
     else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
         throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }
