@@ -683,9 +683,21 @@ struct SalvageExpansionSite
 static std::vector<SalvageExpansionSite> salvageExpansionSites;
 static UnsignedInt salvageExpansionNextAttempt=0;
 
+// Deterministic, resumable placement searches. These are part of the LAN
+// snapshot/CRC: a checkpoint must continue at exactly the same candidate.
+struct SalvageExpansionSearch
+{
+    ObjectID builder;
+    Coord3D origin;
+    std::vector<ObjectID> docks;
+    Int dockCursor, supplyCursor, stage, plotCursor;
+    Coord3D plots[5];
+};
+static std::vector<SalvageExpansionSearch> salvageExpansionSearches;
+
 // A patrol's route, direction and stall timer influence the simulation.
 // Carry all of them (and generated AI construction sites) in the authority snapshot.
-static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true)
+static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
     if(rebuildTimers)
@@ -741,6 +753,28 @@ static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool e
         }
     }
     else if(load){salvageExpansionSites.clear();salvageExpansionNextAttempt=0;}
+    if(searchState)
+    {
+        count=(UnsignedInt)salvageExpansionSearches.size();
+        xfer->xferUnsignedInt(&count);if(count>4096)throw SC_INVALID_DATA;
+        if(load)salvageExpansionSearches.resize(count);
+        for(auto &search:salvageExpansionSearches)
+        {
+            xfer->xferObjectID(&search.builder);
+            xfer->xferCoord3D(&search.origin);
+            UnsignedInt docks=(UnsignedInt)search.docks.size();
+            xfer->xferUnsignedInt(&docks);if(docks>4096)throw SC_INVALID_DATA;
+            if(load)search.docks.resize(docks);
+            for(auto &dock:search.docks)xfer->xferObjectID(&dock);
+            xfer->xferInt(&search.dockCursor);xfer->xferInt(&search.supplyCursor);
+            xfer->xferInt(&search.stage);xfer->xferInt(&search.plotCursor);
+            for(auto &plot:search.plots)xfer->xferCoord3D(&plot);
+            if(search.dockCursor<0 || (size_t)search.dockCursor>search.docks.size() ||
+                search.supplyCursor<0 || search.stage<0 || search.stage>5 ||
+                search.plotCursor<0 || search.plotCursor>81)throw SC_INVALID_DATA;
+        }
+    }
+    else if(load)salvageExpansionSearches.clear();
 }
 static Real salvageRoadDistance(const Coord3D &a,const Coord3D &b)
 {
@@ -2090,7 +2124,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	{
 		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
         for(auto &retry:salvageBuildRetryFrame)retry=0;
-        salvageExpansionSites.clear();salvageExpansionNextAttempt=0;
+        salvageExpansionSites.clear();salvageExpansionSearches.clear();salvageExpansionNextAttempt=0;
 	}
 	// Campaign mission INI overrides are not part of the Salvage rules.
 	if (!salvageCampaign)
@@ -5487,70 +5521,27 @@ static bool salvagePlotFits( const Coord3D &p,Int stage,const Coord3D *plots,
 // Plan all five footprints before committing to the dock. The plots occupy
 // a compact rotated grid on ONE side of the warehouse, with building lanes.
 // Never fall back to unrelated open ground or a disconnected road corridor.
-static bool salvagePlanExpansion(Object *dozer,Player *owner,Object *dock,SalvageExpansionSite &site)
+// Ring offsets retain the previous search order: center, then each square
+// perimeter in x/y order. Indexing avoids replaying the preceding rings.
+static void salvageRingOffset(Int cursor,Int &x,Int &y)
 {
-    const ThingTemplate *plans[5]={};
-    for(Int i=0;i<5;++i){plans[i]=TheThingFactory->findTemplate(salvageExpansionTypes[i]);if(!plans[i])return false;}
-    const Coord3D anchor=*dock->getPosition();
-    const Real angle=salvageRoadAlignedAngle(anchor,dock->getOrientation());
-    const Real dockRadius=dock->getGeometryInfo().getBoundingCircleRadius();
-    const Real supplyRadius=plans[0]->getTemplateGeometryInfo().getBoundingCircleRadius();
-    const Real minCenter=(std::max)(115.0f,dockRadius+supplyRadius+28.0f);
-    const Real maxCenter=dockRadius+230.0f;
-    const Real maxPlot=dockRadius+425.0f;
-    if(minCenter>maxCenter)return false;
-    // Four orthogonal approaches aligned with the road; prefer the dozer side.
-    struct Direction{Int turn;Real distance;};
-    Direction directions[4];
-    for(Int i=0;i<4;++i)
-    {
-        Coord3D p=salvageAlignedOffset(anchor,minCenter,0,angle+i*1.5707963268f);
-        directions[i]={i,salvageRoadDistance(*dozer->getPosition(),p)};
-    }
-    std::sort(directions,directions+4,[](const Direction &a,const Direction &b){
-        return a.distance!=b.distance?a.distance<b.distance:a.turn<b.turn;});
-    for(const auto &direction:directions)
-    {
-        const Real facing=angle+direction.turn*1.5707963268f;
-        for(Real r=minCenter;r<=maxCenter;r+=35.0f)
-            for(Int lateral=0;lateral<5;++lateral)
-            {
-                const Int side=lateral==0?0:(lateral%2?1:-1)*((lateral+1)/2);
-                Coord3D plots[5]={};
-                plots[0]=salvageAlignedOffset(anchor,r,side*40.0f,facing);
-                if(salvageRoadDistance(anchor,plots[0])>maxCenter*maxCenter ||
-                   !salvageExpansionLegal(dozer,owner,plans[0],plots[0],facing))continue;
-                // Grid-like grouping: power behind supply, barracks and
-                // defense flank it, and war factory has a separate rear lane.
-                static const Real preferred[5][2]={{0,0},{145,0},{70,-155},{-25,150},{235,150}};
-                bool complete=true;
-                for(Int stage=1;stage<5;++stage)
-                {
-                    const Coord3D origin=salvageAlignedOffset(plots[0],preferred[stage][0],preferred[stage][1],facing);
-                    bool found=false;
-                    for(Int ring=0;ring<=4 && !found;++ring)
-                        for(Int x=-ring;x<=ring && !found;++x)
-                            for(Int y=-ring;y<=ring;++y)
-                            {
-                                if(ring && x!=-ring && x!=ring && y!=-ring && y!=ring)continue;
-                                Coord3D candidate=salvageAlignedOffset(origin,x*30.0f,y*30.0f,facing);
-                                if(salvageRoadDistance(candidate,anchor)>maxPlot*maxPlot ||
-                                   salvageRoadDistance(candidate,plots[0])>335.0f*335.0f ||
-                                   !salvagePlotFits(candidate,stage,plots,plans) ||
-                                   !salvageExpansionLegal(dozer,owner,plans[stage],candidate,facing))continue;
-                                plots[stage]=candidate;found=true;break;
-                            }
-                    if(!found){complete=false;break;}
-                }
-                if(!complete)continue;
-                site.center=plots[0];site.target=plots[0];site.dock=dock->getID();site.angle=facing;
-                for(Int i=0;i<5;++i)site.plots[i]=plots[i];
-                return true;
-            }
-    }
-    return false;
+    if(!cursor){x=y=0;return;}
+    Int ring=1;
+    while(cursor>=(2*ring+1)*(2*ring+1))++ring;
+    Int index=cursor-(2*ring-1)*(2*ring-1);
+    if(index<2*ring+1){x=-ring;y=index-ring;return;}
+    index-=2*ring+1;
+    if(index<2*(2*ring-1))
+    {x=-ring+1+index/2;y=index%2?ring:-ring;return;}
+    index-=2*(2*ring-1);x=ring;y=index-ring;
 }
-static bool salvageFindExpansionCenter(Object *hq,Object *dozer,Player *owner,SalvageExpansionSite &result)
+
+static void salvageNextExpansionSupply(SalvageExpansionSearch &search)
+{++search.supplyCursor;search.stage=0;search.plotCursor=0;}
+static void salvageNextExpansionDock(SalvageExpansionSearch &search)
+{++search.dockCursor;search.supplyCursor=0;search.stage=0;search.plotCursor=0;}
+
+static bool salvageQueueExpansionSearch(Object *hq,Object *dozer,Player *owner)
 {
     struct Candidate{Object *dock;Real distance;};
     std::vector<Candidate> candidates;
@@ -5564,9 +5555,97 @@ static bool salvageFindExpansionCenter(Object *hq,Object *dozer,Player *owner,Sa
     }
     std::sort(candidates.begin(),candidates.end(),[](const Candidate &a,const Candidate &b){
         return a.distance!=b.distance?a.distance<b.distance:a.dock->getID()<b.dock->getID();});
-    for(const auto &candidate:candidates)
-        if(salvagePlanExpansion(dozer,owner,candidate.dock,result))return true;
-    return false;
+    if(candidates.empty())return false;
+    SalvageExpansionSearch search={};
+    search.builder=dozer->getID();search.origin=*dozer->getPosition();
+    for(const auto &candidate:candidates)search.docks.push_back(candidate.dock->getID());
+    salvageExpansionSearches.push_back(search);
+    return true;
+}
+
+enum SalvageSearchResult { SALVAGE_SEARCH_PENDING, SALVAGE_SEARCH_FOUND, SALVAGE_SEARCH_EXHAUSTED };
+
+// Spend at most the fixed candidate budget, independent of wall-clock time.
+// All five footprints are revalidated together before claiming the dock.
+static SalvageSearchResult salvageStepExpansionSearch(SalvageExpansionSearch &search,Object *dozer,
+    Player *owner,Int &budget,SalvageExpansionSite &site)
+{
+    const ThingTemplate *plans[5]={};
+    for(Int i=0;i<5;++i){plans[i]=TheThingFactory->findTemplate(salvageExpansionTypes[i]);if(!plans[i])return SALVAGE_SEARCH_EXHAUSTED;}
+    ObjectID checkedDock=INVALID_ID;
+    Coord3D anchor={};
+    Real angle=0,maxCenter=0,maxPlot=0,minCenter=0;
+    Int radii=0,turns[4]={};
+    while(budget>0 && (size_t)search.dockCursor<search.docks.size())
+    {
+        const ObjectID dockID=search.docks[search.dockCursor];
+        if(dockID!=checkedDock)
+        {
+            Object *dock=TheGameLogic->findObjectByID(dockID);
+            auto *warehouse=salvageSupplyDock(dock);
+            if(!warehouse || warehouse->getBoxesStored()<=0 || owner->getRelationship(dock->getTeam())==ENEMIES ||
+                salvageDockClaimed(dock,owner))
+            {--budget;salvageNextExpansionDock(search);continue;}
+            checkedDock=dockID;anchor=*dock->getPosition();
+            angle=salvageRoadAlignedAngle(anchor,dock->getOrientation());
+            const Real dockRadius=dock->getGeometryInfo().getBoundingCircleRadius();
+            const Real supplyRadius=plans[0]->getTemplateGeometryInfo().getBoundingCircleRadius();
+            minCenter=(std::max)(115.0f,dockRadius+supplyRadius+28.0f);
+            maxCenter=dockRadius+230.0f;maxPlot=dockRadius+425.0f;
+            radii=0;for(Real r=minCenter;r<=maxCenter;r+=35.0f)++radii;
+            struct Direction{Int turn;Real distance;};Direction dirs[4];
+            for(Int i=0;i<4;++i)
+            {
+                const Coord3D p=salvageAlignedOffset(anchor,minCenter,0,angle+i*1.5707963268f);
+                dirs[i]={i,salvageRoadDistance(search.origin,p)};
+            }
+            std::sort(dirs,dirs+4,[](const Direction &a,const Direction &b){
+                return a.distance!=b.distance?a.distance<b.distance:a.turn<b.turn;});
+            for(Int i=0;i<4;++i)turns[i]=dirs[i].turn;
+        }
+        if(!radii || search.supplyCursor>=4*radii*5)
+        {--budget;salvageNextExpansionDock(search);continue;}
+        const Int dirIndex=search.supplyCursor/(radii*5);
+        const Int radial=(search.supplyCursor/5)%radii;
+        const Int lateral=search.supplyCursor%5;
+        const Real facing=angle+turns[dirIndex]*1.5707963268f;
+        if(search.stage==5)
+        {
+            if(budget<5)return SALVAGE_SEARCH_PENDING;
+            budget-=5;
+            bool valid=true;
+            for(Int i=0;i<5;++i)
+                if(!salvageExpansionLegal(dozer,owner,plans[i],search.plots[i],facing)){valid=false;break;}
+            if(!valid){salvageNextExpansionSupply(search);continue;}
+            site.center=search.plots[0];site.target=search.plots[0];
+            site.dock=dockID;site.angle=facing;
+            for(Int i=0;i<5;++i)site.plots[i]=search.plots[i];
+            return SALVAGE_SEARCH_FOUND;
+        }
+        --budget;
+        if(!search.stage)
+        {
+            const Int side=lateral==0?0:(lateral%2?1:-1)*((lateral+1)/2);
+            Coord3D p=salvageAlignedOffset(anchor,minCenter+35.0f*radial,side*40.0f,facing);
+            if(salvageRoadDistance(anchor,p)>maxCenter*maxCenter ||
+               !salvageExpansionLegal(dozer,owner,plans[0],p,facing))
+            {salvageNextExpansionSupply(search);continue;}
+            search.plots[0]=p;search.stage=1;search.plotCursor=0;
+            continue;
+        }
+        if(search.plotCursor>=81){salvageNextExpansionSupply(search);continue;}
+        static const Real preferred[5][2]={{0,0},{145,0},{70,-155},{-25,150},{235,150}};
+        const Int stage=search.stage;
+        const Coord3D origin=salvageAlignedOffset(search.plots[0],preferred[stage][0],preferred[stage][1],facing);
+        Int x,y;salvageRingOffset(search.plotCursor++,x,y);
+        Coord3D p=salvageAlignedOffset(origin,x*30.0f,y*30.0f,facing);
+        if(salvageRoadDistance(p,anchor)>maxPlot*maxPlot ||
+           salvageRoadDistance(p,search.plots[0])>335.0f*335.0f ||
+           !salvagePlotFits(p,stage,search.plots,plans) ||
+           !salvageExpansionLegal(dozer,owner,plans[stage],p,facing))continue;
+        search.plots[stage]=p;++search.stage;search.plotCursor=0;
+    }
+    return (size_t)search.dockCursor>=search.docks.size()?SALVAGE_SEARCH_EXHAUSTED:SALVAGE_SEARCH_PENDING;
 }
 static bool salvageFindExpansionBuilding(Object *dozer,Player *owner,const ThingTemplate *plan,
     const SalvageExpansionSite &site,Coord3D &result)
@@ -5591,6 +5670,7 @@ static bool salvageFindExpansionBuilding(Object *dozer,Player *owner,const Thing
 static bool salvageExpansionAssigned(ObjectID id)
 {
     for(const auto &site:salvageExpansionSites)if(site.stage>=0 && site.stage<5 && site.builder==id)return true;
+    for(const auto &search:salvageExpansionSearches)if(search.builder==id)return true;
     return false;
 }
 static void operationSalvageAdvanceExpansion(Int working,Player *owner)
@@ -5654,6 +5734,41 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
     return;
 }
 
+// A shared per-frame budget prevents multiple spare dozers from multiplying
+// the cost of placement. Once selected, their actual construction is parallel.
+static void operationSalvageExpansionSearchTick()
+{
+    if(salvageExpansionSearches.empty())return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    Int budget=16;
+    while(budget>0 && !salvageExpansionSearches.empty())
+    {
+        auto &search=salvageExpansionSearches.front();
+        Object *builder=TheGameLogic->findObjectByID(search.builder);
+        Player *owner=builder?builder->getControllingPlayer():nullptr;
+        Int active=0;
+        for(const auto &site:salvageExpansionSites)if(site.stage>=0 && site.stage<5)++active;
+        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayerActive() ||
+            !salvageExpansionReadyBuilder(builder,owner,false) ||
+            owner->getMoney()->countMoney()<(UnsignedInt)(3500*(active+1)))
+        {salvageExpansionSearches.erase(salvageExpansionSearches.begin());--budget;continue;}
+        SalvageExpansionSite site={};
+        const auto result=salvageStepExpansionSearch(search,builder,owner,budget,site);
+        if(result==SALVAGE_SEARCH_PENDING)return;
+        salvageExpansionSearches.erase(salvageExpansionSearches.begin());
+        if(result==SALVAGE_SEARCH_EXHAUSTED)
+        {salvageExpansionNextAttempt=frame+10*LOGICFRAMES_PER_SECOND;continue;}
+        builder->getAI()->aiIdle(CMD_FROM_AI);
+        site.builder=builder->getID();site.foundation=INVALID_ID;site.stage=0;
+        site.deadline=frame+90*LOGICFRAMES_PER_SECOND;site.targetChosen=TRUE;
+        salvageExpansionSites.push_back(site);
+        const Int working=(Int)salvageExpansionSites.size()-1;
+        salvageExpansionTrace(working,salvageExpansionSites[working],"site_selected");
+        operationSalvageAdvanceExpansion(working,owner);
+        return;
+    }
+}
+
 static Int operationSalvageExpansionTick(Object *hq,Player *owner,bool economyReady)
 {
     const UnsignedInt frame=TheGameLogic->getFrame();
@@ -5669,8 +5784,11 @@ static Int operationSalvageExpansionTick(Object *hq,Player *owner,bool economyRe
         operationSalvageAdvanceExpansion(i,owner);
         if(salvageExpansionSites[i].stage>=0 && salvageExpansionSites[i].stage<5)++active;
     }
-    if(!economyReady || frame<40*LOGICFRAMES_PER_SECOND || frame<salvageExpansionNextAttempt ||
-       owner->getMoney()->countMoney()<(UnsignedInt)(3500*(active+1)))return active;
+    const Int pending=(Int)salvageExpansionSearches.size();
+    if(!economyReady)
+    {salvageExpansionSearches.clear();return active;}
+    if(frame<40*LOGICFRAMES_PER_SECOND || frame<salvageExpansionNextAttempt ||
+       owner->getMoney()->countMoney()<(UnsignedInt)(3500*(active+pending+1)))return active;
     // With one main-base constructor reserved, all spare dozers can seek
     // distinct plots simultaneously. No established-base or attempt cap.
     std::vector<Object*> available;
@@ -5680,19 +5798,11 @@ static Int operationSalvageExpansionTick(Object *hq,Player *owner,bool economyRe
         const Real da=salvageRoadDistance(*a->getPosition(),*hq->getPosition()),db=salvageRoadDistance(*b->getPosition(),*hq->getPosition());
         return da!=db?da>db:a->getID()<b->getID();
     });
-    for(size_t i=0;i+1<available.size() && owner->getMoney()->countMoney()>=(UnsignedInt)(3500*(active+1));++i)
+    for(size_t i=0;i+1<available.size() &&
+        owner->getMoney()->countMoney()>=(UnsignedInt)(3500*(active+salvageExpansionSearches.size()+1));++i)
     {
-        Object *builder=available[i];SalvageExpansionSite site={};
-        if(!salvageFindExpansionCenter(hq,builder,owner,site))
-        {salvageExpansionNextAttempt=frame+10*LOGICFRAMES_PER_SECOND;continue;}
-        builder->getAI()->aiIdle(CMD_FROM_AI);
-        site.builder=builder->getID();site.foundation=INVALID_ID;site.stage=0;
-        site.deadline=frame+90*LOGICFRAMES_PER_SECOND;site.targetChosen=TRUE;
-        salvageExpansionSites.push_back(site);
-        const Int working=(Int)salvageExpansionSites.size()-1;
-        salvageExpansionTrace(working,salvageExpansionSites[working],"site_selected");
-        operationSalvageAdvanceExpansion(working,owner);
-        ++active;
+        if(!salvageQueueExpansionSearch(hq,available[i],owner))
+        {salvageExpansionNextAttempt=frame+10*LOGICFRAMES_PER_SECOND;break;}
     }
     return active;
 }
@@ -5751,8 +5861,17 @@ static void operationSalvageEnemyBaseTick()
 	// All decisions use synchronized objects, authored waypoints and the
 	// simulation frame. Pay stock prices and use real construction/production.
 	const UnsignedInt frame = TheGameLogic->getFrame();
-	if (!operationSalvageOpeningEnabled() || !TheTerrainLogic || frame < 90 || frame % 60 != 0)
+	if (!operationSalvageOpeningEnabled() || !TheTerrainLogic || frame < 90)
 		return;
+    extern long long operationSalvagePerfStamp();
+    extern void operationSalvagePerfRecord(int,long long);
+    if(!salvageExpansionSearches.empty())
+    {
+        const auto stamp=operationSalvagePerfStamp();
+        operationSalvageExpansionSearchTick();
+        operationSalvagePerfRecord(10,stamp);
+    }
+    if(frame%60!=0)return;
 	Object *hq = nullptr;
 	for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
 	{
@@ -5766,7 +5885,7 @@ static void operationSalvageEnemyBaseTick()
 		}
 	}
 	if (!hq)
-		return;
+	{salvageExpansionSearches.clear();return;}
 	Player *owner = hq->getControllingPlayer();
     if(frame==120 && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
     {
@@ -5841,7 +5960,9 @@ static void operationSalvageEnemyBaseTick()
             !buildings[0]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
             !buildings[1]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
             !buildings[2]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION);
+        const auto expansionStamp=operationSalvagePerfStamp();
         activeExpansions=operationSalvageExpansionTick(hq,owner,economyReady);
+        operationSalvagePerfRecord(11,expansionStamp);
         // A main builder plus a reserve and one builder for every project.
         if(dozers<activeExpansions+2 && owner->getMoney()->countMoney()>=(UnsignedInt)(2500+3500*activeExpansions))
             operationSalvageQueueUnit(hq,"AmericaVehicleDozer");
@@ -5855,6 +5976,7 @@ static void operationSalvageEnemyBaseTick()
     }
 	// Build one structure at a time, waiting for dependencies and the dozer.
 	// Missing or destroyed structures are rebuilt only if we have resources.
+	const auto mainBaseStamp=operationSalvagePerfStamp();
 	if (dozer && !building)
 	{
 		// Establish the main economy first, then a forward outpost before
@@ -5928,6 +6050,7 @@ static void operationSalvageEnemyBaseTick()
 			if(started)break;
 		}
 	}
+    operationSalvagePerfRecord(12,mainBaseStamp);
     if(hard)
     {
         operationSalvageArmyProduce(owner,activeExpansions);
@@ -7830,7 +7953,7 @@ void GameLogic::xfer( Xfer *xfer )
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
-    const XferVersion currentVersion = salvageCheckpoint ? 16 : checkpoint ? 12 : ordinaryVersion;
+    const XferVersion currentVersion = salvageCheckpoint ? 17 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -8257,7 +8380,7 @@ void GameLogic::xfer( Xfer *xfer )
         }
     }
     if(version>=13)
-        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16);
+        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17);
     else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
         throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }

@@ -2921,15 +2921,15 @@ static std::string privateTimestampedName(const char *prefix,UnsignedInt frame,c
 extern UnsignedInt getW3DDrawCountForDiagnostics();
 // Local-only wall-clock timing; never used to make simulation decisions.
 struct SalvagePerfBucket { double sum=0.0, peak=0.0; unsigned count=0; };
-static SalvagePerfBucket salvagePerf[10];
-static const char *salvagePerfNames[]={"client","network","logic","post_logic","pacer","base","hero","reinforce","scout","engagement"};
+static SalvagePerfBucket salvagePerf[13];
+static const char *salvagePerfNames[]={"client","network","logic","post_logic","pacer","base","hero","reinforce","scout","engagement","expansion_search","expansion_advance","main_base"};
 long long operationSalvagePerfStamp()
 {
     LARGE_INTEGER tick; QueryPerformanceCounter(&tick); return tick.QuadPart;
 }
 void operationSalvagePerfRecord(int phase,long long start)
 {
-    if(phase<0 || phase>=10)return;
+    if(phase<0 || phase>=13)return;
     static const double msPerTick=[](){LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);return 1000.0/(double)freq.QuadPart;}();
     const double elapsed=(operationSalvagePerfStamp()-start)*msPerTick;
     auto &b=salvagePerf[phase];b.sum+=elapsed;if(elapsed>b.peak)b.peak=elapsed;++b.count;
@@ -2937,7 +2937,7 @@ void operationSalvagePerfRecord(int phase,long long start)
 static void salvagePerfReset(){for(auto &b:salvagePerf)b=SalvagePerfBucket{};}
 static void salvagePerfPrint(FILE *out)
 {
-    for(int i=0;i<10;++i){
+    for(int i=0;i<13;++i){
         const auto &b=salvagePerf[i];
         fprintf(out," %s_avg_ms=%.3f %s_peak_ms=%.3f %s_n=%u",salvagePerfNames[i],b.count?b.sum/b.count:0.0,
             salvagePerfNames[i],b.peak,salvagePerfNames[i],b.count);
