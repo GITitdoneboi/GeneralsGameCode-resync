@@ -5256,6 +5256,19 @@ static bool operationSalvageCanBandage(const Object *hero, UnsignedInt frame)
 	return true;
 }
 
+static bool operationSalvageCanRepairVehicle(const Object *hero)
+{
+    if(!hero || !hero->isKindOf(KINDOF_HERO) ||
+       !operationSalvageParticipant(hero->getControllingPlayer()) ||
+       !hero->getControllingPlayer()->isPlayerActive() || operationSalvageHeroDowned(hero) ||
+       hero->isDestroyed() || hero->isEffectivelyDead() || !hero->isContained())
+        return false;
+    const Object *vehicle=hero->getContainedBy();
+    return vehicle && vehicle->isKindOf(KINDOF_VEHICLE) && !vehicle->isKindOf(KINDOF_STRUCTURE) &&
+           vehicle->getContain() && !vehicle->isDestroyed() && !vehicle->isEffectivelyDead() &&
+           hero->getRelationship(vehicle)==ALLIES;
+}
+
 static void operationSalvageHealingTick()
 {
 	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % LOGICFRAMES_PER_SECOND != 0)
@@ -5264,29 +5277,31 @@ static void operationSalvageHealingTick()
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
 	{
-		// Lotus repairs the friendly vehicle she is riding in, even while
-		// it moves or fights. Run on the same deterministic one-second
-		// healing tick as hero bandaging; contained units may be HELD.
-		if (hero->getName().compareNoCase("salvage_hero_lotus")==0 &&
-			hero->isKindOf(KINDOF_HERO) && operationSalvageParticipant(hero->getControllingPlayer()) &&
-			hero->getControllingPlayer()->isPlayerActive() && !operationSalvageHeroDowned(hero) &&
-			!hero->isDestroyed() && !hero->isEffectivelyDead() && hero->isContained())
-		{
-			Object *vehicle=hero->getContainedBy();
-			if(vehicle && vehicle->isKindOf(KINDOF_VEHICLE) && !vehicle->isKindOf(KINDOF_STRUCTURE) &&
-				!vehicle->isDestroyed() && !vehicle->isEffectivelyDead() &&
-				hero->getRelationship(vehicle)==ALLIES)
-			{
-				const BodyModuleInterface *body=vehicle->getBodyModule();
-				if(body && body->getHealth()>0.0f)
-				{
-					const Real missing=body->getMaxHealth()-body->getHealth();
-					const Real amount=body->getMaxHealth()*0.05f;
-					if(missing>0.0f)
-						vehicle->attemptHealing(amount<missing ? amount : missing,hero);
-				}
-			}
-		}
+        // Any living allied hero aboard can repair the vehicle, even in combat.
+        // Choose the lowest-ID eligible occupant so multiple heroes never stack
+        // the 5%/second repair rate or depend on iteration order.
+        if (operationSalvageCanRepairVehicle(hero))
+        {
+            Object *vehicle=hero->getContainedBy();
+            const ContainedItemsList *items=vehicle->getContain()->getContainedItemsList();
+            bool first=true;
+            if(items)
+                for(const Object *other:*items)
+                    if(other && other->getID()<hero->getID() &&
+                       other->getContainedBy()==vehicle && operationSalvageCanRepairVehicle(other))
+                    {first=false;break;}
+            if(first)
+            {
+                const BodyModuleInterface *body=vehicle->getBodyModule();
+                if(body && body->getHealth()>0.0f)
+                {
+                    const Real missing=body->getMaxHealth()-body->getHealth();
+                    const Real amount=body->getMaxHealth()*0.05f;
+                    if(missing>0.0f)
+                        vehicle->attemptHealing(amount<missing ? amount : missing,hero);
+                }
+            }
+        }
 		// Lotus regenerates when genuinely concealed, including while moving.
 		// Detection or incapacitation immediately prevents the next heal.
 		if (hero->getName().compareNoCase("salvage_hero_lotus")==0 &&

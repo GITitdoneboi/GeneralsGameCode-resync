@@ -1969,11 +1969,10 @@ void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraB
 	const WeaponBonusSet* extra = m_template->getExtraBonus();
 	if (extra)
 		extra->appendBonuses(flags, bonus);
-    // Multiply the existing bonuses once. The stock rate-of-fire calculation
+    // Multiply only the existing firing-rate bonus once. The stock calculation
     // divides the shot/clip delay by RATE_OF_FIRE (1.25x means 80% delay).
     if(flags & SALVAGE_HERO_CREW_BONUS)
     {
-        bonus.setField(WeaponBonus::DAMAGE,bonus.getField(WeaponBonus::DAMAGE)*1.25f);
         bonus.setField(WeaponBonus::RATE_OF_FIRE,bonus.getField(WeaponBonus::RATE_OF_FIRE)*1.25f);
     }
 }
