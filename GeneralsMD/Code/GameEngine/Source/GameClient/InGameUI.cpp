@@ -2894,7 +2894,9 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
     for(auto draw:*selected)
     {
         const Object *source=draw?draw->getObject():nullptr;
-        if(!source || !source->isLocallyCommandable())continue;
+        const Player *local=ThePlayerList->getLocalPlayer();
+        if(!source || (!source->isLocallyCommandable() &&
+            !operationSalvageHasOwnPassenger(source,local)))continue;
         const auto state=salvageSnipeCursorState(source,target);
         if(state==SALVAGE_SNIPE_READY)return Mouse::SNIPE_VEHICLE;
         if(state==SALVAGE_SNIPE_RECHARGING)recharging=true;
@@ -2903,7 +2905,8 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
             if(const ContainedItemsList *items=contain->getContainedItemsList())
                 for(const Object *rider:*items)
                 {
-                    if(!rider)continue;
+                    if(!rider || (operationSalvageParticipant(local) &&
+                        !operationSalvageCanExitPassenger(source,rider,local)))continue;
                     const auto riderState=salvageSnipeCursorState(rider,target);
                     if(riderState==SALVAGE_SNIPE_NONE ||
                        rider->getAbleToUseWeaponAgainstTarget(ATTACK_NEW_TARGET,target,target->getPosition(),CMD_FROM_PLAYER)!=ATTACKRESULT_POSSIBLE)

@@ -31,6 +31,10 @@ No divergent save files, unrelated files, or credentials are requested or sent.
    then order an infantry unit to board. Board allied vehicles together, and
    use Evacuate to dismount. An empty captured vehicle needs a new driver.
    Allied heroes can share a garrison or vehicle if it has free seats.
+   Shared army units can be drag-selected, assigned to control groups, moved
+   together, and given waypoint/garrison orders by their current commander.
+   Select a teammate's occupied firing-capable vehicle or garrison to target
+   enemies in range with your own passengers without taking over its movement.
    Heroes escape destroyed vehicles onto nearby ground, retaining their health.
    Jarmen automatically selects driver-snipe against eligible enemy vehicles;
    the ability recharges using its normal timer, shown by a small blue bar

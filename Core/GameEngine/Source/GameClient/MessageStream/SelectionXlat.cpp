@@ -1207,7 +1207,7 @@ GameMessageDisposition SelectionTranslator::onMetaSelectTeam(MAYBE_UNUSED const 
 					Int numObjs = objlist.size();
 					for (Int i = 0; i < numObjs; ++i)
 					{
-						if( objlist[i]->getControllingPlayer() == player )
+						if( objlist[i]->isLocallyCommandable() )
 						{
 							TheInGameUI->selectDrawable(objlist[i]->getDrawable());
 						}
@@ -1288,7 +1288,8 @@ GameMessageDisposition SelectionTranslator::onMetaAddTeam(MAYBE_UNUSED const Gam
 
 					for (Int i = 0; i < numObjs; ++i)
 					{
-						TheInGameUI->selectDrawable(objlist[i]->getDrawable());
+						if (objlist[i]->isLocallyCommandable())
+							TheInGameUI->selectDrawable(objlist[i]->getDrawable());
 					}
 				}
 			}

@@ -986,7 +986,11 @@ bool GameLogic::onSetRallyPoint(MAYBE_UNUSED GameMessage *msg)
 #if !RETAIL_COMPATIBLE_CRC
 	// TheSuperHackers @fix stephanmeesters 11/03/2026 Validate the owner of the source object
 	Player *msgPlayer = getMessagePlayer(msg);
+#if RTS_ZEROHOUR
+	if (!operationSalvageCanIssue(obj,msgPlayer))
+#else
 	if ( obj->getControllingPlayer() != msgPlayer )
+#endif
 	{
 		DEBUG_CRASH( ("MSG_SET_RALLY_POINT: Player '%ls' attempted to set the rally point of object '%s' owned by player '%ls'.",
 			msgPlayer->getPlayerDisplayName().str(),
@@ -1745,6 +1749,27 @@ bool GameLogic::onDoSpecialPowerOverrideDestination(MAYBE_UNUSED GameMessage *ms
 bool GameLogic::onDoAttackObject(MAYBE_UNUSED GameMessage *msg, AIGroupPtr &currentlySelectedGroup)
 {
 	Object *enemy = findObjectByID( msg->getArgument( 0 )->objectID );
+#if RTS_ZEROHOUR
+    // A passenger-only order carries the container ID explicitly because
+    // selection of an occupied allied container does not grant its reservation.
+    // Validate sender, passenger ownership, containment, hostility and range
+    // on every peer before issuing the normal deterministic AI command.
+    if (operationSalvageActive() && msg->getArgumentCount()==2)
+    {
+        Object *container=findObjectByID(msg->getArgument(1)->objectID);
+        Player *player=getMessagePlayer(msg);
+        if (!enemy || !operationSalvageHasOwnPassenger(container,player)) return false;
+        const ContainedItemsList *items=container->getContain()->getContainedItemsList();
+        if (items)
+            for (Object *passenger:*items)
+                if (operationSalvageCanPassengerAttack(container,passenger,enemy,player))
+                {
+                    passenger->releaseWeaponLock(LOCKED_TEMPORARILY);
+                    passenger->getAI()->aiAttackObject(enemy,NO_MAX_SHOTS_LIMIT,CMD_FROM_PLAYER);
+                }
+        return true;
+    }
+#endif
 
 	// Check enemy, as it is possible that he died this frame.
 	if (enemy)

@@ -3754,7 +3754,7 @@ void Player::processCreateTeamGameMessage(Int hotkeyNum, const GameMessage *msg)
 	for (UnsignedByte i = 0; i < numArgs; ++i) {
 		ObjectID objID = msg->getArgument(i)->objectID;
 		Object *obj = TheGameLogic->findObjectByID(objID);
-		if (obj != nullptr) {
+		if (obj != nullptr && (!operationSalvageActive() || operationSalvageCanSelect(obj,this))) {
 			// first, remove it from any other hotkey squads it is in.
 			removeObjectFromHotkeySquad(obj);
 			m_squads[hotkeyNum]->addObject(obj);
@@ -4050,6 +4050,18 @@ bool operationSalvageHasOwnPassenger(const Object *container, const Player *play
     for (const Object *passenger : *items)
         if (operationSalvageCanExitPassenger(container,passenger,player)) return true;
     return false;
+}
+
+// A passenger command must never grant the sender ownership of its container
+// or control of another player's occupants. Query the same rule on UI and logic.
+bool operationSalvageCanPassengerAttack(const Object *container, const Object *passenger,
+                                         const Object *target, const Player *player)
+{
+    return operationSalvageCanExitPassenger(container,passenger,player) &&
+        target && !target->isEffectivelyDead() && !target->isDestroyed() &&
+        passenger->getRelationship(target)==ENEMIES && passenger->getAI() &&
+        container->getContain()->isPassengerAllowedToFire(passenger->getID()) &&
+        TheActionManager->getCanAttackObject(passenger,target,CMD_FROM_PLAYER,ATTACK_NEW_TARGET)==ATTACKRESULT_POSSIBLE;
 }
 
 void Player::getCurrentSelectionAsAIGroup(AIGroup *group) {

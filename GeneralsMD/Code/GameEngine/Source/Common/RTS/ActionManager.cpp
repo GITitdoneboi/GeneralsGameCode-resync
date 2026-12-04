@@ -2144,6 +2144,12 @@ Bool ActionManager::canPlayerGarrison( const Player *player, const Object *targe
 		return true;
 	}
 
+	// Shared garrisons must be treated as enterable context targets, not
+	// read-only allied buildings. The actual infantry entry checks capacity.
+	if (player->getRelationship(target->getTeam()) == ALLIES &&
+		operationSalvagePassengerContainer(target,player))
+		return true;
+
 	if (player->getRelationship(target->getTeam()) == NEUTRAL)
 	{
 		// needs to be empty if its not already ours.

@@ -2158,6 +2158,18 @@ void AIGroup::groupFollowPath( const std::vector<Coord3D>* path, Object *ignoreO
 /**
  * Attack given object
  */
+// A driver's attack order must not overwrite an allied passenger's own
+// target. Ordinary units and non-Salvage games retain the stock forwarding.
+static bool salvageForwardPassengerAttack(const Object *container,const Object *passenger,
+                                           CommandSourceType cmdSource)
+{
+    if (cmdSource!=CMD_FROM_PLAYER || !operationSalvageOpeningEnabled()) return true;
+    const Player *commander=operationSalvageReservation(container);
+    if (!commander) commander=container->getControllingPlayer();
+    if (!operationSalvagePassengerContainer(container,commander)) return true;
+    return operationSalvageCanExitPassenger(container,passenger,commander);
+}
+
 /**
  * Attack given object
  */
@@ -2206,6 +2218,7 @@ void AIGroup::groupAttackObjectPrivate( Bool forced, Object *victim, Int maxShot
 				for( ContainedItemsList::const_iterator it = items->begin(); it != items->end(); ++it )
 				{
 					Object* garrisonedMember = *it;
+					if (!salvageForwardPassengerAttack(theUnit,garrisonedMember,cmdSource)) continue;
 					CanAttackResult result = garrisonedMember->getAbleToAttackSpecificObject( forced ? ATTACK_NEW_TARGET_FORCED : ATTACK_NEW_TARGET, victim, cmdSource );
 					if( result == ATTACKRESULT_POSSIBLE || result == ATTACKRESULT_POSSIBLE_AFTER_MOVING )
 					{
@@ -2294,6 +2307,7 @@ void AIGroup::groupAttackPosition( const Coord3D *pos, Int maxShotsToFire, Comma
 				for( ContainedItemsList::const_iterator it = items->begin(); it != items->end(); ++it )
 				{
 					Object* garrisonedMember = *it;
+					if (!salvageForwardPassengerAttack(*i,garrisonedMember,cmdSource)) continue;
 					CanAttackResult result = garrisonedMember->getAbleToUseWeaponAgainstTarget( ATTACK_NEW_TARGET, nullptr, &attackPos, cmdSource ) ;
 					if( result == ATTACKRESULT_POSSIBLE || result == ATTACKRESULT_POSSIBLE_AFTER_MOVING )
 					{

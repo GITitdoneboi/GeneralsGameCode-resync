@@ -305,6 +305,21 @@ static bool canSelectionCaptureSalvageTarget(const Object *target)
 }
 #endif
 
+// A rider may select an occupied allied carrier without acquiring the
+// driving reservation. This is an attack-only selection, not a group of units.
+static Object *salvagePassengerOnlySelection()
+{
+#if RTS_ZEROHOUR
+    if (TheInGameUI->getSelectCount()!=1) return nullptr;
+    Drawable *draw=TheInGameUI->getFirstSelectedDrawable();
+    Object *container=draw?draw->getObject():nullptr;
+    if (container && !container->isLocallyCommandable() &&
+        operationSalvageHasOwnPassenger(container,ThePlayerList->getLocalPlayer()))
+        return container;
+#endif
+    return nullptr;
+}
+
 static Bool canSelectionSalvage( const Object *targetObj)
 {
 	if (!targetObj) {
@@ -1502,6 +1517,7 @@ GameMessage::Type CommandTranslator::evaluateForceAttack( Drawable *draw, const 
 	// given target, and if we can, to issue the appropriate command.
 
 	GameMessage::Type retVal = GameMessage::MSG_INVALID;
+    if (salvagePassengerOnlySelection()) return retVal;
 	if( !draw && !pos )
 	{
 		return retVal;
@@ -2432,6 +2448,35 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 		return msgType;
 	}
 
+#if RTS_ZEROHOUR
+    if (Object *container=salvagePassengerOnlySelection())
+    {
+        if (command || !obj || TheInGameUI->isInWaypointMode() ||
+            TheInGameUI->isInForceAttackMode() || TheInGameUI->isInForceMoveToMode())
+            return GameMessage::MSG_INVALID;
+        const Player *local=ThePlayerList->getLocalPlayer();
+        const ContainedItemsList *items=container->getContain()->getContainedItemsList();
+        if (items)
+            for (const Object *passenger:*items)
+                if (operationSalvageCanPassengerAttack(container,passenger,obj,local))
+                {
+                    if (type==DO_HINT)
+                    {
+                        GameMessage *hint=TheMessageStream->appendMessage(GameMessage::MSG_DO_ATTACK_OBJECT_HINT);
+                        hint->appendObjectIDArgument(obj->getID());
+                        return GameMessage::MSG_DO_ATTACK_OBJECT_HINT;
+                    }
+                    if (type==DO_COMMAND)
+                    {
+                        GameMessage *attack=TheMessageStream->appendMessage(GameMessage::MSG_DO_ATTACK_OBJECT);
+                        attack->appendObjectIDArgument(obj->getID());
+                        attack->appendObjectIDArgument(container->getID());
+                    }
+                    return GameMessage::MSG_DO_ATTACK_OBJECT;
+                }
+        return GameMessage::MSG_INVALID;
+    }
+#endif
 	const Bool canPerformActions = TheInGameUI->areSelectedObjectsControllable() ||
 		( command && command->getCommandType() == GUI_COMMAND_SPECIAL_POWER_FROM_SHORTCUT );
 
@@ -4072,7 +4117,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 
 				const CommandButton *command = TheInGameUI->getGUICommand();
 				Bool isPoint = (msg->getArgument(0)->pixelRegion.height() == 0 && msg->getArgument(0)->pixelRegion.width() == 0);
-				Bool controllable = TheInGameUI->areSelectedObjectsControllable() ||
+				Bool controllable = TheInGameUI->areSelectedObjectsControllable() || salvagePassengerOnlySelection()!=nullptr ||
 														(command && command->getCommandType() == GUI_COMMAND_SPECIAL_POWER_FROM_SHORTCUT);
 				if (isPoint && controllable)
 				{
@@ -4153,7 +4198,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 				break;
 
 			Bool isPoint = (msg->getArgument(0)->pixelRegion.height() == 0 && msg->getArgument(0)->pixelRegion.width() == 0);
-			Bool controllable = TheInGameUI->areSelectedObjectsControllable() ||
+			Bool controllable = TheInGameUI->areSelectedObjectsControllable() || salvagePassengerOnlySelection()!=nullptr ||
 													(command && command->getCommandType() == GUI_COMMAND_SPECIAL_POWER_FROM_SHORTCUT);
 			if (isPoint && controllable)
 			{

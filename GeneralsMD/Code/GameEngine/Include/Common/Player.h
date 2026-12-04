@@ -842,6 +842,8 @@ bool operationSalvageCanIssue(const Object *obj, const Player *player);
 bool operationSalvagePassengerContainer(const Object *container, const Player *player);
 bool operationSalvageCanExitPassenger(const Object *container, const Object *passenger, const Player *player);
 bool operationSalvageHasOwnPassenger(const Object *container, const Player *player);
+bool operationSalvageCanPassengerAttack(const Object *container, const Object *passenger,
+                                         const Object *target, const Player *player);
 bool operationSalvageParticipant(const Player *player);
 bool operationSalvageIsTreasury(const Money *wallet);
 bool operationSalvageOpeningEnabled();

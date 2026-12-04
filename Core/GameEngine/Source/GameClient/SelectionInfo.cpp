@@ -107,7 +107,11 @@ extern Bool contextCommandForNewSelection(const DrawableList *currentlySelectedD
 			continue;
 		}
 
-		if (obj->isLocallyControlled()) {
+		if (obj->isLocallyCommandable()
+#if RTS_ZEROHOUR
+			|| operationSalvageHasOwnPassenger(obj,localPlayer)
+#endif
+			) {
 			++outSelectionInfo->currentCountMine;
 			if (obj->isKindOf(KINDOF_INFANTRY)) {
 				++outSelectionInfo->currentCountMineInfantry;
@@ -148,7 +152,7 @@ extern Bool contextCommandForNewSelection(const DrawableList *currentlySelectedD
 			++outSelectionInfo->newCountCrates;
 		}
 
-		if (obj->isLocallyControlled()) {
+		if (obj->isLocallyCommandable()) {
 			++outSelectionInfo->newCountMine;
 			newMine = *it;
 			if (obj->isKindOf(KINDOF_STRUCTURE)) {
@@ -387,7 +391,7 @@ Bool addDrawableToList( Drawable *draw, void *userData )
 	{
 		const Object *obj = draw->getObject();
 		if (obj)
-			if (!obj->isLocallyControlled())
+			if (!obj->isLocallyCommandable())
 				if (obj->getContain() && draw->getObject()->getContain()->getContainCount() > 0)
 					return FALSE;
 	}
