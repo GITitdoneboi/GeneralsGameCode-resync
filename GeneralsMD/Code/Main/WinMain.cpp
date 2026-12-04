@@ -58,6 +58,13 @@
 #include "GameLogic/GameLogic.h"  ///< @todo for demo, remove
 #include "GameClient/Mouse.h"
 #include "GameClient/IMEManager.h"
+#include "GameClient/Display.h"
+#include "GameClient/HeaderTemplate.h"
+#include "GameClient/Shell.h"
+#include "GameClient/GUICallbacks.h"
+#include "GameClient/ControlBar.h"
+#include "GameClient/Keyboard.h"
+#include "Common/OptionPreferences.h"
 #include "Win32Device/GameClient/Win32Mouse.h"
 #include "Win32Device/Common/Win32GameEngine.h"
 #include "Common/version.h"
@@ -291,12 +298,111 @@ static const char *messageToString(unsigned int message)
 // WndProc ====================================================================
 /** Window Procedure */
 //=============================================================================
+// Alt+Enter is a local presentation change. Keep the graphics device windowed
+// in both modes and use the normal resolution-change path for rendering/input.
+static void toggleSalvageFullscreen(HWND hwnd)
+{
+    if(gInitializing || !TheDisplay || !TheWritableGlobalData || !TheInGameUI ||
+        !TheShell || !TheMouse || !TheDisplay->getWindowed() ||
+        !GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0))
+        return;
+
+    static bool switching=false;
+    if(switching)return;
+    switching=true;
+    const LONG_PTR oldStyle=GetWindowLongPtr(hwnd,GWL_STYLE);
+    const bool wasFullscreen=(oldStyle & WS_CAPTION)==0;
+    const int oldWidth=TheDisplay->getWidth(), oldHeight=TheDisplay->getHeight();
+    RECT oldRect;
+    GetWindowRect(hwnd,&oldRect);
+    MONITORINFO mi={sizeof(mi)};
+    if(!GetMonitorInfo(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mi))
+    {switching=false;return;}
+
+    OptionPreferences options;
+    int width=mi.rcMonitor.right-mi.rcMonitor.left;
+    int height=mi.rcMonitor.bottom-mi.rcMonitor.top;
+    if(wasFullscreen)
+    {
+        const int maxWidth=MAX(640,mi.rcWork.right-mi.rcWork.left-60);
+        const int maxHeight=MAX(480,mi.rcWork.bottom-mi.rcWork.top-100);
+        width=MIN(1600,maxWidth);
+        height=MIN(900,maxHeight);
+        const AsciiString saved=options["SalvageWindowedResolution"];
+        int w=0,h=0;
+        if(sscanf(saved.str(),"%d %d",&w,&h)==2)
+        {width=MAX(640,MIN(w,maxWidth));height=MAX(480,MIN(h,maxHeight));}
+    }
+    const LONG_PTR newStyle=wasFullscreen
+        ? WS_POPUP|WS_VISIBLE|WS_MINIMIZEBOX|WS_SYSMENU|WS_DLGFRAME|WS_CAPTION
+        : WS_POPUP|WS_VISIBLE;
+    SetWindowLongPtr(hwnd,GWL_STYLE,newStyle);
+    SetWindowPos(hwnd,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+
+    if(!TheDisplay->setDisplayMode(width,height,TheDisplay->getBitDepth(),TRUE))
+    {
+        SetWindowLongPtr(hwnd,GWL_STYLE,oldStyle);
+        SetWindowPos(hwnd,nullptr,oldRect.left,oldRect.top,oldRect.right-oldRect.left,
+            oldRect.bottom-oldRect.top,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        switching=false;
+        return;
+    }
+    // Borderless is exactly the current monitor, not its taskbar work area.
+    if(!wasFullscreen)
+        SetWindowPos(hwnd,HWND_TOP,mi.rcMonitor.left,mi.rcMonitor.top,width,height,SWP_NOACTIVATE|SWP_FRAMECHANGED);
+    else
+    {
+        RECT rect={0,0,width,height};
+        AdjustWindowRect(&rect,(DWORD)newStyle,FALSE);
+        const int w=rect.right-rect.left,h=rect.bottom-rect.top;
+        SetWindowPos(hwnd,HWND_TOP,(mi.rcWork.left+mi.rcWork.right-w)/2,
+            (mi.rcWork.top+mi.rcWork.bottom-h)/2,w,h,SWP_NOACTIVATE|SWP_FRAMECHANGED);
+    }
+
+    _putenv_s("GENERALS_SALVAGE_BORDERLESS",wasFullscreen?"":"1");
+    SetEnvironmentVariableA("GENERALS_SALVAGE_BORDERLESS",wasFullscreen?nullptr:"1");
+    TheWritableGlobalData->m_xResolution=width;
+    TheWritableGlobalData->m_yResolution=height;
+    if(TheHeaderTemplateManager)TheHeaderTemplateManager->onResolutionChanged();
+    TheMouse->onResolutionChanged();
+
+    AsciiString value;
+    value.format("%d %d",width,height);
+    options["Resolution"]=value;
+    options["SalvageDisplayMode"]=wasFullscreen?"Windowed":"Fullscreen";
+    value.format("%d %d",wasFullscreen?width:oldWidth,wasFullscreen?height:oldHeight);
+    options["SalvageWindowedResolution"]=value;
+    options.write();
+
+    const bool activeMatch=TheGameLogic && TheGameLogic->isInGame() && !TheGameLogic->isInShellGame();
+    if(!activeMatch)TheShell->recreateWindowLayouts();
+    TheInGameUI->recreateControlBar();
+    if(activeMatch)
+    {
+        if(TheControlBar && ThePlayerList)TheControlBar->setControlBarSchemeByPlayer(ThePlayerList->getLocalPlayer());
+        ShowControlBar(TRUE);
+    }
+    TheInGameUI->refreshCustomUiResources();
+    if(TheKeyboard)TheKeyboard->resetKeys();
+    TheMouse->refreshCursorCapture();
+    switching=false;
+}
+
 LRESULT CALLBACK WndProc( HWND hWnd, UINT message,
 													WPARAM wParam, LPARAM lParam )
 {
 
 	try
 	{
+        // Consume the system key before the IME or the Windows system menu.
+        if(wParam==VK_RETURN && (message==WM_SYSKEYDOWN || message==WM_SYSKEYUP) &&
+            GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0))
+        {
+            if(message==WM_SYSKEYDOWN && (lParam&(1L<<29)) && !(lParam&(1L<<30)))
+                toggleSalvageFullscreen(hWnd);
+            return 0;
+        }
+
 		// First let the IME manager do it's stuff.
 		if ( TheIMEManager )
 		{

@@ -2059,6 +2059,12 @@ void InGameUI::update()
 	static NameKeyType powerWindowKey = TheNameKeyGenerator->nameToKey( "ControlBar.wnd:PowerWindow" );
 
 	GameWindow *moneyWin = TheWindowManager->winGetWindowFromId( nullptr, moneyWindowKey );
+    static GameWindow *lastMoneyWindow=nullptr;
+    if(moneyWin!=lastMoneyWindow)
+    {
+        lastMoneyWindow=moneyWin;
+        lastMoney=lastIncome=~0u;
+    }
 	GameWindow *powerWin = TheWindowManager->winGetWindowFromId( nullptr, powerWindowKey );
 //	if( moneyWin == nullptr )
 //	{
@@ -6098,16 +6104,20 @@ void InGameUI::resetIdleWorker()
 
 void InGameUI::recreateControlBar()
 {
-	GameWindow *win = TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey("ControlBar.wnd"));
-	deleteInstance(win);
+    // Destroy the actual parent and children through the window manager, not
+    // the script filename. The old ControlBar still owns data in its windows.
+    GameWindow *win=TheWindowManager->winGetWindowFromId(nullptr,
+        TheNameKeyGenerator->nameToKey("ControlBar.wnd:ControlBarParent"));
+    if(TheControlBar)HideControlBar(TRUE);
+    delete TheControlBar;
+    TheControlBar=nullptr;
+    if(win)TheWindowManager->winDestroy(win);
 
-	m_idleWorkerWin = nullptr;
-
-	createControlBar();
-
-	delete TheControlBar;
-	TheControlBar = NEW ControlBar;
-	TheControlBar->init();
+    m_idleWorkerWin=nullptr;
+    createControlBar();
+    TheControlBar=NEW ControlBar;
+    TheControlBar->init();
+    HideControlBar(TRUE);
 }
 
 void InGameUI::refreshCustomUiResources()
