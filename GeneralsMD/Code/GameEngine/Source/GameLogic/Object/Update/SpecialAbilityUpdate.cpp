@@ -181,6 +181,38 @@ Options:
   7 -- FINISH: Stop the special ability
 
 -------------------------------------------------------------------------------------------------*/
+// The infantry recruitment path reuses the native capture power and its
+// serialized target/preparation state, but never uses the laptop or laser.
+static bool salvageInfantryRecruitment(const Object *lotus,
+    const SpecialAbilityUpdateModuleData *data, const Object *target)
+{
+    return target && operationSalvageOpeningEnabled() &&
+        operationSalvageParticipant(lotus->getControllingPlayer()) &&
+        lotus->getName().startsWithNoCase("salvage_hero_lotus") &&
+        data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING &&
+        target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO);
+}
+
+static void salvageSuppressHackedVehicle(Object *lotus,
+    const SpecialAbilityUpdateModuleData *data, Object *target)
+{
+    if(!target || !operationSalvageOpeningEnabled() ||
+       !operationSalvageParticipant(lotus->getControllingPlayer()) ||
+       !lotus->getName().startsWithNoCase("salvage_hero_lotus") ||
+       data->m_specialPowerTemplate->getSpecialPowerType()!=SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK ||
+       lotus->getRelationship(target)!=ENEMIES || !target->isKindOf(KINDOF_VEHICLE) ||
+       target->isKindOf(KINDOF_AIRCRAFT) || target->isEffectivelyDead() ||
+       target->isDestroyed() || target->isContained() ||
+       target->isDisabledByType(DISABLED_UNMANNED))return;
+
+    // Renew only a two-frame native disable while actually hacking.
+    // Cancellation/death needs no manual clear, and a pre-existing
+    // longer disable is never shortened.
+    const UnsignedInt deadline=TheGameLogic->getFrame()+2;
+    if(target->getDisabledUntil(DISABLED_HACKED)<deadline)
+        target->setDisabledUntil(DISABLED_HACKED,deadline);
+}
+
 UpdateSleepTime SpecialAbilityUpdate::update()
 {
 
@@ -242,9 +274,8 @@ UpdateSleepTime SpecialAbilityUpdate::update()
   }
 
 
-    // First convince the infantryman; when the preparation reaches its last
-    // frame, he runs to Lotus. The existing active ability, target ID and
-    // remaining preparation frame are serialized, including during transit.
+    // Recruitment uses a single preparation frame, held until the soldier
+    // runs to Lotus. Keep the serialized target and phase authoritative.
     Object *salvageRecruit=nullptr;
     if(operationSalvageOpeningEnabled() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
        getObject()->getName().startsWithNoCase("salvage_hero_lotus") &&
@@ -254,8 +285,7 @@ UpdateSleepTime SpecialAbilityUpdate::update()
         if(target && target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO))
         {
             if(target->isEffectivelyDead() || target->isDestroyed() || target->isContained() ||
-               // isMobile() is false during our own short paralysis. Do not
-               // cancel a valid recruit just because we pacified it.
+               // A temporarily disabled soldier is still a valid recruit.
                !target->getAI() || target->isKindOf(KINDOF_IMMOBILE) || getObject()->getRelationship(target)!=ENEMIES)
             {
                 ai->aiIdle(CMD_FROM_AI);
@@ -265,13 +295,8 @@ UpdateSleepTime SpecialAbilityUpdate::update()
             if(isWithinStartAbilityRange())
             {
                 salvageRecruit=target;
-                if(m_prepFrames!=1)
-                {
-                    if(!target->getAI()->isIdle())target->getAI()->aiIdle(CMD_FROM_SCRIPT);
-                    const UnsignedInt deadline=TheGameLogic->getFrame()+2;
-                    if(target->getDisabledUntil(DISABLED_PARALYZED)<deadline)
-                        target->setDisabledUntil(DISABLED_PARALYZED,deadline);
-                }
+                if(m_prepFrames!=1 && !target->getAI()->isIdle())
+                    target->getAI()->aiIdle(CMD_FROM_SCRIPT);
             }
         }
     }
@@ -387,6 +412,10 @@ UpdateSleepTime SpecialAbilityUpdate::update()
     if( isPersistentAbility() && getDoesPersistenceRequireRecharge() )//unless I intend to persist in this ability's effect, whereupon I must verify that power is recharged
       SPMReady = ( spm->isReady() && spm->getReadyFrame() < TheGameLogic->getFrame() );
 
+    if(m_withinStartAbilityRange &&
+       data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK)
+        salvageSuppressHackedVehicle(getObject(),data,TheGameLogic->findObjectByID(m_targetID));
+
     if(salvageRecruit && m_prepFrames==1)
     {
         // Hold the native completion frame until the recruit physically
@@ -395,9 +424,6 @@ UpdateSleepTime SpecialAbilityUpdate::update()
         if(dist>10.0f*10.0f)
         {
             SPMReady=FALSE;
-            const UnsignedInt expiry=salvageRecruit->getDisabledUntil(DISABLED_PARALYZED);
-            if(expiry && expiry<=TheGameLogic->getFrame()+2)
-                salvageRecruit->clearDisabled(DISABLED_PARALYZED);
             AIUpdateInterface *recruitAI=salvageRecruit->getAI();
             if(!salvageRecruit->isDisabled() &&
                (recruitAI->getCurrentStateID()!=AI_MOVE_TO || recruitAI->getGoalObject()!=getObject()))
@@ -582,6 +608,7 @@ Bool SpecialAbilityUpdate::initiateIntentToDoSpecialPower( const SpecialPowerTem
   m_noTargetCommand = !targetObj && !targetPos;
 
   if( data->m_unpackTime == 0 || (m_noTargetCommand && data->m_skipPackingWithNoTarget) ||
+      salvageInfantryRecruitment(getObject(),data,targetObj) ||
       (operationSalvageOpeningEnabled() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
       (data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK ||
        ((getObject()->getName().startsWithNoCase("salvage_hero_kell") || getObject()->getName().startsWithNoCase("salvage_hero_burton")) &&
@@ -823,7 +850,8 @@ Bool SpecialAbilityUpdate::needToPack() const
     {
       return false;
     }
-    if( data->m_packTime && !salvageInstantCharge(getObject(),data) && !salvageQuickLotus(getObject(),data) )
+    if( data->m_packTime && !salvageInstantCharge(getObject(),data) && !salvageQuickLotus(getObject(),data) &&
+        !salvageInfantryRecruitment(getObject(),data,TheGameLogic->findObjectByID(m_targetID)) )
     {
       return true;
     }
@@ -1106,14 +1134,13 @@ void SpecialAbilityUpdate::startPreparation()
   m_prepFrames = data->m_preparationFrames;
   if(salvageInstantCharge(getObject(),data)) m_prepFrames=0;
   else if(salvageQuickLotus(getObject(),data)) m_prepFrames=3*LOGICFRAMES_PER_SECOND/2;
-  if(operationSalvageOpeningEnabled() && getObject()->getName().startsWithNoCase("salvage_hero_lotus") &&
-     spTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
-  {
-      const Object *target=TheGameLogic->findObjectByID(m_targetID);
-      if(target && target->isKindOf(KINDOF_INFANTRY) && m_prepFrames<2)m_prepFrames=2;
-  }
+  Object *salvageTarget=TheGameLogic->findObjectByID(m_targetID);
+  const bool recruiting=salvageInfantryRecruitment(getObject(),data,salvageTarget);
+  if(recruiting)m_prepFrames=1;
+  salvageSuppressHackedVehicle(getObject(),data,salvageTarget);
 
-  switch( spTemplate->getSpecialPowerType() )
+  // Skip the hacking laser, typing animation and building-stolen warning.
+  if(!recruiting) switch( spTemplate->getSpecialPowerType() )
   {
     case SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES:
     {
@@ -1216,9 +1243,12 @@ void SpecialAbilityUpdate::startPreparation()
   }
   getObject()->setStatus( MAKE_OBJECT_STATUS_MASK( OBJECT_STATUS_IS_USING_ABILITY ) );
 
-  m_prepSoundLoop = data->m_prepSoundLoop;
-  m_prepSoundLoop.setObjectID( getObject()->getID() );
-  m_prepSoundLoop.setPlayingHandle( TheAudio->addAudioEvent( &m_prepSoundLoop ) );
+  if(!recruiting)
+  {
+    m_prepSoundLoop = data->m_prepSoundLoop;
+    m_prepSoundLoop.setObjectID( getObject()->getID() );
+    m_prepSoundLoop.setPlayingHandle( TheAudio->addAudioEvent( &m_prepSoundLoop ) );
+  }
 
 }
 
@@ -1336,7 +1366,7 @@ Bool SpecialAbilityUpdate::continuePreparation()
         return false;
       }
 
-      if (data->m_doCaptureFX && !(m_prepFrames==1 && operationSalvageRecruiter(target)==getObject()))
+      if (data->m_doCaptureFX && !salvageInfantryRecruitment(getObject(),data,target))
       {
         Drawable *targetDraw = target->getDrawable();
 
@@ -1409,9 +1439,12 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
     }
   }
 
-  AudioEventRTS sound = data->m_triggerSound;
-  sound.setObjectID( object->getID() );
-  TheAudio->addAudioEvent( &sound );
+  if(!salvageInfantryRecruitment(object,data,TheGameLogic->findObjectByID(m_targetID)))
+  {
+    AudioEventRTS sound = data->m_triggerSound;
+    sound.setObjectID( object->getID() );
+    TheAudio->addAudioEvent( &sound );
+  }
 
 
   Bool okToLoseStealth = TRUE;
@@ -2047,7 +2080,8 @@ Bool SpecialAbilityUpdate::needToFace() const
 
 	const SpecialAbilityUpdateModuleData* data = getSpecialAbilityUpdateModuleData();
 
-  if ( !data->m_needToFaceTarget )
+  if ( !data->m_needToFaceTarget ||
+       salvageInfantryRecruitment(getObject(),data,TheGameLogic->findObjectByID(m_targetID)) )
     return false;
 
 	//Return true if we haven't initiated facing or if we haven't completed it.
