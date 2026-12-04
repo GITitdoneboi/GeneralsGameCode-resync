@@ -4887,6 +4887,9 @@ static void operationSalvageHackedDriverTick()
         if(std::sscanf(driver->getName().str(),"salvage_hack_driver_%u_%u_%u_%u",
                        &vehicleID,&lotusID,&ownerIndex,&returnAt)!=4)
             continue;
+        // A temporarily neutral recruit may still return to his seat if
+        // recruitment is cancelled. Preserve the original driver metadata.
+        if(operationSalvageRecruiter(driver))continue;
         Player *owner=driver->getControllingPlayer();
         // Recruited/captured drivers are real friendly infantry, not returning crew.
         if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER ||

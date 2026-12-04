@@ -286,7 +286,9 @@ UpdateSleepTime SpecialAbilityUpdate::update()
         {
             if(target->isEffectivelyDead() || target->isDestroyed() || target->isContained() ||
                // A temporarily disabled soldier is still a valid recruit.
-               !target->getAI() || target->isKindOf(KINDOF_IMMOBILE) || getObject()->getRelationship(target)!=ENEMIES)
+               !target->getAI() || target->isKindOf(KINDOF_IMMOBILE) ||
+               (getObject()->getRelationship(target)!=ENEMIES &&
+                !(m_prepFrames==1 && target->getControllingPlayer()==ThePlayerList->getNeutralPlayer())))
             {
                 ai->aiIdle(CMD_FROM_AI);
                 onExit(FALSE);
@@ -418,6 +420,13 @@ UpdateSleepTime SpecialAbilityUpdate::update()
 
     if(salvageRecruit && m_prepFrames==1)
     {
+        // The unit is actually neutral while travelling, not merely tinted.
+        // Also supports restoring a recruitment saved before this rule.
+        if(salvageRecruit->getControllingPlayer()!=ThePlayerList->getNeutralPlayer())
+        {
+            salvageRecruit->setTemporaryTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
+            salvageRecruit->getAI()->aiIdle(CMD_FROM_SCRIPT);
+        }
         // Hold the native completion frame until the recruit physically
         // reaches Lotus. Never teleport or transfer the team at long range.
         const Real dist=ThePartitionManager->getDistanceSquared(getObject(),salvageRecruit,FROM_BOUNDINGSPHERE_2D);
@@ -437,6 +446,15 @@ UpdateSleepTime SpecialAbilityUpdate::update()
     {
       //STEP 4 -- TRIGGER (with preparation)
       triggerAbilityEffect();
+      // If the transfer failed (for example a booby trap interrupted it),
+      // do not strand a living recruit on the neutral team.
+      if(salvageRecruit)
+      {
+          Object *recruit=TheGameLogic->findObjectByID(m_targetID);
+          if(recruit && !recruit->isDestroyed() && !recruit->isEffectivelyDead() &&
+             recruit->getControllingPlayer()==ThePlayerList->getNeutralPlayer())
+              recruit->restoreOriginalTeam();
+      }
       if( isPersistentAbility() )
       {
         //VARIATION -- PERSISTENCE (repeats preparation)
@@ -570,6 +588,11 @@ Bool SpecialAbilityUpdate::initiateIntentToDoSpecialPower( const SpecialPowerTem
     return FALSE;
   }
 
+  // Replacing a current recruitment must release its neutral recruit first.
+  if(m_active && m_prepFrames==1 &&
+     salvageInfantryRecruitment(getObject(),data,TheGameLogic->findObjectByID(m_targetID)))
+      onExit(FALSE);
+
   //Clear target values
   m_targetID = INVALID_ID;
   m_targetPos.zero();
@@ -696,17 +719,21 @@ const Object *operationSalvageRecruiter(const Object *recruit)
 {
     if(!recruit || !operationSalvageOpeningEnabled() ||
        !recruit->isKindOf(KINDOF_INFANTRY) || recruit->isKindOf(KINDOF_HERO) ||
-       recruit->isEffectivelyDead() || recruit->isDestroyed() || recruit->isContained())
+       recruit->isEffectivelyDead() || recruit->isDestroyed() || recruit->isContained() ||
+       recruit->getControllingPlayer()!=ThePlayerList->getNeutralPlayer())
         return nullptr;
-    const AIUpdateInterface *ai=recruit->getAI();
-    if(!ai || ai->getCurrentStateID()!=AI_MOVE_TO)return nullptr;
-    const Object *lotus=const_cast<AIUpdateInterface *>(ai)->getGoalObject(); // legacy read-only getter is non-const
-    if(!lotus || !lotus->getName().startsWithNoCase("salvage_hero_lotus") ||
-       lotus->isEffectivelyDead() || lotus->isDestroyed() || lotus->isContained() ||
-       !operationSalvageParticipant(lotus->getControllingPlayer()) || lotus->getRelationship(recruit)!=ENEMIES)
-        return nullptr;
-    const SpecialAbilityUpdate *capture=lotus->findSpecialAbilityUpdate(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
-    return capture && capture->isSalvageRecruitTransit(recruit->getID()) ? lotus : nullptr;
+    // Only neutral infantry can be recruits. Find the active serialized
+    // Lotus ability even if pathfinding briefly clears the soldier's goal.
+    for(const Object *lotus=TheGameLogic->getFirstObject();lotus;lotus=lotus->getNextObject())
+    {
+        if(!lotus->isKindOf(KINDOF_HERO) || !lotus->getName().startsWithNoCase("salvage_hero_lotus") ||
+           lotus->isEffectivelyDead() || lotus->isDestroyed() || lotus->isContained() ||
+           !operationSalvageParticipant(lotus->getControllingPlayer()))
+            continue;
+        const SpecialAbilityUpdate *capture=lotus->findSpecialAbilityUpdate(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+        if(capture && capture->isSalvageRecruitTransit(recruit->getID()))return lotus;
+    }
+    return nullptr;
 }
 
 void SpecialAbilityUpdate::interruptSalvageCapture()
@@ -724,8 +751,14 @@ void SpecialAbilityUpdate::onExit( Bool cleanup )
      getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING && m_prepFrames==1)
   {
       Object *recruit=TheGameLogic->findObjectByID(m_targetID);
-      if(recruit && recruit->getAI() && recruit->getAI()->getCurrentStateID()==AI_MOVE_TO && recruit->getAI()->getGoalObject()==getObject())
-          recruit->getAI()->aiIdle(CMD_FROM_SCRIPT);
+      if(recruit && salvageInfantryRecruitment(getObject(),data,recruit) &&
+         !recruit->isEffectivelyDead() && !recruit->isDestroyed() &&
+         recruit->getControllingPlayer()==ThePlayerList->getNeutralPlayer())
+      {
+          // setTemporaryTeam preserves the original team name in native xfer.
+          recruit->restoreOriginalTeam();
+          if(recruit->getAI())recruit->getAI()->aiIdle(CMD_FROM_SCRIPT);
+      }
   }
 
   getObject()->clearModelConditionFlags(
@@ -1136,7 +1169,18 @@ void SpecialAbilityUpdate::startPreparation()
   else if(salvageQuickLotus(getObject(),data)) m_prepFrames=3*LOGICFRAMES_PER_SECOND/2;
   Object *salvageTarget=TheGameLogic->findObjectByID(m_targetID);
   const bool recruiting=salvageInfantryRecruitment(getObject(),data,salvageTarget);
-  if(recruiting)m_prepFrames=1;
+  if(recruiting)
+  {
+      m_prepFrames=1;
+      // Switch only after approaching into recruitment range. Native team
+      // transfer keeps the previous team in the object's serialized state.
+      if(getObject()->getRelationship(salvageTarget)==ENEMIES)
+      {
+          salvageTarget->setTemporaryTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
+          if(AIUpdateInterface *recruitAI=salvageTarget->getAI())
+              recruitAI->aiMoveToObject(getObject(),CMD_FROM_SCRIPT);
+      }
+  }
   salvageSuppressHackedVehicle(getObject(),data,salvageTarget);
 
   // Skip the hacking laser, typing animation and building-stolen warning.
@@ -1653,7 +1697,7 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
             !object->getName().startsWithNoCase("salvage_hero_lotus") ||
             !target->isKindOf(KINDOF_INFANTRY) || target->isKindOf(KINDOF_HERO) ||
             target->isContained() || target->isDestroyed() || target->isEffectivelyDead() ||
-            object->getRelationship(target) != ENEMIES)
+            target->getControllingPlayer()!=ThePlayerList->getNeutralPlayer())
           return;
         if (target->getAI()) target->getAI()->aiIdle(CMD_FROM_SCRIPT);
       }
