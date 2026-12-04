@@ -5269,6 +5269,26 @@ static void operationSalvageHealingTick()
 				}
 			}
 		}
+		// Lotus regenerates when genuinely concealed, including while moving.
+		// Detection or incapacitation immediately prevents the next heal.
+		if (hero->getName().compareNoCase("salvage_hero_lotus")==0 &&
+			hero->isKindOf(KINDOF_HERO) && operationSalvageParticipant(hero->getControllingPlayer()) &&
+			hero->getControllingPlayer()->isPlayerActive() && !hero->isDestroyed() &&
+			!hero->isEffectivelyDead() && !hero->isContained() && !hero->isDisabled() &&
+			hero->testStatus(OBJECT_STATUS_STEALTHED) && !hero->testStatus(OBJECT_STATUS_DETECTED))
+		{
+			const BodyModuleInterface *body=hero->getBodyModule();
+			if(body && body->getHealth()>0.0f)
+			{
+				const Real missing=body->getMaxHealth()-body->getHealth();
+				const Real amount=body->getMaxHealth()*0.05f;
+				if(missing>0.0f)
+				{
+					hero->attemptHealing(amount<missing ? amount : missing,hero);
+					continue; // Do not stack the passive rate with a nearby bandage.
+				}
+			}
+		}
 		if (!operationSalvageCanBandage(hero, frame))
 			continue;
 		const BodyModuleInterface *body = hero->getBodyModule();
