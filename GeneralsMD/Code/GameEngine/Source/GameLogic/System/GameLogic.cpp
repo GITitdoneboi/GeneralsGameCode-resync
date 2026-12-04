@@ -45,6 +45,7 @@
 #include "Common/MapObject.h"
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include "Common/MultiplayerSettings.h"
 #include "Common/OSDisplay.h"
 #include "Common/PerfTimer.h"
@@ -714,9 +715,46 @@ struct SalvageEconomyJob
 static SalvageEconomyJob salvageEconomyJob={};
 static Int salvageEconomyReserve=0;
 
+// Movement recovery belongs to the authoritative simulation, not a local timer.
+// A detour temporarily owns the unit's orders; its normal role resumes after it.
+struct SalvageTravelState
+{
+    Coord3D lastPos,bestPos,detour;
+    UnsignedInt lastProgress,detourUntil;
+    Int attempts;
+};
+static std::map<ObjectID,SalvageTravelState> salvageTravelStates;
+static bool salvageRecoveryActive(const Object *unit)
+{
+    const auto it=salvageTravelStates.find(unit->getID());
+    return it!=salvageTravelStates.end() && it->second.detourUntil!=0;
+}
+static Int salvageRecoveryAttempts(const Object *unit)
+{
+    const auto it=salvageTravelStates.find(unit->getID());
+    return it==salvageTravelStates.end()?0:it->second.attempts;
+}
+static void salvageClearRecovery(const Object *unit)
+{
+    if(unit)salvageTravelStates.erase(unit->getID());
+}
+static void salvageTravelTrace(const Object *unit,const char *action,const Coord3D &goal,Int attempt)
+{
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-stuck-trace.tsv");
+    if(FILE *out=fopen(path.str(),"a"))
+    {
+        fseek(out,0,SEEK_END);
+        if(!ftell(out))fprintf(out,"frame\taction\tid\ttype\tx\ty\tgoal_x\tgoal_y\tattempt\n");
+        fprintf(out,"%u\t%s\t%u\t%s\t%.1f\t%.1f\t%.1f\t%.1f\t%d\n",
+            TheGameLogic->getFrame(),action,(unsigned)unit->getID(),unit->getTemplate()->getName().str(),
+            (double)unit->getPosition()->x,(double)unit->getPosition()->y,(double)goal.x,(double)goal.y,attempt);
+        fclose(out);
+    }
+}
+
 // A patrol's route, direction and stall timer influence the simulation.
 // Carry all of them (and generated AI construction sites) in the authority snapshot.
-static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true)
+static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
     if(rebuildTimers)
@@ -806,10 +844,130 @@ static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool e
             salvageEconomyReserve<0)throw SC_INVALID_DATA;
     }
     else if(load){salvageEconomyJob={};salvageEconomyReserve=0;}
+    if(travelState)
+    {
+        count=(UnsignedInt)salvageTravelStates.size();
+        xfer->xferUnsignedInt(&count);if(count>100000)throw SC_INVALID_DATA;
+        auto transfer=[&](SalvageTravelState &state)
+        {
+            xfer->xferCoord3D(&state.lastPos);xfer->xferCoord3D(&state.bestPos);xfer->xferCoord3D(&state.detour);
+            xfer->xferUnsignedInt(&state.lastProgress);xfer->xferUnsignedInt(&state.detourUntil);
+            xfer->xferInt(&state.attempts);
+            if(state.attempts<0 || state.attempts>100000)throw SC_INVALID_DATA;
+        };
+        if(load)
+        {
+            salvageTravelStates.clear();
+            for(UnsignedInt i=0;i<count;++i)
+            {
+                ObjectID id=INVALID_ID;xfer->xferObjectID(&id);
+                if(id==INVALID_ID || salvageTravelStates.count(id))throw SC_INVALID_DATA;
+                transfer(salvageTravelStates[id]);
+            }
+        }
+        else for(auto &entry:salvageTravelStates)
+        {
+            ObjectID id=entry.first;xfer->xferObjectID(&id);transfer(entry.second);
+        }
+    }
+    else if(load)salvageTravelStates.clear();
 }
 static Real salvageRoadDistance(const Coord3D &a,const Coord3D &b)
 {
 	const Real dx=a.x-b.x,dy=a.y-b.y;return dx*dx+dy*dy;
+}
+// Only check short, legal local detours. No teleporting, extra speed,
+// terrain edits, or asynchronous pathfinding. The ID and attempt number
+// spread blocked units over different escape directions.
+static bool salvageDetourPoint(Object *unit,Int attempt,Coord3D &result)
+{
+    auto *path=TheAI->pathfinder();
+    const auto &loco=unit->getAI()->getLocomotorSet();
+    const Coord3D from=*unit->getPosition();
+    const Real radius=unit->getGeometryInfo().getBoundingCircleRadius();
+    const Real distance=(std::max)(55.0f,radius*3.0f+25.0f);
+    Region3D extent;TheTerrainLogic->getExtent(&extent);
+    static const Real dirs[8][2]={{1,0},{0.7071f,0.7071f},{0,1},{-0.7071f,0.7071f},
+        {-1,0},{-0.7071f,-0.7071f},{0,-1},{0.7071f,-0.7071f}};
+    const Int start=((UnsignedInt)unit->getID()+3*(UnsignedInt)attempt)%8;
+    bool haveFallback=false;Coord3D fallback={};
+    for(Int i=0;i<8;++i)
+    {
+        const Int index=(start+i)%8;
+        Coord3D p={from.x+dirs[index][0]*distance,from.y+dirs[index][1]*distance,0};
+        if(p.x<extent.lo.x+radius+10 || p.y<extent.lo.y+radius+10 ||
+           p.x>extent.hi.x-radius-10 || p.y>extent.hi.y-radius-10 ||
+           TheTerrainLogic->isUnderwater(p.x,p.y))continue;
+        p.z=TheTerrainLogic->getGroundHeight(p.x,p.y);
+        if(!path->clientSafeQuickDoesPathExist(loco,&from,&p))continue;
+        const bool direct=path->isGroundPathPassable(false,from,unit->getLayer(),p,1);
+        PartitionFilterOnMap onMap;
+        PartitionFilter *filters[]={&onMap,nullptr};
+        SimpleObjectIterator *iter=ThePartitionManager->iterateObjectsInRange(
+            &p,radius+12.0f,FROM_BOUNDINGSPHERE_2D,filters,ITER_FASTEST);
+        MemoryPoolObjectHolder hold(iter);
+        bool blocked=false;
+        for(Object *other=iter->first();other;other=iter->next())
+        {
+            if(other==unit || other->isEffectivelyDead() || other->isDestroyed() || other->isContained() ||
+               other->isAirborneTarget() || !(other->isKindOf(KINDOF_STRUCTURE) ||
+               other->isKindOf(KINDOF_VEHICLE) || other->isKindOf(KINDOF_INFANTRY)))continue;
+            const Real clear=radius+other->getGeometryInfo().getBoundingCircleRadius()+8.0f;
+            if(salvageRoadDistance(p,*other->getPosition())<clear*clear){blocked=true;break;}
+        }
+        if(!blocked)
+        {
+            if(direct){result=p;return true;}
+            if(!haveFallback){fallback=p;haveFallback=true;}
+        }
+    }
+    if(haveFallback){result=fallback;return true;}
+    return false;
+}
+static bool salvageRecoverTravel(Object *unit,const Coord3D *goal=nullptr)
+{
+    auto *ai=unit->getAI();
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    const Coord3D pos=*unit->getPosition();
+    auto insertion=salvageTravelStates.emplace(unit->getID(),SalvageTravelState{pos,pos,{},frame,0,0});
+    auto &state=insertion.first->second;
+    if(state.detourUntil)
+    {
+        if(frame<state.detourUntil && salvageRoadDistance(pos,state.detour)>18.0f*18.0f)return true;
+        // Resume patrol, construction or combat via its ordinary controller.
+        salvageTravelTrace(unit,"resume",state.detour,state.attempts);
+        state.detourUntil=0;state.lastPos=pos;state.lastProgress=frame;
+        ai->aiIdle(CMD_FROM_AI);
+        return false;
+    }
+    // Tolerate turns, stopping to let other vehicles pass and modest movement.
+    // Meaningful movement resets the retry counter, not tiny rocking/jitter.
+    if(salvageRoadDistance(pos,state.lastPos)>25.0f*25.0f)
+    {
+        state.lastPos=pos;state.lastProgress=frame;
+        // A dozer that moves away and then drives back into the same
+        // obstruction has not made net progress toward the actual plot.
+        if((!goal && salvageRoadDistance(pos,state.bestPos)>100.0f*100.0f) ||
+           (goal && std::sqrt(salvageRoadDistance(state.bestPos,*goal))-
+           std::sqrt(salvageRoadDistance(pos,*goal))>25.0f))
+        {state.bestPos=pos;state.attempts=0;}
+    }
+    if(frame-state.lastProgress<8*LOGICFRAMES_PER_SECOND)return false;
+    state.lastProgress=frame;state.lastPos=pos;
+    ++state.attempts;
+    Coord3D detour;
+    if(salvageDetourPoint(unit,state.attempts,detour))
+    {
+        state.detour=detour;state.detourUntil=frame+6*LOGICFRAMES_PER_SECOND;
+        ai->aiMoveToPosition(&state.detour,CMD_FROM_AI);
+        salvageTravelTrace(unit,"detour",state.detour,state.attempts);
+        return true;
+    }
+    // Even in a boxed-in position, release a stale path so the normal native
+    // controller can try again when its neighbours move.
+    ai->aiIdle(CMD_FROM_AI);
+    salvageTravelTrace(unit,"retry",pos,state.attempts);
+    return false;
 }
 static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 {
@@ -937,6 +1095,36 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 	{
 		if(agent.id!=scout->getID())continue;
 		if(scout->isDisabled() || (ai->isAttacking() && ai->getCurrentVictim()))return true;
+        if(salvageRecoveryAttempts(scout)>=3 && !salvageRecoveryActive(scout) && ai->isIdle())
+        {
+            Int alternative=-1;Real nearest=1.0e20f;
+            Coord3D entry={};
+            for(Int route=0;route<(Int)salvageRoadRoutes.size();++route)
+            {
+                if(route==agent.route)continue;
+                const auto &candidate=salvageRoadRoutes[route];
+                Int node=-1;Real distance=1.0e20f;
+                for(Int i=0;i<(Int)candidate.size();++i)
+                {
+                    const Real d=salvageRoadDistance(*scout->getPosition(),candidate[i]);
+                    if(d>95.0f*95.0f && d<distance){node=i;distance=d;}
+                }
+                if(node>=0 && distance<nearest && TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+                    ai->getLocomotorSet(),scout->getPosition(),&candidate[node]))
+                {alternative=route;nearest=distance;entry=candidate[node];}
+            }
+            if(alternative>=0)
+            {
+                agent.route=alternative;
+                agent.direction=((UnsignedInt)scout->getID()%2)?1:-1;
+                agent.ordered=false;
+                salvageTravelTrace(scout,"alternate_route",entry,salvageRecoveryAttempts(scout));
+                salvageClearRecovery(scout);
+                ai->aiMoveToPosition(&entry,CMD_FROM_AI);
+                return true;
+            }
+            salvageClearRecovery(scout);
+        }
 		const auto &points=salvageRoadRoutes[agent.route];
 		const UnsignedInt frame=TheGameLogic->getFrame();
 		const Coord3D pos=*scout->getPosition();
@@ -2157,6 +2345,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
         for(auto &retry:salvageBuildRetryFrame)retry=0;
         salvageExpansionSites.clear();salvageExpansionSearches.clear();salvageExpansionNextAttempt=0;
         salvageEconomyJob={};salvageEconomyReserve=0;
+        salvageTravelStates.clear();
 	}
 	// Campaign mission INI overrides are not part of the Salvage rules.
 	if (!salvageCampaign)
@@ -4916,7 +5105,7 @@ static void operationSalvageAlertEnemies(const Coord3D &position, const Player *
 		AIUpdateInterface *ai = enemy->getAI();
 		// Idle defenders and patrols are drawn to the sound; do not redirect
 		// defenders that are already fighting elsewhere.
-		if (ai && dx*dx + dy*dy <= hearingRangeSquared &&
+		if (ai && !salvageRecoveryActive(enemy) && dx*dx + dy*dy <= hearingRangeSquared &&
 			(ai->isIdle() || (std::strncmp(enemy->getName().str(), "salvage_scout_", 14) == 0 && ai->isMoving())))
 			ai->aiAttackMoveToPosition(&position, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
 	}
@@ -5709,7 +5898,7 @@ static SalvageSearchResult salvageStepExpansionSearch(SalvageExpansionSearch &se
     return (size_t)search.dockCursor>=search.docks.size()?SALVAGE_SEARCH_EXHAUSTED:SALVAGE_SEARCH_PENDING;
 }
 static bool salvageFindExpansionBuilding(Object *dozer,Player *owner,const ThingTemplate *plan,
-    const SalvageExpansionSite &site,Coord3D &result)
+    const SalvageExpansionSite &site,Coord3D &result,const Coord3D *avoid=nullptr)
 {
     Object *dock=TheGameLogic->findObjectByID(site.dock);
     if(!salvageSupplyDock(dock))return false;
@@ -5724,6 +5913,7 @@ static bool salvageFindExpansionBuilding(Object *dozer,Player *owner,const Thing
                 Coord3D p=salvageAlignedOffset(site.plots[site.stage],x*25.0f,y*25.0f,site.angle);
                 if(salvageRoadDistance(p,*dock->getPosition())>maxDock*maxDock ||
                    salvageRoadDistance(p,site.center)>335.0f*335.0f)continue;
+                if(avoid && salvageRoadDistance(p,*avoid)<50.0f*50.0f)continue;
                 if(salvageExpansionLegal(dozer,owner,plan,p,site.angle)){result=p;return true;}
             }
     return false;
@@ -5741,6 +5931,7 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
     Object *builder=TheGameLogic->findObjectByID(site.builder);
     auto abandon=[&]() {
         salvageExpansionTrace(working,site,"abandoned");
+        salvageClearRecovery(builder);
         if(salvageExpansionObjectAlive(builder,owner) && builder->getAI())
             builder->getAI()->aiIdle(CMD_FROM_AI);
         site.stage=-1;site.builder=INVALID_ID;site.deadline=frame+120*LOGICFRAMES_PER_SECOND;
@@ -5783,17 +5974,33 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
             }
             return;
         }
-        site.targetChosen=TRUE;
+        site.targetChosen=TRUE;salvageClearRecovery(builder);
     }
-    if(salvageRoadDistance(*builder->getPosition(),site.target)>130.0f*130.0f)
+    if(salvageRoadDistance(*builder->getPosition(),site.target)>130.0f*130.0f || salvageRecoveryActive(builder))
     {
-        if(ai->isIdle())
+        if(salvageRecoveryAttempts(builder)>=3 && !salvageRecoveryActive(builder))
         {
-            ai->aiMoveToPosition(&site.target,CMD_FROM_AI);
-            salvageExpansionTrace(working,site,"dozer_seeking_site");
+            Coord3D alternate;
+            if(salvageFindExpansionBuilding(builder,owner,plan,site,alternate,&site.target))
+            {
+                site.target=alternate;salvageClearRecovery(builder);
+                ai->aiIdle(CMD_FROM_AI);
+                salvageExpansionTrace(working,site,"alternate_plot");
+            }
+            else salvageClearRecovery(builder); // retry the plot search only after another three stalls
         }
-        return;
+        if(salvageRecoverTravel(builder,&site.target))return;
+        if(salvageRoadDistance(*builder->getPosition(),site.target)>130.0f*130.0f)
+        {
+            if(ai->isIdle())
+            {
+                ai->aiMoveToPosition(&site.target,CMD_FROM_AI);
+                salvageExpansionTrace(working,site,"dozer_seeking_site");
+            }
+            return;
+        }
     }
+    salvageClearRecovery(builder);
     Coord3D pos=site.target;
     if(!salvageExpansionLegal(builder,owner,plan,pos,site.angle))
     {site.targetChosen=FALSE;return;}
@@ -5842,7 +6049,7 @@ static void operationSalvageExpansionSearchTick()
         salvageExpansionSearches.erase(salvageExpansionSearches.begin());
         if(result==SALVAGE_SEARCH_EXHAUSTED)
         {salvageExpansionNextAttempt=frame+10*LOGICFRAMES_PER_SECOND;continue;}
-        builder->getAI()->aiIdle(CMD_FROM_AI);
+        salvageClearRecovery(builder);builder->getAI()->aiIdle(CMD_FROM_AI);
         site.builder=builder->getID();site.foundation=INVALID_ID;site.stage=0;
         site.deadline=frame+90*LOGICFRAMES_PER_SECOND;site.targetChosen=TRUE;
         salvageExpansionSites.push_back(site);
@@ -6097,7 +6304,7 @@ static Int salvageDropZoneEconomy(Object *hq,Player *owner)
     }
     Object *builder=TheGameLogic->findObjectByID(job.builder);
     if(!salvageExpansionReadyBuilder(builder,owner,false) || frame>=job.deadline)
-    {job={};job.retry=frame+10*LOGICFRAMES_PER_SECOND;return 0;}
+    {salvageClearRecovery(builder);job={};job.retry=frame+10*LOGICFRAMES_PER_SECOND;return 0;}
     const ThingTemplate *plan=job.kind==1?power:drop;
     const Int cost=plan->calcCostToBuild(owner);
     if(!job.targetChosen)
@@ -6108,7 +6315,7 @@ static Int salvageDropZoneEconomy(Object *hq,Player *owner)
             Int x,y;salvageRingOffset(job.cursor++,x,y);
             Coord3D p=salvageAlignedOffset(job.origin,x*55.0f,y*55.0f,job.angle);
             if(salvageExpansionLegal(builder,owner,plan,p,job.angle))
-            {job.target=p;job.targetChosen=TRUE;break;}
+            {job.target=p;job.targetChosen=TRUE;salvageClearRecovery(builder);break;}
         }
         if(!job.targetChosen)
         {
@@ -6119,11 +6326,20 @@ static Int salvageDropZoneEconomy(Object *hq,Player *owner)
     if(owner->getMoney()->countMoney()<(UnsignedInt)cost ||
         TheBuildAssistant->canMakeUnit(builder,plan)!=CANMAKE_OK)return cost;
     auto *ai=builder->getAI();
-    if(salvageRoadDistance(*builder->getPosition(),job.target)>130.0f*130.0f)
+    if(salvageRoadDistance(*builder->getPosition(),job.target)>130.0f*130.0f || salvageRecoveryActive(builder))
     {
-        if(ai->isIdle())ai->aiMoveToPosition(&job.target,CMD_FROM_AI);
-        return cost;
+        if(salvageRecoveryAttempts(builder)>=3 && !salvageRecoveryActive(builder))
+        {
+            salvageClearRecovery(builder);ai->aiIdle(CMD_FROM_AI);job.targetChosen=FALSE;return cost;
+        }
+        if(salvageRecoverTravel(builder,&job.target))return cost;
+        if(salvageRoadDistance(*builder->getPosition(),job.target)>130.0f*130.0f)
+        {
+            if(ai->isIdle())ai->aiMoveToPosition(&job.target,CMD_FROM_AI);
+            return cost;
+        }
     }
+    salvageClearRecovery(builder);
     Coord3D p=job.target;
     if(!salvageExpansionLegal(builder,owner,plan,p,job.angle))
     {job.targetChosen=FALSE;return cost;}
@@ -6435,7 +6651,7 @@ static void operationSalvageEngagementTick()
 			enemy->isDisabled() || !enemy->isAbleToAttack() ||
 			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)))
 			continue;
-		        if(enemy->getName().startsWithNoCase("salvage_hack_driver_"))continue;
+		        if(salvageRecoveryActive(enemy) || enemy->getName().startsWithNoCase("salvage_hack_driver_"))continue;
         if(enemy->getName().startsWithNoCase("salvage_oil_capture_"))
             if(auto *ability=enemy->findSpecialAbilityUpdate(SPECIAL_INFANTRY_CAPTURE_BUILDING))
                 if(ability->isActive())continue;
@@ -6616,7 +6832,7 @@ static void operationSalvageGarrisonAlertTick()
 			if(enemy->getControllingPlayer()!=reporter || !ai || enemy->isEffectivelyDead() || enemy->isDestroyed() ||
 				enemy->isContained() || enemy->isDisabled() || !enemy->isAbleToAttack() ||
 				enemy->getName().startsWithNoCase("salvage_guard_sniper_") ||
-                enemy->getName().startsWithNoCase("salvage_guard_radar_") ||
+                enemy->getName().startsWithNoCase("salvage_guard_radar_") || salvageRecoveryActive(enemy) ||
 				!(enemy->isKindOf(KINDOF_INFANTRY)||enemy->isKindOf(KINDOF_VEHICLE)) ||
 				!(enemy->getName().startsWithNoCase("salvage_scout_") || enemy->getName().startsWithNoCase("salvage_guard_")) ||
 				(ai->isAttacking() && ai->getCurrentVictim()))continue;
@@ -6705,7 +6921,7 @@ static void operationSalvageEscortTick()
 			o->isDestroyed() || !o->getAI() || !o->getControllingPlayer() ||
 			o->getControllingPlayer()->getPlayerType()!=PLAYER_COMPUTER)continue;
 		if(dozer && o->getControllingPlayer()==dozer->getControllingPlayer())
-		{if(o->getAI()->isIdle())o->getAI()->aiGuardObject(dozer,GUARDMODE_NORMAL,CMD_FROM_SCRIPT);}
+		{if(o->getAI()->isIdle() && !salvageRecoveryActive(o))o->getAI()->aiGuardObject(dozer,GUARDMODE_NORMAL,CMD_FROM_SCRIPT);}
 		else if(!o->getAI()->isAttacking())
 		{
 			o->getAI()->aiIdle(CMD_FROM_SCRIPT);
@@ -6715,6 +6931,47 @@ static void operationSalvageEscortTick()
 	}
 }
 
+// Use the existing once-per-second ID phase to check travel of road patrols,
+// mobile guards and otherwise unassigned dozers. Deliberately exclude native
+// factory exits, oil capture, hacked drivers, aircraft and stationary snipers.
+static bool salvageRecoverFieldUnit(Object *unit)
+{
+    const auto *owner=unit->getControllingPlayer();
+    auto *ai=unit->getAI();
+    const AsciiString &name=unit->getName();
+    const bool scout=name.startsWithNoCase("salvage_scout_");
+    const bool guard=name.startsWithNoCase("salvage_guard_") || name.startsWithNoCase("salvage_escort_dozer_");
+    const bool dozer=unit->getTemplate()->getName().compareNoCase("AmericaVehicleDozer")==0;
+    if(!scout && !guard && !dozer){salvageClearRecovery(unit);return false;}
+    if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayerActive() ||
+       !ai || unit->isDestroyed() || unit->isEffectivelyDead() || unit->isContained() ||
+       unit->isDisabled() || unit->isKindOf(KINDOF_AIRCRAFT) || unit->isKindOf(KINDOF_IMMOBILE) ||
+       operationSalvageRecruiter(unit) || name.startsWithNoCase("salvage_guard_sniper_"))
+    {salvageClearRecovery(unit);return false;}
+    if(dozer)
+    {
+        if(salvageExpansionAssigned(unit->getID()))return false; // explicit builder controller
+        auto *tasks=ai->getDozerAIInterface();
+        if(tasks && tasks->isAnyTaskPending()){salvageClearRecovery(unit);return false;}
+    }
+    if(salvageRecoveryActive(unit))return salvageRecoverTravel(unit);
+    const UnsignedInt frame=TheGameLogic->getFrame(),lastShot=unit->getLastShotFiredFrame();
+    if(lastShot && frame>=lastShot && frame-lastShot<8*LOGICFRAMES_PER_SECOND)
+    {salvageClearRecovery(unit);return false;}
+    const auto mode=ai->getCurrentStateID();
+    Object *victim=ai->getCurrentVictim();
+    const bool chasing=ai->isAttacking() && victim &&
+        unit->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,victim,CMD_FROM_AI)==ATTACKRESULT_POSSIBLE_AFTER_MOVING;
+    if(ai->isAttacking() && victim && !ai->isMoving() && !chasing)
+    {salvageClearRecovery(unit);return false;}
+    const bool traveling=mode==AI_MOVE_TO || mode==AI_FOLLOW_PATH || mode==AI_ATTACK_MOVE_TO || chasing ||
+        ((mode==AI_ATTACK_OBJECT || mode==AI_ATTACK_AND_FOLLOW_OBJECT || mode==AI_GUARD) && ai->isMoving());
+    // A failed scout path can collapse back to idle every second. Retain
+    // its progress sample across those failures, but do not move idle guards.
+    if(!traveling && !(scout && ai->isIdle() && salvageTravelStates.count(unit->getID())))
+    {salvageClearRecovery(unit);return false;}
+    return salvageRecoverTravel(unit);
+}
 static void operationSalvageScoutTick()
 {
 	if (!operationSalvageOpeningEnabled() || !TheTerrainLogic || !ThePartitionManager)
@@ -6723,13 +6980,24 @@ static void operationSalvageScoutTick()
 	// Patrol schedule depends only on the synchronized frame and map waypoints;
 	// no unsaved static state or local wall clock.
 	// Each scout still checks once per second, but at a stable synchronized ID phase.
-	const UnsignedInt phase = TheGameLogic->getFrame() % 30;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(frame%60==0)
+        for(auto it=salvageTravelStates.begin();it!=salvageTravelStates.end();)
+        {
+            Object *unit=TheGameLogic->findObjectByID(it->first);
+            if(!unit || unit->isDestroyed() || unit->isEffectivelyDead() || unit->isContained() || unit->isDisabled() ||
+               !unit->getControllingPlayer() || unit->getControllingPlayer()->getPlayerType()!=PLAYER_COMPUTER ||
+               operationSalvageRecruiter(unit))it=salvageTravelStates.erase(it);
+            else ++it;
+        }
+	const UnsignedInt phase = frame % 30;
 	const Int route[] = {1, 2, 1, 0};
 	const Int leg = route[(TheGameLogic->getFrame() / 330) % 4];
 	for (Object *scout = TheGameLogic->getFirstObject(); scout; scout = scout->getNextObject())
 	{
 		if ((UnsignedInt)scout->getID() % 30 != phase)
 			continue;
+        if(operationSalvageHardPreview() && salvageRecoverFieldUnit(scout))continue;
 		const char *name = scout->getName().str();
 		if (scout->isEffectivelyDead() || scout->isDestroyed() || scout->isContained() ||
 		    std::strncmp(name, "salvage_scout_", 14) != 0)
@@ -6787,7 +7055,7 @@ static void operationSalvageScoutTick()
 				AIUpdateInterface *guardAI = guard->getAI();
 				const Real dx = guard->getPosition()->x - report->x;
 				const Real dy = guard->getPosition()->y - report->y;
-				if (guardAI && guardAI->isIdle() && dx*dx + dy*dy < 700.0f*700.0f)
+				if (guardAI && !salvageRecoveryActive(guard) && guardAI->isIdle() && dx*dx + dy*dy < 700.0f*700.0f)
 					guardAI->aiAttackMoveToPosition(report, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
 			}
 			if (ai->isIdle())
@@ -8313,7 +8581,7 @@ void GameLogic::xfer( Xfer *xfer )
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
-    const XferVersion currentVersion = salvageCheckpoint ? 18 : checkpoint ? 12 : ordinaryVersion;
+    const XferVersion currentVersion = salvageCheckpoint ? 19 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -8740,7 +9008,7 @@ void GameLogic::xfer( Xfer *xfer )
         }
     }
     if(version>=13)
-        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18);
+        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19);
     else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
         throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }
