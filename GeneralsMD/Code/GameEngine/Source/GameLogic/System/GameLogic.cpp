@@ -6362,17 +6362,25 @@ void GameLogic::update()
 	if (TheFramePacer->isTimeFrozen())
 		return;
 
+    extern long long operationSalvagePerfStamp();
+    extern void operationSalvagePerfRecord(int,long long);
+    auto salvageStamp=operationSalvagePerfStamp();
 	operationSalvageEnemyBaseTick();
+    operationSalvagePerfRecord(5,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageReviveTick();
 	operationSalvageHealingTick();
 	operationSalvageHackedDriverTick();
 	operationSalvageCaptureTick();
+    operationSalvagePerfRecord(6,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageReinforcementTick();
 	operationSalvageEscortTick();
 	operationSalvageGarrisonAlertTick();
     operationSalvageBurtonDefenseTick();
+    operationSalvagePerfRecord(7,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageScoutTick();
+    operationSalvagePerfRecord(8,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageEngagementTick();
+    operationSalvagePerfRecord(9,salvageStamp);
 
 	// Note - TerrainLogic update needs to happen after ScriptEngine update, but before object updates.  jba.
 	// This way changes in bridges are noted in the script engine before being cleared in TerrainLogic->update

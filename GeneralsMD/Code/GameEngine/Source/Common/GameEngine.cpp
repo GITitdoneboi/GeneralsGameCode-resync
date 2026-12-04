@@ -2915,6 +2915,30 @@ static std::string privateTimestampedName(const char *prefix,UnsignedInt frame,c
 }
 
 extern UnsignedInt getW3DDrawCountForDiagnostics();
+// Local-only wall-clock timing; never used to make simulation decisions.
+struct SalvagePerfBucket { double sum=0.0, peak=0.0; unsigned count=0; };
+static SalvagePerfBucket salvagePerf[10];
+static const char *salvagePerfNames[]={"client","network","logic","post_logic","pacer","base","hero","reinforce","scout","engagement"};
+long long operationSalvagePerfStamp()
+{
+    LARGE_INTEGER tick; QueryPerformanceCounter(&tick); return tick.QuadPart;
+}
+void operationSalvagePerfRecord(int phase,long long start)
+{
+    if(phase<0 || phase>=10)return;
+    static const double msPerTick=[](){LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);return 1000.0/(double)freq.QuadPart;}();
+    const double elapsed=(operationSalvagePerfStamp()-start)*msPerTick;
+    auto &b=salvagePerf[phase];b.sum+=elapsed;if(elapsed>b.peak)b.peak=elapsed;++b.count;
+}
+static void salvagePerfReset(){for(auto &b:salvagePerf)b=SalvagePerfBucket{};}
+static void salvagePerfPrint(FILE *out)
+{
+    for(int i=0;i<10;++i){
+        const auto &b=salvagePerf[i];
+        fprintf(out," %s_avg_ms=%.3f %s_peak_ms=%.3f %s_n=%u",salvagePerfNames[i],b.count?b.sum/b.count:0.0,
+            salvagePerfNames[i],b.peak,salvagePerfNames[i],b.count);
+    }
+}
 static void privateLanDiagnostics()
 {
     static NetworkInterface *network=nullptr;
@@ -2922,12 +2946,12 @@ static void privateLanDiagnostics()
     static UnsignedInt lastFrame=0,lastDrawCount=0;
     static std::string path;
     if(!privateDiagnosticsMatch()){
-        network=nullptr;path.clear();privateDiagnosticsRequested=false;privateCheckpointExportRequested=false;return;
+        network=nullptr;path.clear();privateDiagnosticsRequested=false;privateCheckpointExportRequested=false;salvagePerfReset();return;
     }
     const DWORD now=GetTickCount();
     const UnsignedInt frame=TheGameLogic->getFrame();
     if(network!=TheNetwork || path.empty()){
-        network=TheNetwork;lastSample=now;lastFrame=frame;lastDrawCount=getW3DDrawCountForDiagnostics();
+        network=TheNetwork;lastSample=now;lastFrame=frame;lastDrawCount=getW3DDrawCountForDiagnostics();salvagePerfReset();
         path=std::string(TheGlobalData->getPath_UserData().str())+
             privateTimestampedName("private-network-diagnostics",frame,".txt");
         if(FILE *out=fopen(path.c_str(),"a")){
@@ -2963,7 +2987,7 @@ static void privateLanDiagnostics()
                     slot,1000.0*TheNetwork->getSlotAverageLatency(slot));
             }
         }
-        fputc('\n',out);fclose(out);
+        salvagePerfPrint(out);fputc('\n',out);fclose(out);
     }
     if(requested && TheInGameUI){
         char report[250];
@@ -2972,7 +2996,7 @@ static void privateLanDiagnostics()
         UnicodeString msg;msg.translate(AsciiString(report));TheInGameUI->message(msg);
     }
     // Preserve the regular five-second sampling window for a meaningful rate.
-    if(elapsed>=5000){lastSample=now;lastFrame=frame;lastDrawCount=drawCount;}
+    if(elapsed>=5000){lastSample=now;lastFrame=frame;lastDrawCount=drawCount;salvagePerfReset();}
 }
 
 // Export a verified local peer checkpoint without substituting it into the
@@ -6220,7 +6244,9 @@ void GameEngine::update()
 			/// @todo Move audio init, update, etc, into GameClient update
 
 			TheAudio->UPDATE();
+			const auto clientStamp=operationSalvagePerfStamp();
 			TheGameClient->UPDATE();
+			operationSalvagePerfRecord(0,clientStamp);
 			extern bool privateLanTestReconnectProof();
             privateLanTestReconnectProof(); // queue reconnect MSG_NEW_GAME before propagation
             extern void privateLanMenuReconnectPoll();
@@ -6234,7 +6260,9 @@ void GameEngine::update()
 
 			if (TheNetwork != nullptr)
 			{
+				const auto networkStamp=operationSalvagePerfStamp();
 				TheNetwork->UPDATE();
+				operationSalvagePerfRecord(1,networkStamp);
 			}
             if(privateReconnectBootstrap.pending)checkpointTrace("REJOIN_BOOTSTRAP after network update"); privateReconnectSnapshotProbe();
 		}
@@ -6242,7 +6270,10 @@ void GameEngine::update()
 		// TheSuperHackers @info Ignores frozen time because the script engine needs updating in the logic update regardless.
 		if (canUpdateGameLogic(FramePacer::IgnoreFrozenTime))
 		{
+			const auto logicStamp=operationSalvagePerfStamp();
 			TheGameLogic->UPDATE();
+			operationSalvagePerfRecord(2,logicStamp);
+			const auto postStamp=operationSalvagePerfStamp();
 
 			if (!TheFramePacer->isTimeFrozen())
 			{
@@ -6261,6 +6292,7 @@ void GameEngine::update()
             runPrivateLanRecovery();
             privateGuiRecoveryObserver();
             runCheckpointRoundTripProbe();
+			operationSalvagePerfRecord(3,postStamp);
 		}
 	}
 }
@@ -6342,7 +6374,9 @@ void GameEngine::execute()
 				}
 			}
 
+			const auto pacerStamp=operationSalvagePerfStamp();
 			TheFramePacer->update();
+			operationSalvagePerfRecord(4,pacerStamp);
 		}
 
 #ifdef PERF_TIMERS
