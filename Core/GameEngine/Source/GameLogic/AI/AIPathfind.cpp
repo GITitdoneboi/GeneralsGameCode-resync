@@ -11381,6 +11381,7 @@ class ResyncPathGrid
     std::vector<UnsignedInt> m_words;
     size_t m_cursor = 0;
     bool m_loading = false;
+    Int m_savedCellCount = 0;
 public:
     void clear() { m_words.clear(); m_cursor = 0; m_loading = false; }
     UnsignedInt word(UnsignedInt v)
@@ -11522,6 +11523,7 @@ public:
         if (x->getXferMode() == XFER_LOAD)
         {
             m_words.resize(n);
+            m_savedCellCount = p.m_cumulativeCellsAllocated;
             m_loading = true;
         }
         x->xferUser(m_words.data(), n * sizeof(UnsignedInt));
@@ -11535,6 +11537,9 @@ public:
         {
             grid(p);
             if (m_cursor != m_words.size()) throw SC_INVALID_DATA;
+            // Post-load object/partition reconstruction may run path searches.
+            // Restore the exact saved per-frame search budget after reconstruction.
+            p.m_cumulativeCellsAllocated = m_savedCellCount;
         }
         catch (...) { clear(); throw; }
         clear();

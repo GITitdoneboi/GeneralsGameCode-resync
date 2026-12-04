@@ -5653,6 +5653,16 @@ static void runCheckpointRoundTripProbe()
                 SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);
                 if(loaded==SC_OK && originalNetwork==TheNetwork){
                     fprintf(result,"LOAD_ONLY_PASS frame=%u crc=%08X rng=%08X\n",TheGameLogic->getFrame(),checkpointCRC("after-live-load"),GetGameLogicRandomSeedCRC());
+                    UnsignedInt parts[4]={}; std::vector<UnsignedInt> objects;
+                    privateLanDescribeState(parts,objects);
+                    char dir[1024]={};
+                    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",dir,sizeof(dir))){
+                        std::string path=std::string(dir)+"\\loaded-state.txt";
+                        FILE *f=fopen(path.c_str(),"w");
+                        if(f){fprintf(f,"object_crc=%08X\nplayer_crc=%08X\npartition_crc=%08X\nai_crc=%08X\n",parts[0],parts[1],parts[2],parts[3]);
+                            for(size_t i=0;i+1<objects.size();i+=2)fprintf(f,"object_id=%u crc=%08X\n",objects[i],objects[i+1]);
+                            fclose(f);}
+                    }
                 }else fprintf(result,"LOAD_ONLY_FAILED code=%d\n",(int)loaded);
                 fclose(result);
             }
