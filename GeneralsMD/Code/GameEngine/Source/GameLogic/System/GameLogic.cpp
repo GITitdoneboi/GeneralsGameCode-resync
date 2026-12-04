@@ -2663,7 +2663,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			else
 			{
 				// remove shroud for the player in MP games
-				if(salvageNetwork && operationSalvageParticipant(player))
+				if(salvageNetwork && operationSalvageParticipant(player) && !TheGameInfo->getSalvageFogOfWar())
 					ThePartitionManager->revealMapForPlayerPermanently(player->getPlayerIndex());
 				else if (!salvageNetwork && !TheMultiplayerSettings->isShroudInMultiplayer())
 					ThePartitionManager->revealMapForPlayer( player->getPlayerIndex() );

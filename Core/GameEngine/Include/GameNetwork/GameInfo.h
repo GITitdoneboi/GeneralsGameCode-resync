@@ -200,6 +200,8 @@ public:
 
   inline UnsignedShort getSuperweaponRestriction() const; ///< Get any optional limits on superweapons
   void setSuperweaponRestriction( UnsignedShort restriction ); ///< Set the optional limits on superweapons
+  Bool getSalvageFogOfWar() const { return m_salvageFogOfWar; }
+  void setSalvageFogOfWar(Bool enabled) { m_salvageFogOfWar = enabled; }
   Int getCameraHeight() const { return m_cameraHeight; }
   void setCameraHeight(Int value) { m_cameraHeight = value >= 500 && value <= 800 ? value : 500; }
   inline const Money & getStartingCash() const;
@@ -257,6 +259,7 @@ protected:
   Money         m_startingCash;
   UnsignedShort m_superweaponRestriction;
   Int m_cameraHeight;
+  Bool m_salvageFogOfWar;
   Bool m_oldFactionsOnly; // Only USA, China, GLA -- not USA Air Force General, GLA Toxic General, et al
 };
 

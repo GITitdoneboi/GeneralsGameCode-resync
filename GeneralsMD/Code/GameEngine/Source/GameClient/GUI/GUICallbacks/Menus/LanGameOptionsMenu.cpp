@@ -146,6 +146,7 @@ static bool updatingSuperweaponDropdown = false;
 static NameKeyType checkboxResyncID = NAMEKEY_INVALID;
 static bool resyncEnabled=false;
 static bool updatingResyncCheckbox=false;
+static bool updatingSalvageFogCheckbox=false;
 extern bool privateLanLobbyBegin();
 extern bool privateLanLobbyOptedIn();
 extern bool privateLanLobbySetOptIn(bool enabled);
@@ -279,13 +280,14 @@ static void copySuperweaponComboVisuals(GameWindow *dst, GameWindow *src)
 static void createSuperweaponDropdown()
 {
     if (!checkboxLimitSuperweapons || !comboBoxStartingCash) return;
-    // The Salvage launcher only exposes USA 5. Do not create an editable
-    // superweapon control even during initial lobby setup, before the map
-    // has been assigned. Normal LAN games retain the dropdown.
+    // Reuse the vacated superweapon checkbox for the host's fog rule.
+    // Normal LAN games retain the superweapon dropdown.
     if(GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0))
     {
-        checkboxLimitSuperweapons->winHide(TRUE);
-        checkboxLimitSuperweapons->winEnable(FALSE);
+        GadgetCheckBoxSetText(checkboxLimitSuperweapons,UnicodeString(L"Fog of War"));
+        checkboxLimitSuperweapons->winSetTooltip(UnicodeString(L"Checked: normal exploration and enemy visibility. Unchecked: reveal the whole map for the heroes. The radar station still enables the minimap."));
+        checkboxLimitSuperweapons->winHide(FALSE);
+        checkboxLimitSuperweapons->winEnable(TheLAN->AmIHost());
         return;
     }
     superweaponDropdownID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:SuperweaponDropdown");
@@ -530,7 +532,16 @@ static void lockSalvageLobbyControls()
     if(!fixedSalvageLobby())return;
     hideSalvageFixedCombo(comboBoxStartingCash);
     hideSalvageCashLabel(parentLanGameOptions,TheGameText->fetch("GUI:StartingMoney"));
-    if(checkboxLimitSuperweapons){checkboxLimitSuperweapons->winHide(TRUE);checkboxLimitSuperweapons->winEnable(FALSE);}
+    if(checkboxLimitSuperweapons)
+    {
+        const LANGameInfo *game=TheLAN->GetMyGame();
+        checkboxLimitSuperweapons->winHide(FALSE);
+        checkboxLimitSuperweapons->winEnable(game->amIHost() && !salvageLobbyStarting && !game->isGameInProgress());
+        updatingSalvageFogCheckbox=true;
+        if(GadgetCheckBoxIsChecked(checkboxLimitSuperweapons)!=game->getSalvageFogOfWar())
+            GadgetCheckBoxSetChecked(checkboxLimitSuperweapons,game->getSalvageFogOfWar());
+        updatingSalvageFogCheckbox=false;
+    }
     hideSalvageFixedCombo(superweaponDropdown);
     if(cameraHeightDropdown)cameraHeightDropdown->winEnable(FALSE);
     if(checkboxResync)checkboxResync->winEnable(FALSE);
@@ -1098,7 +1109,21 @@ static void handleStartingCashSelection()
 
 static void handleLimitSuperweaponsClick()
 {
-    if(fixedSalvageLobby())return;
+    if(GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0))
+    {
+        LANGameInfo *game=TheLAN?TheLAN->GetMyGame():nullptr;
+        if(!fixedSalvageLobby() || updatingSalvageFogCheckbox || s_isIniting ||
+           !game || !game->amIHost() || salvageLobbyStarting || game->isGameInProgress())return;
+        const Bool enabled=GadgetCheckBoxIsChecked(checkboxLimitSuperweapons);
+        if(enabled!=game->getSalvageFogOfWar())
+        {
+            game->setSalvageFogOfWar(enabled);
+            game->resetAccepted();
+            TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+            lanUpdateSlotList();
+        }
+        return;
+    }
   LANGameInfo *myGame = TheLAN->GetMyGame();
 
   if (myGame)
@@ -1274,6 +1299,7 @@ void DeinitLanGameGadgets()
     checkboxResync=nullptr;buttonCheckpoint=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;
     superweaponDropdown=nullptr;updatingSuperweaponDropdown=false;
     cameraHeightDropdown=nullptr;updatingCameraHeightDropdown=false;
+    updatingSalvageFogCheckbox=false;
 	parentLanGameOptions = nullptr;
 	buttonChat = nullptr;
 	buttonSelectMap = nullptr;
@@ -1479,7 +1505,7 @@ void updateGameOptions()
         GadgetComboBoxSetSelectedPos(superweaponDropdown,desired);
       updatingSuperweaponDropdown=false;
     }
-    else
+    else if(!fixedSalvageLobby())
       GadgetCheckBoxSetChecked( checkboxLimitSuperweapons, theGame->getSuperweaponRestriction() != 0 );
 		Int itemCount = GadgetComboBoxGetLength(comboBoxStartingCash);
     Int index = 0;

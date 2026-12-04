@@ -185,9 +185,9 @@ static bool compatSetupDigest(const LANGameInfo *game,CompatDigest &out,unsigned
     // Setup v2 hashes gameplay choices, not display names. In full LAN rooms
     // legacy options packets truncate UTF-8 names; the host retains the full
     // names. Human membership is separately authenticated by slot identities.
-    const unsigned options[]={2u,(unsigned)game->getStartingCash().countMoney(),
+    const unsigned options[]={3u,(unsigned)game->getStartingCash().countMoney(),
         (unsigned)game->getSuperweaponRestriction(),(unsigned)game->getCameraHeight(),
-        (unsigned)game->oldFactionsOnly()};
+        (unsigned)game->oldFactionsOnly(),(unsigned)game->getSalvageFogOfWar()};
     if(!h.add(options,sizeof(options)))return false;
     roster=0;
     for(int i=0;i<MAX_SLOTS;++i){
@@ -322,9 +322,9 @@ static bool compatBuildManifest(const AsciiString &map,CompatManifest &m,CompatS
         const auto game=TheLAN->GetMyGame();
         const std::string path=std::string(TheGlobalData->getPath_UserData().str())+"compat-lobby-setup.txt";
         if(FILE *f=fopen(path.c_str(),"w")){
-            fprintf(f,"setup=%s cash=%u superweapons=%u camera=%u oldfactions=%u roster=%X\n",
+            fprintf(f,"setup=%s cash=%u superweapons=%u camera=%u oldfactions=%u roster=%X fog=%u\n",
                 compatDigestHex(binding.setup).c_str(),(unsigned)game->getStartingCash().countMoney(),
-                (unsigned)game->getSuperweaponRestriction(),(unsigned)game->getCameraHeight(),(unsigned)game->oldFactionsOnly(),binding.roster);
+                (unsigned)game->getSuperweaponRestriction(),(unsigned)game->getCameraHeight(),(unsigned)game->oldFactionsOnly(),binding.roster,(unsigned)game->getSalvageFogOfWar());
             for(int i=0;i<MAX_SLOTS;++i){
                 const auto slot=game->getConstSlot(i);
                 if(slot && slot->isOccupied())fprintf(f,"slot=%d state=%u faction=%d team=%d color=%d start=%d name=%ls\n",i,

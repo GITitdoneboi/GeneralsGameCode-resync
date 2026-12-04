@@ -318,6 +318,7 @@ void GameInfo::reset()
 	m_mapSize = 0;
   m_superweaponRestriction = 0;
   m_cameraHeight = 500;
+  m_salvageFogOfWar = FALSE;
   m_startingCash = TheGlobalData->m_defaultStartingCash;
 
 	for (Int i=0; i<MAX_SLOTS; ++i)
@@ -1002,6 +1003,8 @@ static AsciiString buildGameInfoAsciiString(const GameInfo& game, const AsciiStr
 		AsciiString camera; camera.format("VH=%d;",game.getCameraHeight());
 		optionsString.concat(camera);
 	}
+	// Old Salvage lobbies default to the fully revealed test map.
+	if (game.getSalvageFogOfWar()) optionsString.concat("FW=1;");
 	//add player info for each slot
 	optionsString.concat(slotListID);
 	optionsString.concat('=');
@@ -1127,6 +1130,7 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
   Money startingCash = TheGlobalData->m_defaultStartingCash;
   UnsignedShort restriction = 0; // Always the default
   Int cameraHeight = 500;
+  Bool salvageFogOfWar = FALSE;
 
 	Bool sawMap = FALSE;
 	Bool sawMapCRC = FALSE;
@@ -1238,6 +1242,11 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
     {
       cameraHeight = atoi(val.str());
       if (cameraHeight < 500 || cameraHeight > 800 || (cameraHeight-500)%50 != 0) { optionsOk = false; break; }
+    }
+    else if (key.compare("FW") == 0)
+    {
+      if (val.compare("0") != 0 && val.compare("1") != 0) { optionsOk = false; break; }
+      salvageFogOfWar = val.compare("1") == 0;
     }
     else if (key.compare("SC") == 0 )
     {
@@ -1618,6 +1627,7 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 		game->setUseStats(useStats);
 		game->setSuperweaponRestriction(restriction);
 		game->setCameraHeight(cameraHeight);
+		game->setSalvageFogOfWar(salvageFogOfWar);
 		game->setStartingCash(startingCash);
 		game->setOldFactionsOnly(oldFactionsOnly);
 
@@ -1649,7 +1659,7 @@ void SkirmishGameInfo::xfer( Xfer *xfer )
 #if RTS_GENERALS
 	const XferVersion currentVersion = 2;
 #else
-	const XferVersion currentVersion = 4;
+	const XferVersion currentVersion = 5;
 #endif
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
@@ -1747,6 +1757,10 @@ void SkirmishGameInfo::xfer( Xfer *xfer )
     m_superweaponRestriction = 0;
     m_startingCash = TheGlobalData->m_defaultStartingCash;
   }
+  if (version >= 5)
+    xfer->xferBool(&m_salvageFogOfWar);
+  else if (xfer->getXferMode() == XFER_LOAD)
+    m_salvageFogOfWar = FALSE;
 
 }
 
