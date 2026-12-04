@@ -71,6 +71,7 @@
 #include "GameClient/TerrainVisual.h"
 #include "GameClient/Display.h"
 #include "GameClient/WindowLayout.h"
+#include "GameClient/Shell.h"
 #include "GameClient/LookAtXlat.h"
 #include "GameClient/SelectionXlat.h"
 #include "GameClient/Shadow.h"
@@ -3850,6 +3851,13 @@ void InGameUI::disregardDrawable( Drawable *draw )
 //-------------------------------------------------------------------------------------------------
 void InGameUI::postWindowDraw()
 {
+    if(GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0))
+    {
+        WindowLayout *screen=TheShell?TheShell->top():nullptr;
+        if(!TheGameLogic || !TheGameLogic->isInGame() || TheGameLogic->isInShellGame() ||
+           (screen && screen->getFilename().endsWithNoCase("ScoreScreen.wnd")))
+            return; // No diagnostic/observer HUD over the menu or results.
+    }
 	Int hudOffsetX = 0;
 	Int hudOffsetY = 0;
 

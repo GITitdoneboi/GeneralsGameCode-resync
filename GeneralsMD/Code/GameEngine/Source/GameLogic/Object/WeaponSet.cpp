@@ -685,6 +685,19 @@ CanAttackResult WeaponSet::getAbleToAttackSpecificObject( AbleToAttackType attac
 //This is formerly the 2nd half of getAbleToAttackSpecificObject
 //This function is responsible for determining if our object is physically capable of attacking the target and it
 //supports both victim or position.
+// Burton's original rifle gains air-to-ground-target eligibility only in
+// Operation Salvage. Do not give the knife, charges or other infantry AA.
+static bool salvageBurtonAirRifle(const Object *source,const Object *victim,const Weapon *weapon)
+{
+    return source && victim && weapon && victim->isAirborneTarget() &&
+        victim->isKindOf(KINDOF_AIRCRAFT) && victim->isKindOf(KINDOF_VEHICLE) &&
+        !victim->isKindOf(KINDOF_PROJECTILE) &&
+        source->getName().startsWithNoCase("salvage_hero_burton") &&
+        weapon->getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
+        operationSalvageOpeningEnabled() &&
+        operationSalvageParticipant(source->getControllingPlayer());
+}
+
 // Salvage Kell uses the native driver-snipe weapon for normal attacks on
 // eligible occupied hostile vehicles; use the same restrictions as the button.
 Int salvageKellSnipeSlot(const Object *source,const Object *victim,CommandSourceType command)
@@ -740,6 +753,15 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 	// times in odd ways in some cases. hence the getContainedBy() check.
 	//Kris: Dec 28 -- Now we're testing this for ALL objects, but we only abort if the object is immobile. We'll use the
 	//		  information later to determine if the unit must move before firing (cursor reasons).
+    Weapon *burtonRifle=m_weapons[PRIMARY_WEAPON];
+    const bool burtonAircraft=salvageBurtonAirRifle(source,victim,burtonRifle);
+    // The cached mask is Xfer state shared by all players. Add the new bit
+    // only for this query, so old weapon templates and serialized masks remain valid.
+    const Int effectiveAntiMask=m_totalAntiMask |
+        (burtonAircraft?WEAPON_ANTI_AIRBORNE_VEHICLE:0);
+    if(burtonAircraft && ((isCurWeaponLocked() && m_curWeapon!=PRIMARY_WEAPON) ||
+       (specificSlot!=(WeaponSlotType)-1 && specificSlot!=PRIMARY_WEAPON)))
+        return ATTACKRESULT_INVALID_SHOT;
 	const Int autoSnipe=specificSlot==(WeaponSlotType)-1?salvageKellSnipeSlot(source,victim,commandSource):-1;
     const bool kell=source->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageParticipant(source->getControllingPlayer());
     Bool withinAttackRange = FALSE;
@@ -748,12 +770,12 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 	Bool hasAWeapon				 = FALSE;
 	for (Int slot = 0; slot < WEAPONSLOT_COUNT - 1; ++slot)
 	{
-		Weapon *weaponToTestForRange = m_weapons[autoSnipe>=0?autoSnipe:
+		Weapon *weaponToTestForRange = burtonAircraft?burtonRifle:m_weapons[autoSnipe>=0?autoSnipe:
             (kell && !isCurWeaponLocked() && victim && victim->isKindOf(KINDOF_INFANTRY)?PRIMARY_WEAPON:m_curWeapon)];
 		if ( weaponToTestForRange )
 		{
 			hasAWeapon = TRUE;
-			if ((m_totalAntiMask & targetAntiMask) == 0)//we don't care to check for this weapon
+			if ((effectiveAntiMask & targetAntiMask) == 0)//we don't care to check for this weapon
 				continue;
 
 			Bool handled = FALSE;
@@ -797,7 +819,7 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 
 	if (hasAnyDamageWeapon())
 	{
-		if ((m_totalAntiMask & targetAntiMask) == 0)
+		if ((effectiveAntiMask & targetAntiMask) == 0)
 			return ATTACKRESULT_INVALID_SHOT;
 
 		//If we don't have a victim, we are force attacking a position. Because
@@ -830,7 +852,8 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 		for( Int i = first; i >= last ; --i )
 		{
 			Weapon *weapon = m_weapons[ i ];
-			if (weapon && (i==autoSnipe || weapon->estimateWeaponDamage( source, victim )))
+			if (weapon && (!burtonAircraft || weapon==burtonRifle) &&
+                (i==autoSnipe || weapon->estimateWeaponDamage( source, victim )))
 			{
 				//Kris: Aug 22, 2003
 				//Surgical fix so Jarmen Kell doesn't get a targeting cursor on enemy vehicles unless he is in snipe mode.
@@ -973,7 +996,8 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
 			continue;
 
 		// weapon not allowed to target this kind of thing.
-		if (!(weapon->getAntiMask() & getVictimAntiMask(victim)))
+		if (!(weapon->getAntiMask() & getVictimAntiMask(victim)) &&
+            !salvageBurtonAirRifle(obj,victim,weapon))
 			continue;
 
 		if (!weapon->isWithinTargetPitch(obj, victim))

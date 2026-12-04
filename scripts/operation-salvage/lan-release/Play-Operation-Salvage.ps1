@@ -53,6 +53,12 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageTitle.tga') -Destination
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageMenuTheme.mp3') -Destination (Join-Path $profile 'SalvageMenuTheme.mp3') -Force
 $options=Join-Path $profile 'Options.ini'
 $lines=if(Test-Path $options){@(Get-Content -LiteralPath $options)}else{@('IdealStaticGameLOD = High','StaticGameLOD = High')}
+# Migrate old isolated profiles once. Users can still opt in to gameplay HUD
+# diagnostics manually after this default has been applied.
+if(!($lines -match '^\s*SalvageHudDefaultsVersion\s*=\s*1\s*$')){
+ $lines=@($lines|Where-Object {$_ -notmatch '^\s*(RenderFpsFontSize|SystemTimeFontSize|GameTimeFontSize|NetworkLatencyFontSize|SalvageHudDefaultsVersion)\s*='})+
+  @('RenderFpsFontSize = 0','SystemTimeFontSize = 0','GameTimeFontSize = 0','NetworkLatencyFontSize = 0','SalvageHudDefaultsVersion = 1')
+}
 # Keep the display choice local to each player's isolated options profile.
 $useWindowed=$Windowed -or [bool]($lines -match '^\s*SalvageDisplayMode\s*=\s*Windowed\s*$')
 Add-Type -AssemblyName System.Windows.Forms
