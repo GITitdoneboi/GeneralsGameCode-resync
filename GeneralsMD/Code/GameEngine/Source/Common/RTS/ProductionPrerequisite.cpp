@@ -46,6 +46,7 @@
 
 #include "Common/ProductionPrerequisite.h"
 #include "Common/Player.h"
+#include "Common/Science.h"
 #include "Common/ThingFactory.h"
 #include "Common/ThingTemplate.h"
 #include "GameLogic/Object.h"
@@ -147,6 +148,16 @@ const ThingTemplate *ProductionPrerequisite::getExistingBuildFacilityTemplate( c
 }
 
 //-----------------------------------------------------------------------------
+// In Operation Salvage, the human commanders can recruit Pathfinders from
+// their barracks without spending a general's promotion on training them.
+// Use the same requirement check for native production and the UI tooltip.
+static bool productionScienceSatisfied(const Player *player,ScienceType science)
+{
+    if(player->hasScience(science))return true;
+    return operationSalvageParticipant(player) && TheScienceStore &&
+        TheScienceStore->getInternalNameForScience(science).compareNoCase("SCIENCE_Pathfinder")==0;
+}
+
 Bool ProductionPrerequisite::isSatisfied(const Player *player) const
 {
 	Int i;
@@ -157,7 +168,7 @@ Bool ProductionPrerequisite::isSatisfied(const Player *player) const
 	// gotta have all the prereq sciences.
 	for (i = 0; i < m_prereqSciences.size(); i++)
 	{
-		if (!player->hasScience(m_prereqSciences[i]))
+		if (!productionScienceSatisfied(player,m_prereqSciences[i]))
 			return false;
 	}
 
@@ -295,7 +306,7 @@ UnicodeString ProductionPrerequisite::getRequiresList(const Player *player) cons
 	// gotta have all the prereq sciences.
 	for (i = 0; i < m_prereqSciences.size(); i++)
 	{
-		if (!player->hasScience(m_prereqSciences[i]))
+		if (!productionScienceSatisfied(player,m_prereqSciences[i]))
 			hasSciences = FALSE;
 	}
 
