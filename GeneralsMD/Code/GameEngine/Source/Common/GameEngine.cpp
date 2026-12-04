@@ -1124,7 +1124,7 @@ static bool privateRecoveryPumpWait=false;
 static int privateLastKickedSlot=-1;
 static UnsignedInt privateLastKickFrame=0;
 const UnsignedInt RECOVERY_MAGIC = 0x5253594e; // RSYN
-const UnsignedInt RECOVERY_PROTOCOL = 7;
+const UnsignedInt RECOVERY_PROTOCOL = 8;
 const UnsignedInt RECOVERY_LIMIT = 64u * 1024u * 1024u;
 struct ResyncSocket
 {
@@ -1553,6 +1553,29 @@ static PrivateAuthority privateManualAuthority(const UnsignedInt *table,int dono
 static void privateLogManualAuthority(FILE *log,const PrivateAuthority &authority,int humans)
 {
     fprintf(log,"PRIVATE_LAN_MANUAL_AUTHORITY donor=%d votes=%d total=%d\n",authority.donor,authority.agreeing,humans);fflush(log);
+}
+// Try the selected donor first, then surviving backups ranked by their original
+// vote group's support. A failed majority copy does not immediately select an
+// outlier. Stable slot ordering lets every peer independently verify the plan.
+static int privateCandidateOrder(const UnsignedInt *table,UnsignedInt survivors,
+                                 UnsignedInt available,int primary,int *donors)
+{
+    UnsignedInt remaining=available&survivors&table[3];
+    int count=0;
+    if(primary>=0 && primary<MAX_SLOTS && (remaining&(1u<<primary))){
+        donors[count++]=primary;remaining&=~(1u<<primary);
+    }
+    while(remaining){
+        int best=-1,bestVotes=-1;
+        for(int n=0;n<MAX_SLOTS;++n)if(remaining&(1u<<n)){
+            int votes=0;
+            for(int k=0;k<MAX_SLOTS;++k)if((survivors&(1u<<k)) &&
+                privateVoteEqual(privateVote(table,n),privateVote(table,k)))++votes;
+            if(votes>bestVotes){best=n;bestVotes=votes;}
+        }
+        donors[count++]=best;remaining&=~(1u<<best);
+    }
+    return count;
 }
 static bool privateVoteWire(SOCKET sock,ResyncAuth &auth,UnsignedInt *table,bool sending)
 {
@@ -2007,6 +2030,163 @@ static bool privateCheckRoster(UnsignedInt expected)
     PrivateLanRecoveryConfig current;
     return privateLanConfig(current) && privateRosterMask(current)==expected;
 }
+// Preserve the original stalled state locally before any peer loads a candidate.
+// A missing backup may be skipped, but saving must never alter the original vote.
+struct PrivateOriginalSnapshot
+{
+    AsciiString path;
+    std::vector<unsigned char> data;
+    UnsignedInt header[7]={};
+    bool available=false;
+};
+static bool privatePreserveOriginal(FILE *log,const PrivateLanRecoveryConfig &cfg,
+                                    UnsignedInt frame,const UnsignedInt *table,PrivateOriginalSnapshot &original)
+{
+    const UnsignedInt *vote=privateVote(table,cfg.localSlot);
+    original.available=privateCreateSnapshot(log,cfg.host?"resync-host.sav":"resync-donor.sav",
+        frame,vote[0],vote[1],vote[2],original.path,original.data,original.header);
+    const bool stable=TheGameLogic->getFrame()==frame && TheGameLogic->getCRC(CRC_RECALC)==vote[0] &&
+        GetGameLogicRandomSeedCRC()==vote[1] && (UnsignedInt)TheGameLogic->getObjectIDCounter()==vote[2] &&
+        privateCheckRoster(table[3]);
+    if(!original.available)original.data.clear();
+    fprintf(log,"PRIVATE_LAN_ORIGINAL_BACKUP slot=%d available=%d stable=%d bytes=%u\n",
+        cfg.localSlot,(int)original.available,(int)stable,(unsigned)original.data.size());fflush(log);
+    return stable;
+}
+static bool privateBackupAvailabilityWire(SOCKET sock,ResyncAuth &auth,UnsignedInt frame,int slot,bool &available,bool sending)
+{
+    UnsignedInt words[5]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,(UnsignedInt)slot,available?1u:0u};
+    if(!resyncWords(sock,words,5,sending)||!auth.tag(sock,16,words,5,nullptr,0,sending) ||
+       words[0]!=RECOVERY_MAGIC || words[1]!=RECOVERY_PROTOCOL || words[2]!=frame ||
+       words[3]!=(UnsignedInt)slot || words[4]>1)return false;
+    available=words[4]!=0;return true;
+}
+static bool privateBackupMaskWire(SOCKET sock,ResyncAuth &auth,UnsignedInt frame,
+                                  UnsignedInt survivors,UnsignedInt &available,bool sending)
+{
+    UnsignedInt words[5]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,survivors,available};
+    if(!resyncWords(sock,words,5,sending)||!auth.tag(sock,17,words,5,nullptr,0,sending) ||
+       words[0]!=RECOVERY_MAGIC || words[1]!=RECOVERY_PROTOCOL || words[2]!=frame ||
+       words[3]!=survivors || (words[4]&~survivors))return false;
+    available=words[4];return true;
+}
+static UnsignedInt privateCandidateDomain(int round){return 32u+4u*(UnsignedInt)round;}
+enum PrivateRestoreVerdict : UnsignedInt { PRIVATE_RESTORE_REJECTED=0,PRIVATE_RESTORE_VERIFIED=1,PRIVATE_RESTORE_FATAL=2 };
+struct PrivateRestoreState
+{
+    PrivateRestoreVerdict verdict=PRIVATE_RESTORE_FATAL;
+    UnsignedInt frame=0,crc=0,rng=0,counter=0;
+};
+enum PrivateCandidateDecision : UnsignedInt { PRIVATE_CANDIDATE_ABORT=0,PRIVATE_CANDIDATE_COMMIT=1,PRIVATE_CANDIDATE_NEXT=2 };
+
+static bool privateTestRejectCandidate(FILE *log,int round,int slot)
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0))return false;
+    char target[16]={};
+    DWORD len=GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FALLBACK_SLOT",target,sizeof(target));
+    if(!len || len>=sizeof(target))return false;
+    char *end=nullptr;const long rejectSlot=strtol(target,&end,10);
+    if(*end || rejectSlot!=slot ||
+       (round!=0 && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FALLBACK_ALL",nullptr,0)))return false;
+    fprintf(log,"TEST_CANDIDATE_VERIFICATION_REJECTED round=%d slot=%d\n",round,slot);fflush(log);
+    return true;
+}
+
+// Only a successfully loaded game with the original network, roster and frame
+// can be offered another candidate. Never resume on a partial or failed load.
+static PrivateRestoreState privateRestoreCandidate(FILE *log,const PrivateLanRecoveryConfig &cfg,
+    const AsciiString &path,UnsignedInt frame,UnsignedInt roster,const UnsignedInt *vote,
+    int round,const PrivateStateDiagnostic *expected)
+{
+    PrivateRestoreState result;
+    AvailableGameInfo info;
+    info.filename=path;info.next=nullptr;info.prev=nullptr;
+    TheGameState->getSaveGameInfoFromFile(path,&info.saveGameInfo);
+    NetworkInterface *originalNetwork=TheNetwork;
+    struct Scope{
+        Scope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1");}
+        ~Scope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);}
+    };
+    recoveryProgress(RecoveryStage::Restore);
+    if(round==0)privateRestoreTestDelay(log,cfg.host?"GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS":
+        "GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS",cfg.host?"HOST":"GUEST");
+    for(int attempt=0;attempt<2;++attempt){
+        SaveCode loaded;
+        {Scope scope;loaded=TheGameState->loadGame(info);}
+        const bool sameNetwork=TheNetwork==originalNetwork && originalNetwork!=nullptr;
+        const bool sameRoster=loaded==SC_OK && sameNetwork && privateCheckRoster(roster);
+        result.frame=loaded==SC_OK?TheGameLogic->getFrame():0;
+        result.crc=loaded==SC_OK?(cfg.host?TheGameLogic->getCRC(CRC_RECALC):checkpointCRC("after-live-load")):0;
+        result.rng=loaded==SC_OK?GetGameLogicRandomSeedCRC():0;
+        result.counter=loaded==SC_OK?(UnsignedInt)TheGameLogic->getObjectIDCounter():0;
+        if(!cfg.host && sameNetwork)fprintf(log,"LIVE_NETWORK_PRESERVED local_slot=%u\n",TheNetwork->getLocalPlayerID());
+        const bool safe=loaded==SC_OK && sameNetwork && sameRoster && result.frame==frame;
+        const bool verified=safe && result.crc==vote[0] && result.rng==vote[1] && result.counter==vote[2] &&
+            !privateTestRejectCandidate(log,round,cfg.localSlot) && !privateTestRejectFirstRestore(log,attempt);
+        if(verified){
+            result.verdict=PRIVATE_RESTORE_VERIFIED;
+            if(cfg.host){
+                fprintf(log,"PRIVATE_LAN_HOST_OBJECT_COUNTER next=%u\n",result.counter);
+                fprintf(log,"PRIVATE_LAN_HOST_RELOAD_VERIFIED frame=%u\n",frame);
+            }
+            fflush(log);return result;
+        }
+        if(cfg.host){
+            fprintf(log,"PRIVATE_LAN_HOST_RELOAD_FAILED code=%d network=%d roster=%d frame=%u expected_frame=%u crc=%08X expected_crc=%08X rng=%08X expected_rng=%08X next_object=%u expected_object=%u\n",
+                (int)loaded,(int)sameNetwork,(int)sameRoster,result.frame,frame,result.crc,vote[0],result.rng,vote[1],result.counter,vote[2]);
+            if(loaded==SC_OK && expected)privateLogReloadDifference(log,*expected);
+            if(loaded==SC_OK && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0))
+                checkpointCRC("host-reload-failed");
+        }else{
+            fprintf(log,"LIVE_RESTORE_DIVERGED frame=%u crc=%08X rng=%08X code=%d network=%d roster=%d\n",
+                result.frame,result.crc,result.rng,(int)loaded,(int)sameNetwork,(int)sameRoster);
+        }
+        fflush(log);
+        if(!safe)return result; // fatal; no unsafe repeated load
+        if(attempt==0){
+            fprintf(log,"PRIVATE_LAN_RESTORE_RETRY role=%s attempt=2\n",cfg.host?"host":"guest");fflush(log);
+        }
+    }
+    result.verdict=PRIVATE_RESTORE_REJECTED;
+    return result;
+}
+static bool privateCandidateReportWire(SOCKET sock,ResyncAuth &auth,UnsignedInt frame,int round,int donor,int slot,
+    const UnsignedInt *vote,PrivateRestoreState &state,bool sending)
+{
+    UnsignedInt words[11]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,(UnsignedInt)round,(UnsignedInt)donor,
+        (UnsignedInt)slot,state.verdict,state.frame,state.crc,state.rng,state.counter};
+    if(!resyncWords(sock,words,11,sending) || !auth.tag(sock,privateCandidateDomain(round)+2,words,11,nullptr,0,sending) ||
+       words[0]!=RECOVERY_MAGIC || words[1]!=RECOVERY_PROTOCOL || words[2]!=frame ||
+       words[3]!=(UnsignedInt)round || words[4]!=(UnsignedInt)donor || words[5]!=(UnsignedInt)slot ||
+       words[6]>PRIVATE_RESTORE_FATAL)return false;
+    if(words[6]==PRIVATE_RESTORE_VERIFIED &&
+       (words[7]!=frame || words[8]!=vote[0] || words[9]!=vote[1] || words[10]!=vote[2]))return false;
+    if(words[6]==PRIVATE_RESTORE_REJECTED && words[7]!=frame)return false;
+    state.verdict=(PrivateRestoreVerdict)words[6];state.frame=words[7];state.crc=words[8];state.rng=words[9];state.counter=words[10];
+    return true;
+}
+static bool privateCandidateDecisionWire(SOCKET sock,ResyncAuth &auth,UnsignedInt frame,int round,int donor,
+    UnsignedInt available,PrivateCandidateDecision &decision,bool sending)
+{
+    UnsignedInt words[7]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,(UnsignedInt)round,(UnsignedInt)donor,available,decision};
+    if(!resyncWords(sock,words,7,sending) || !auth.tag(sock,privateCandidateDomain(round)+3,words,7,nullptr,0,sending) ||
+       words[0]!=RECOVERY_MAGIC || words[1]!=RECOVERY_PROTOCOL || words[2]!=frame ||
+       words[3]!=(UnsignedInt)round || words[4]!=(UnsignedInt)donor || words[5]!=available ||
+       words[6]>PRIVATE_CANDIDATE_NEXT)return false;
+    decision=(PrivateCandidateDecision)words[6];return true;
+}
+static void privateCandidateAnnouncement(FILE *log,const UnsignedInt *table,int round,int donor,int primary)
+{
+    const bool alternate=donor!=primary;
+    fprintf(log,"PRIVATE_LAN_CANDIDATE round=%d donor=%d original=%d alternate=%d crc=%08X rng=%08X counter=%u\n",
+        round,donor,primary,(int)alternate,privateVote(table,donor)[0],privateVote(table,donor)[1],privateVote(table,donor)[2]);fflush(log);
+    if(alternate && !TheGlobalData->m_headless && TheInGameUI){
+        UnicodeString message;message.format(L"Recovery verification failed. Trying original snapshot from player %d.",donor+1);
+        TheInGameUI->message(message);
+    }
+}
+
 /** Keep the game paused while its native decision dialog is displayed, but
  *  remove competing popups and the fullscreen window's topmost priority.
  *  Do not minimize the game, change render mode, or pump game simulation. */
@@ -2387,77 +2567,68 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     for(int n=0;n<MAX_SLOTS;++n)
         if(peers[n].value!=INVALID_SOCKET && !privateSetRestoreTimeout(peers[n].value))return false;
 
-    recoveryProgress(RecoveryStage::Transfer);
-    const UnsignedInt *selected=privateVote(table,authority.donor);
-    crc=selected[0];rng=selected[1];
-    const ObjectID authoritativeObjectIDCounter=(ObjectID)selected[2];
-    AsciiString path;
-    std::vector<unsigned char> data;
-    UnsignedInt header[7]={};
-    if(authority.donor==cfg.localSlot){
-        if(!privateCreateSnapshot(log,"resync-host.sav",frame,crc,rng,selected[2],path,data,header))return false;
-    }else{
-        const int n=authority.donor;
-        if(peers[n].value==INVALID_SOCKET ||
-           !privateSnapshotWire(peers[n].value,auth[n],11,header,data,frame,crc,rng,false) ||
-           !privateWriteReceivedSnapshot(data,path))return false;
-        fprintf(log,"LIVE_DONOR_SNAPSHOT_RECEIVED slot=%d bytes=%u payload_crc=%08X\n",n,header[5],header[6]);fflush(log);
+    PrivateOriginalSnapshot original;
+    if(!privatePreserveOriginal(log,cfg,frame,table,original))return false;
+    UnsignedInt available=original.available?(1u<<cfg.localSlot):0;
+    for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET){
+        bool backup=false;
+        if(!privateBackupAvailabilityWire(peers[n].value,auth[n],frame,n,backup,false))return false;
+        if(backup)available|=1u<<n;
     }
-    // Forward the verified selected snapshot before any local load so that all
-    // participants, including the supplying guest, reconstruct in parallel.
-    for(int n=0;n<MAX_SLOTS;++n){
-        if(peers[n].value==INVALID_SOCKET)continue;
-        if(!privateSnapshotWire(peers[n].value,auth[n],2,header,data,frame,crc,rng,true))return false;
-        fprintf(log,"LIVE_SNAPSHOT_SENT slot=%d bytes=%u payload_crc=%08X\n",n,header[5],header[6]);fflush(log);
-    }
-    recoveryProgress(RecoveryStage::Restore);
-    privateRestoreTestDelay(log,"GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS","HOST");
-    // Every participant, including the host, must go through the same restore
-    // path. The authoritative snapshot can reproduce the checksummed state while
-    // rebuilding transient caches that are not checksummed (and affect the next
-    // update). Retain the original network and verify frame, roster, CRC and RNG.
-    {
-        AvailableGameInfo info;
-        info.filename=path;
-        info.next=nullptr; info.prev=nullptr;
-        TheGameState->getSaveGameInfoFromFile(path,&info.saveGameInfo);
-        NetworkInterface *originalNetwork=TheNetwork;
-        struct HostReloadScope
-        {
-            HostReloadScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1");}
-            ~HostReloadScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);}
-        };
-        for(int restoreAttempt=0;restoreAttempt<2;++restoreAttempt)
-        {
-            SaveCode loaded;
-            { HostReloadScope scope; loaded=TheGameState->loadGame(info); }
-            const bool sameNetwork=TheNetwork==originalNetwork;
-            const bool sameRoster=loaded==SC_OK && sameNetwork && privateCheckRoster(roster);
-            const UnsignedInt restoredFrame=loaded==SC_OK?TheGameLogic->getFrame():0;
-            const UnsignedInt restoredCRC=loaded==SC_OK?TheGameLogic->getCRC(CRC_RECALC):0;
-            const UnsignedInt restoredRNG=loaded==SC_OK?GetGameLogicRandomSeedCRC():0;
-            const ObjectID restoredCounter=loaded==SC_OK?TheGameLogic->getObjectIDCounter():INVALID_ID;
-            if(loaded!=SC_OK || !sameNetwork || !sameRoster || restoredFrame!=frame ||
-               restoredCRC!=crc || restoredRNG!=rng || restoredCounter!=authoritativeObjectIDCounter ||
-               privateTestRejectFirstRestore(log,restoreAttempt))
-            {
-                fprintf(log,"PRIVATE_LAN_HOST_RELOAD_FAILED code=%d network=%d roster=%d frame=%u expected_frame=%u crc=%08X expected_crc=%08X rng=%08X expected_rng=%08X next_object=%u expected_object=%u\n",
-                    (int)loaded,(int)sameNetwork,(int)sameRoster,restoredFrame,frame,restoredCRC,crc,restoredRNG,rng,(unsigned)restoredCounter,(unsigned)authoritativeObjectIDCounter);
-                if(loaded==SC_OK)privateLogReloadDifference(log,states[authority.donor]);
-                if(loaded==SC_OK && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0))
-                    checkpointCRC("host-reload-failed");
-                fflush(log);
-                if(restoreAttempt==0 && loaded==SC_OK && sameNetwork && sameRoster && restoredFrame==frame){
-                    fprintf(log,"PRIVATE_LAN_RESTORE_RETRY role=host attempt=2\n");fflush(log);
-                    continue;
-                }
-                return false;
-            }
-            fprintf(log,"PRIVATE_LAN_HOST_OBJECT_COUNTER next=%u\n",(unsigned)restoredCounter);
-            fprintf(log,"PRIVATE_LAN_HOST_RELOAD_VERIFIED frame=%u\n",frame);fflush(log);
-            break;
+    for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET)
+        if(!privateBackupMaskWire(peers[n].value,auth[n],frame,choice[6],available,true))return false;
+    int donors[MAX_SLOTS]={};
+    const int count=privateCandidateOrder(table,choice[6],available,authority.donor,donors);
+    fprintf(log,"PRIVATE_LAN_BACKUP_MASK available=%02X candidates=%d\n",available,count);fflush(log);
+    int finalDonor=-1;
+    for(int round=0;round<count;++round){
+        const int donor=donors[round];
+        const UnsignedInt *vote=privateVote(table,donor);
+        privateCandidateAnnouncement(log,table,round,donor,authority.donor);
+        recoveryProgress(RecoveryStage::Transfer);
+        AsciiString path=original.path;
+        std::vector<unsigned char> received;
+        UnsignedInt receivedHeader[7]={};
+        std::vector<unsigned char> *data=&original.data;
+        UnsignedInt *header=original.header;
+        const UnsignedInt domain=privateCandidateDomain(round);
+        if(donor!=cfg.localSlot){
+            if(peers[donor].value==INVALID_SOCKET ||
+               !privateSnapshotWire(peers[donor].value,auth[donor],domain,receivedHeader,received,frame,vote[0],vote[1],false) ||
+               !privateWriteReceivedSnapshot(received,path))return false;
+            header=receivedHeader;data=&received;
+            fprintf(log,"LIVE_DONOR_SNAPSHOT_RECEIVED slot=%d bytes=%u payload_crc=%08X round=%d\n",
+                donor,header[5],header[6],round);fflush(log);
         }
+        for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET){
+            if(!privateSnapshotWire(peers[n].value,auth[n],domain+1,header,*data,frame,vote[0],vote[1],true))return false;
+            fprintf(log,"LIVE_SNAPSHOT_SENT slot=%d bytes=%u payload_crc=%08X round=%d\n",n,header[5],header[6],round);fflush(log);
+        }
+        PrivateRestoreState local=privateRestoreCandidate(log,cfg,path,frame,roster,vote,round,&states[donor]);
+        bool allVerified=local.verdict==PRIVATE_RESTORE_VERIFIED;
+        bool fatal=local.verdict==PRIVATE_RESTORE_FATAL;
+        fprintf(log,"PRIVATE_LAN_CANDIDATE_REPORT round=%d slot=%d verdict=%u crc=%08X rng=%08X counter=%u\n",
+            round,cfg.localSlot,(unsigned)local.verdict,local.crc,local.rng,local.counter);fflush(log);
+        for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET){
+            PrivateRestoreState remote;
+            if(!privateCandidateReportWire(peers[n].value,auth[n],frame,round,donor,n,vote,remote,false))return false;
+            allVerified=allVerified && remote.verdict==PRIVATE_RESTORE_VERIFIED;
+            fatal=fatal || remote.verdict==PRIVATE_RESTORE_FATAL;
+            fprintf(log,"PRIVATE_LAN_CANDIDATE_REPORT round=%d slot=%d verdict=%u crc=%08X rng=%08X counter=%u\n",
+                round,n,(unsigned)remote.verdict,remote.crc,remote.rng,remote.counter);fflush(log);
+        }
+        PrivateCandidateDecision decision=allVerified?PRIVATE_CANDIDATE_COMMIT:
+            (!fatal && round+1<count?PRIVATE_CANDIDATE_NEXT:PRIVATE_CANDIDATE_ABORT);
+        fprintf(log,"PRIVATE_LAN_CANDIDATE_DECISION round=%d donor=%d action=%u\n",round,donor,(unsigned)decision);fflush(log);
+        for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET)
+            if(!privateCandidateDecisionWire(peers[n].value,auth[n],frame,round,donor,available,decision,true))return false;
+        if(decision==PRIVATE_CANDIDATE_ABORT)return false;
+        if(decision==PRIVATE_CANDIDATE_NEXT)continue;
+        finalDonor=donor;crc=vote[0];rng=vote[1];
+        fprintf(log,"PRIVATE_LAN_CANDIDATE_COMMITTED round=%d donor=%d crc=%08X rng=%08X\n",round,donor,crc,rng);fflush(log);
+        break;
     }
+    if(finalDonor<0)return false;
     // The payload is the unmodified selected authority state. Apply the authenticated
     // disconnect locally, then each survivor applies it after loading.
     if(kicked>0){
@@ -2500,7 +2671,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
             TheInGameUI->message(message);
         }
     }else{
-        privatePreviousOutlier=cfg.humanCount>=3 && outliers==1?soleOutlier:-1;
+        privatePreviousOutlier=finalDonor==authority.donor && cfg.humanCount>=3 && outliers==1?soleOutlier:-1;
         privatePreviousOutlierIP=privatePreviousOutlier>=0?cfg.peerIPs[privatePreviousOutlier]:0;
         privatePreviousRoster=roster;
     }
@@ -2611,6 +2782,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     UnsignedInt table[PRIVATE_VOTE_WORDS]={};
     PrivateAuthority authority;
     UnsignedInt selectedCRC=0,selectedRNG=0,selectedCounter=0;
+    UnsignedInt restoredCRC=0,restoredRNG=0;
     if(privateMode){
         PrivateStateDiagnostic state;state.collect();
         UnsignedInt localHistory[PRIVATE_HISTORY_WORDS]={},history[PRIVATE_HISTORY_TABLE_WORDS]={};
@@ -2665,71 +2837,108 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
             }
         }
         if(!privateSetRestoreTimeout(peer.value))return false;
-        if(authority.donor==cfg.localSlot){
-            AsciiString savedPath;
-            std::vector<unsigned char> donorData;
-            UnsignedInt donorHeader[7]={};
-            if(!privateCreateSnapshot(log,"resync-donor.sav",frame,selectedCRC,selectedRNG,selectedCounter,savedPath,donorData,donorHeader) ||
-               !privateSnapshotWire(peer.value,auth,11,donorHeader,donorData,frame,selectedCRC,selectedRNG,true))return false;
-            fprintf(log,"LIVE_DONOR_SNAPSHOT_SENT slot=%d bytes=%u payload_crc=%08X\n",cfg.localSlot,donorHeader[5],donorHeader[6]);fflush(log);
-        }
-    }
-    UnsignedInt header[7] = {};
-    if (!resyncWords(peer.value,header,7,false) ||
-        header[0]!=RECOVERY_MAGIC || header[1]!=RECOVERY_PROTOCOL ||
-        header[2]!=frame || (privateMode && (header[3]!=selectedCRC || header[4]!=selectedRNG)) || (!native && (header[3]!=crc || header[4]!=rng)) || (native && !privateMode && header[3]==crc) ||
-        !header[5] || header[5]>RECOVERY_LIMIT) return false;
-    std::vector<unsigned char> data(header[5]);
-    if (!resyncTransfer(peer.value,data.data(),data.size(),false,privateMode) || (privateMode && !auth.tag(peer.value,2,header,7,data.data(),data.size(),false))) return false;
-    CRC checksum; checksum.computeCRC(data.data(),(Int)data.size());
-    if (checksum.get()!=header[6]) return false;
-    // Fixed local filename: a network peer cannot choose a path.
-    AsciiString path=TheGlobalData->getPath_UserData(); path.concat("resync-received.sav");
-    FILE *file=fopen(path.str(),"wb");
-    if (!file) return false;
-    bool ok=fwrite(data.data(),1,data.size(),file)==data.size();
-    ok = fclose(file)==0 && ok;
-    if (!ok) return false;
-    fprintf(log,"LIVE_SNAPSHOT_RECEIVED bytes=%u payload_crc=%08X\n",header[5],header[6]); fflush(log);
-
-    AvailableGameInfo info;
-    CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
-    info.filename=path;
-    info.next=nullptr; info.prev=nullptr;
-    TheGameState->getSaveGameInfoFromFile(path,&info.saveGameInfo);
-    NetworkInterface *originalNetwork=TheNetwork;
-    struct ScopedRecoveryLoad
-    {
-        ScopedRecoveryLoad(bool active):enabled(active)
-        { if(enabled) SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1"); }
-        ~ScopedRecoveryLoad()
-        { if(enabled) SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr); }
-        bool enabled;
-    };
-    if(privateMode)recoveryProgress(RecoveryStage::Restore);
-    if(privateMode) privateRestoreTestDelay(log,"GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS","GUEST");
-    UnsignedInt restoredCRC=0,restoredRNG=0;
-    for(int restoreAttempt=0;restoreAttempt<(privateMode?2:1);++restoreAttempt)
-    {
-        SaveCode loaded;
-        { ScopedRecoveryLoad scope(originalNetwork!=nullptr); loaded=TheGameState->loadGame(info); }
-        if (originalNetwork && originalNetwork != TheNetwork)
-        { fprintf(log,"LIVE_NETWORK_NOT_PRESERVED\n"); return false; }
-        if (originalNetwork) fprintf(log,"LIVE_NETWORK_PRESERVED local_slot=%u\n",TheNetwork->getLocalPlayerID());
-        if (loaded!=SC_OK) { fprintf(log,"LIVE_LOAD_FAILED code=%d\n",(int)loaded); return false; }
-        restoredCRC=checkpointCRC("after-live-load"); restoredRNG=GetGameLogicRandomSeedCRC();
-        if (TheGameLogic->getFrame()!=frame || restoredCRC!=header[3] || restoredRNG!=header[4] ||
-            (privateMode && ((UnsignedInt)TheGameLogic->getObjectIDCounter()!=selectedCounter ||
-                !privateCheckRoster(table[3]) || privateTestRejectFirstRestore(log,restoreAttempt))))
-        {
-            fprintf(log,"LIVE_RESTORE_DIVERGED frame=%u crc=%08X rng=%08X\n",(unsigned int)TheGameLogic->getFrame(),restoredCRC,restoredRNG);
-            if(privateMode && restoreAttempt==0 && TheGameLogic->getFrame()==frame && privateCheckRoster(table[3])){
-                fprintf(log,"PRIVATE_LAN_RESTORE_RETRY role=guest attempt=2\n");fflush(log);
+        PrivateOriginalSnapshot original;
+        if(!privatePreserveOriginal(log,cfg,frame,table,original) ||
+           !privateBackupAvailabilityWire(peer.value,auth,frame,cfg.localSlot,original.available,true))return false;
+        UnsignedInt available=0;
+        if(!privateBackupMaskWire(peer.value,auth,frame,survivorMask,available,false) ||
+           !!(available&(1u<<cfg.localSlot))!=original.available)return false;
+        int donors[MAX_SLOTS]={};
+        const int count=privateCandidateOrder(table,survivorMask,available,authority.donor,donors);
+        fprintf(log,"PRIVATE_LAN_BACKUP_MASK available=%02X candidates=%d\n",available,count);fflush(log);
+        bool committed=false;
+        for(int round=0;round<count;++round){
+            const int donor=donors[round];
+            const UnsignedInt *vote=privateVote(table,donor);
+            const UnsignedInt domain=privateCandidateDomain(round);
+            privateCandidateAnnouncement(log,table,round,donor,authority.donor);
+            recoveryProgress(RecoveryStage::Transfer);
+            if(donor==cfg.localSlot){
+                if(!original.available || !privateSnapshotWire(peer.value,auth,domain,original.header,original.data,frame,vote[0],vote[1],true))return false;
+                fprintf(log,"LIVE_DONOR_SNAPSHOT_SENT slot=%d bytes=%u payload_crc=%08X round=%d\n",
+                    cfg.localSlot,original.header[5],original.header[6],round);fflush(log);
+            }
+            UnsignedInt header[7]={};
+            std::vector<unsigned char> data;
+            AsciiString path;
+            if(!privateSnapshotWire(peer.value,auth,domain+1,header,data,frame,vote[0],vote[1],false) ||
+               !privateWriteReceivedSnapshot(data,path))return false;
+            fprintf(log,"LIVE_SNAPSHOT_RECEIVED bytes=%u payload_crc=%08X round=%d\n",header[5],header[6],round);fflush(log);
+            PrivateRestoreState local=privateRestoreCandidate(log,cfg,path,frame,table[3],vote,round,nullptr);
+            if(!privateCandidateReportWire(peer.value,auth,frame,round,donor,cfg.localSlot,vote,local,true))return false;
+            PrivateCandidateDecision decision=PRIVATE_CANDIDATE_ABORT;
+            if(!privateCandidateDecisionWire(peer.value,auth,frame,round,donor,available,decision,false))return false;
+            fprintf(log,"PRIVATE_LAN_CANDIDATE_DECISION round=%d donor=%d action=%u\n",round,donor,(unsigned)decision);fflush(log);
+            if(decision==PRIVATE_CANDIDATE_ABORT)return false;
+            if(decision==PRIVATE_CANDIDATE_NEXT){
+                if(local.verdict==PRIVATE_RESTORE_FATAL || round+1>=count)return false;
                 continue;
             }
-            return false;
+            if(local.verdict!=PRIVATE_RESTORE_VERIFIED)return false;
+            committed=true;restoredCRC=local.crc;restoredRNG=local.rng;
+            fprintf(log,"PRIVATE_LAN_CANDIDATE_COMMITTED round=%d donor=%d crc=%08X rng=%08X\n",round,donor,restoredCRC,restoredRNG);fflush(log);
+            break;
         }
-        break;
+        if(!committed)return false;
+    }
+    else
+    {
+        UnsignedInt header[7] = {};
+        if (!resyncWords(peer.value,header,7,false) ||
+            header[0]!=RECOVERY_MAGIC || header[1]!=RECOVERY_PROTOCOL ||
+            header[2]!=frame || (privateMode && (header[3]!=selectedCRC || header[4]!=selectedRNG)) || (!native && (header[3]!=crc || header[4]!=rng)) || (native && !privateMode && header[3]==crc) ||
+            !header[5] || header[5]>RECOVERY_LIMIT) return false;
+        std::vector<unsigned char> data(header[5]);
+        if (!resyncTransfer(peer.value,data.data(),data.size(),false,privateMode) || (privateMode && !auth.tag(peer.value,2,header,7,data.data(),data.size(),false))) return false;
+        CRC checksum; checksum.computeCRC(data.data(),(Int)data.size());
+        if (checksum.get()!=header[6]) return false;
+        // Fixed local filename: a network peer cannot choose a path.
+        AsciiString path=TheGlobalData->getPath_UserData(); path.concat("resync-received.sav");
+        FILE *file=fopen(path.str(),"wb");
+        if (!file) return false;
+        bool ok=fwrite(data.data(),1,data.size(),file)==data.size();
+        ok = fclose(file)==0 && ok;
+        if (!ok) return false;
+        fprintf(log,"LIVE_SNAPSHOT_RECEIVED bytes=%u payload_crc=%08X\n",header[5],header[6]); fflush(log);
+
+        AvailableGameInfo info;
+        CreateDirectoryA(TheGameState->getSaveDirectory().str(),nullptr);
+        info.filename=path;
+        info.next=nullptr; info.prev=nullptr;
+        TheGameState->getSaveGameInfoFromFile(path,&info.saveGameInfo);
+        NetworkInterface *originalNetwork=TheNetwork;
+        struct ScopedRecoveryLoad
+        {
+            ScopedRecoveryLoad(bool active):enabled(active)
+            { if(enabled) SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1"); }
+            ~ScopedRecoveryLoad()
+            { if(enabled) SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr); }
+            bool enabled;
+        };
+        if(privateMode)recoveryProgress(RecoveryStage::Restore);
+        if(privateMode) privateRestoreTestDelay(log,"GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS","GUEST");
+        for(int restoreAttempt=0;restoreAttempt<(privateMode?2:1);++restoreAttempt)
+        {
+            SaveCode loaded;
+            { ScopedRecoveryLoad scope(originalNetwork!=nullptr); loaded=TheGameState->loadGame(info); }
+            if (originalNetwork && originalNetwork != TheNetwork)
+            { fprintf(log,"LIVE_NETWORK_NOT_PRESERVED\n"); return false; }
+            if (originalNetwork) fprintf(log,"LIVE_NETWORK_PRESERVED local_slot=%u\n",TheNetwork->getLocalPlayerID());
+            if (loaded!=SC_OK) { fprintf(log,"LIVE_LOAD_FAILED code=%d\n",(int)loaded); return false; }
+            restoredCRC=checkpointCRC("after-live-load"); restoredRNG=GetGameLogicRandomSeedCRC();
+            if (TheGameLogic->getFrame()!=frame || restoredCRC!=header[3] || restoredRNG!=header[4] ||
+                (privateMode && ((UnsignedInt)TheGameLogic->getObjectIDCounter()!=selectedCounter ||
+                    !privateCheckRoster(table[3]) || privateTestRejectFirstRestore(log,restoreAttempt))))
+            {
+                fprintf(log,"LIVE_RESTORE_DIVERGED frame=%u crc=%08X rng=%08X\n",(unsigned int)TheGameLogic->getFrame(),restoredCRC,restoredRNG);
+                if(privateMode && restoreAttempt==0 && TheGameLogic->getFrame()==frame && privateCheckRoster(table[3])){
+                    fprintf(log,"PRIVATE_LAN_RESTORE_RETRY role=guest attempt=2\n");fflush(log);
+                    continue;
+                }
+                return false;
+            }
+            break;
+        }
     }
     if(kicked>0){
         if(!privateLanRecoveryNetworkRemove(kicked) || !privateCheckRoster(survivorMask) ||

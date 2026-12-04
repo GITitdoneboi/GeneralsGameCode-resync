@@ -33,7 +33,7 @@ program=r"""
 #include <cstdlib>
 #include <cstring>
 using UnsignedInt=std::uint32_t;
-static constexpr int MAX_SLOTS=8,RECOVERY_MAGIC=42,RECOVERY_PROTOCOL=7;
+static constexpr int MAX_SLOTS=8,RECOVERY_MAGIC=42,RECOVERY_PROTOCOL=8;
 enum PrivateRecoveryChoice { PRIVATE_RETRY, PRIVATE_KICK, PRIVATE_ABORT, PRIVATE_ROLLBACK };
 struct PrivateLanRecoveryConfig {
     int humanCount=0,coordinatorSlot=0,localSlot=0;
@@ -47,6 +47,19 @@ static UnsignedInt privateRosterMask(const PrivateLanRecoveryConfig &cfg){
 """+selection+validation+r"""
 int main()
 {
+    // Candidate order preserves an elected primary, majority alternatives,
+    // excludes kicked or unavailable slots, and has a deterministic tie-break.
+    {
+        UnsignedInt table[PRIVATE_VOTE_WORDS]={0,0,0,7};
+        for(int i=0;i<3;++i){auto v=privateVote(table,i);v[0]=i==0?99:11;v[1]=7;v[2]=5;}
+        int donors[MAX_SLOTS]={};
+        if(privateCandidateOrder(table,7,7,1,donors)!=3 || donors[0]!=1 || donors[1]!=2 || donors[2]!=0)return 2;
+        if(privateCandidateOrder(table,7,5,1,donors)!=2 || donors[0]!=2 || donors[1]!=0)return 3;
+        if(privateCandidateOrder(table,6,7,1,donors)!=2 || donors[0]!=1 || donors[1]!=2)return 4;
+        if(privateCandidateOrder(table,3,3,0,donors)!=2 || donors[0]!=0 || donors[1]!=1)return 5;
+        if(privateCandidateOrder(table,7,0,1,donors)!=0)return 6;
+        std::puts("FALLBACK_CANDIDATE_ORDER_PASS");
+    }
     unsigned cases=0,manualCases=0,decisionCases=0;
     for(unsigned roster=1;roster<256;++roster){
         int slots[8]={}, n=0;

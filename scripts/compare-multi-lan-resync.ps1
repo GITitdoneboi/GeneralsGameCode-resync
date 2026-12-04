@@ -13,6 +13,8 @@ param(
   [ValidateRange(0,2147483647)][int]$Seed=0,
   [ValidatePattern('^(Random|Faction[A-Za-z0-9]+)$')][string[]]$Factions,
   [switch]$RetryRestore,
+  [ValidateRange(-1,7)][int]$FallbackRestoreSlot=-1,
+  [switch]$RejectAllFallbacks,
   [switch]$ResaveLoadedSnapshot,
   [string]$LoadOnlySnapshot,
   [ValidatePattern('^[0-9A-Fa-f]{8}$')][string]$ExpectedLoadCRC,
@@ -85,6 +87,8 @@ if($HostFault -and (!$LateToken -or $WrongToken -or $LoadOnlySnapshot -or $Repea
 if($DropPeerAfterSnapshot -and (!$LateToken -or $WrongToken -or $RepeatDecision -or $LoadOnlySnapshot -or $ObjectIDGap -or $GuestRestoreDelaySeconds -lt 5)){throw 'DropPeerAfterSnapshot requires an authenticated normal fault, and guest delay of at least five seconds.'}
 if($ObjectIDGap -and (!$LateToken -or $KeyFault -or $LoadOnlySnapshot -or $WrongToken -or $RepeatDecision)){throw 'ObjectIDGap requires a normal native fault with LateToken.'}
 if(($ExpectedLoadCRC -or $ExpectedLoadRNG) -and (!$LoadOnlySnapshot -or !$ExpectedLoadCRC -or !$ExpectedLoadRNG)){throw 'ExpectedLoadCRC and ExpectedLoadRNG require each other and LoadOnlySnapshot.'}
+if($RejectAllFallbacks -and $FallbackRestoreSlot -lt 0){throw 'RejectAllFallbacks requires FallbackRestoreSlot.'}
+if($FallbackRestoreSlot -ge 0 -and (!$LateToken -or $RetryRestore -or $LoadOnlySnapshot -or $WrongToken -or $KeyFault -or $LiveRollback -or $RepeatDecision -or $DropPeerAfterSnapshot -or $TieFault)){throw 'FallbackRestoreSlot requires a normal authenticated mismatch fixture.'}
 if($RetryRestore -and (!$LateToken -or $LoadOnlySnapshot -or $WrongToken -or $KeyFault -or $LiveRollback -or $RepeatDecision -or $DropPeerAfterSnapshot)){throw 'RetryRestore needs a normal authenticated mismatch fixture.'}
 if($ResaveLoadedSnapshot -and !$LoadOnlySnapshot){throw 'ResaveLoadedSnapshot requires LoadOnlySnapshot.'}
 if($LoadOnlySnapshot -and (!$LateToken -or $RepeatDecision -or $KeyFault -or $WrongToken -or $Frame -lt 21)){throw "Load-only requires LateToken, no alternate fault options and Frame >= 21."}
@@ -183,7 +187,7 @@ if($NoLegacyDependencies){
   if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 }
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_RETRY_RESTORE','GENERALS_RESYNC_TEST_LOAD_RESAVE','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_RETRY_RESTORE','GENERALS_RESYNC_TEST_FALLBACK_SLOT','GENERALS_RESYNC_TEST_FALLBACK_ALL','GENERALS_RESYNC_TEST_LOAD_RESAVE','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -195,6 +199,10 @@ try{
     $env:GENERALS_RESYNC_TEST_SEED="$Seed"
     $env:GENERALS_RESYNC_TEST_FACTIONS=if($Factions){$Factions -join ','}else{$null}
     $env:GENERALS_RESYNC_TEST_AI_PLAYERS="$AIPlayers"
+    if($FallbackRestoreSlot -ge $n){throw 'Fallback rejection slot outside roster.'}
+    if($FallbackRestoreSlot -ge 0 -and $HostFault -and $n -lt 3){throw 'Host-fault alternate donor requires at least 3 players.'}
+    $env:GENERALS_RESYNC_TEST_FALLBACK_SLOT=if($FallbackRestoreSlot -ge 0){[string]$FallbackRestoreSlot}else{$null}
+    $env:GENERALS_RESYNC_TEST_FALLBACK_ALL=if($RejectAllFallbacks){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_RETRY_RESTORE=if($RetryRestore){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_LOAD_RESAVE=if($ResaveLoadedSnapshot){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_LOAD_ONLY=if($LoadOnlySnapshot){(Resolve-Path -LiteralPath $LoadOnlySnapshot).Path}else{$null}
@@ -639,6 +647,31 @@ public static class PrivateReconnectStallTest {
         }
         if($logs[0] -notmatch 'PRIVATE_LAN_DECISION action=0 target=-1'){throw 'Tie did not commit manual retry'}
       }
+      if($FallbackRestoreSlot -ge 0){
+          $expectedDonor=if($HostFault){2}else{1}
+          foreach($l in $logs){
+              if($l -notmatch 'PRIVATE_LAN_ORIGINAL_BACKUP slot=\d+ available=1 stable=1' -or
+                 $l -notmatch 'PRIVATE_LAN_CANDIDATE_DECISION round=0 donor=\d+ action=2'){throw "Original backup or alternate decision not verified: $run"}
+          }
+          if([regex]::Matches($logs[$FallbackRestoreSlot],"TEST_CANDIDATE_VERIFICATION_REJECTED round=0 slot=$FallbackRestoreSlot\b").Count -ne 2){throw "First candidate did not exhaust both local restore attempts: $run"}
+          if($RejectAllFallbacks){
+              foreach($l in $logs){
+                  if($l -notmatch "PRIVATE_LAN_CANDIDATE_DECISION round=$($n-1) donor=\d+ action=0" -or
+                     $l -notmatch 'PRIVATE_LAN_RECOVERY_FAILED' -or
+                     $l -match 'PRIVATE_LAN_CANDIDATE_COMMITTED|LIVE_HOST_RESUME|LIVE_CLIENT_RESUME|PRIVATE_LAN_ALL_READY|PRIVATE_LAN_RECOVERY_PASS'){
+                      throw "Exhausted candidates did not fail closed: $run"
+                  }
+              }
+              Write-Host "ALL_CANDIDATES_REJECTED_PASS players=$n rejected_slot=$FallbackRestoreSlot candidates=$n"
+              continue
+          }
+          foreach($l in $logs){
+              if($l -notmatch "PRIVATE_LAN_CANDIDATE_COMMITTED round=1 donor=$expectedDonor\b"){throw "Alternate original donor not committed: $run"}
+          }
+          if($logs[0] -notmatch "LIVE_DONOR_SNAPSHOT_RECEIVED slot=$expectedDonor .*round=1" -or
+             $logs[$expectedDonor] -notmatch "LIVE_DONOR_SNAPSHOT_SENT slot=$expectedDonor .*round=1"){throw "Alternate original backup upload/relay not observed: $run"}
+          Write-Host "ALTERNATE_DONOR_VERIFIED rejecting_slot=$FallbackRestoreSlot donor=$expectedDonor peers=$n"
+      }
       if($RetryRestore){
           foreach($l in $logs){if($l -notmatch 'TEST_RESTORE_FIRST_VERIFICATION_REJECTED' -or $l -notmatch 'PRIVATE_LAN_RESTORE_RETRY role=(host|guest) attempt=2'){throw "Expected automatic restore retry not observed: $run"}}
           Write-Host "RESTORE_RETRY_VERIFIED peers=$n"
@@ -748,7 +781,11 @@ public static class PrivateReconnectStallTest {
         if([int]$Matches[1] -ge $detected){throw 'F8 fault did not precede native mismatch'}
       }elseif($fault -notmatch "NATIVE_FAULT_INJECTED frame=$Frame\b"){throw 'Missing deliberate fault'}
       $ref=@(Get-Content (Join-Path $run 'slot0\checkpoint-frames.txt'))
-      $sha=if($TieAuthority -gt 0){
+      $sha=if($FallbackRestoreSlot -ge 0){
+          $alternateSha=(Get-FileHash (Join-Path $run "slot$expectedDonor\Save\resync-donor.sav")).Hash
+          if((Get-FileHash (Join-Path $run 'slot0\resync-received.sav')).Hash -ne $alternateSha){throw 'Coordinator did not load exact alternate original snapshot'}
+          $alternateSha
+      }elseif($TieAuthority -gt 0){
           if($logs[0] -notmatch "LIVE_DONOR_SNAPSHOT_RECEIVED slot=$TieAuthority\b" -or $logs[$TieAuthority] -notmatch "LIVE_DONOR_SNAPSHOT_SENT slot=$TieAuthority\b"){throw 'Selected tie donor upload/relay not verified'}
           $donorSha=(Get-FileHash (Join-Path $run "slot$TieAuthority\Save\resync-donor.sav")).Hash
           if((Get-FileHash (Join-Path $run 'slot0\resync-received.sav')).Hash -ne $donorSha){throw 'Coordinator did not receive selected tie snapshot'}
