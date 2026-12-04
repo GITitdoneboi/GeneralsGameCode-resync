@@ -6348,7 +6348,7 @@ StateReturnType AIEnterState::update()
 		AIUpdateInterface *ai = obj->getAI();
 		const Real dx = obj->getPosition()->x - goal->getPosition()->x;
 		const Real dy = obj->getPosition()->y - goal->getPosition()->y;
-		const Real radius = operationSalvageCaptureTarget(goal) ? operationSalvageCaptureRadius(goal) : operationSalvageCanRecruit(obj,goal)?24.0f:40.0f;
+		const Real radius = operationSalvageCaptureTarget(goal) ? operationSalvageCaptureRadius(goal) : operationSalvageCanRecruit(obj,goal)?12.0f:40.0f;
 		if (dx*dx + dy*dy < radius*radius)
 		{
             if(operationSalvageCanBoardVehicle(obj,goal))

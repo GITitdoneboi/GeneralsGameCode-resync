@@ -5104,7 +5104,7 @@ static void operationSalvageRecruitTick()
                ai->getGoalObject()!=target)continue;
             const Real dx=actor->getPosition()->x-target->getPosition()->x;
             const Real dy=actor->getPosition()->y-target->getPosition()->y;
-            if(dx*dx+dy*dy<24.0f*24.0f && (!lotus || actor->getID()<lotus->getID()))
+            if(dx*dx+dy*dy<12.0f*12.0f && (!lotus || actor->getID()<lotus->getID()))
                 lotus=actor;
         }
         const UnsignedInt deadline=target->getDisabledUntil(DISABLED_PARALYZED);

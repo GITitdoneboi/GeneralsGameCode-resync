@@ -610,11 +610,12 @@ Bool Drawable::isVisible()
 
 //-------------------------------------------------------------------------------------------------
 extern bool operationSalvageHeroDowned(const Object *hero);
+extern bool operationSalvageTranquilized(const Object *target);
 Bool Drawable::getShouldAnimate( Bool considerPower ) const
 {
 	const Object *obj = getObject();
 	// The paralysis bit stores a rescue deadline, not a frozen animation.
-	if (operationSalvageHeroDowned(obj))
+	if (operationSalvageHeroDowned(obj) || operationSalvageTranquilized(obj))
 		return TRUE;
 
 	if (obj)
@@ -2639,37 +2640,10 @@ void Drawable::draw()
     if(operationSalvageTranquilized(obj))
         replaceModelConditionFlags(MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING),FALSE);
 
-    Bool showRecruitDecal=FALSE;
-    if(salvageActive && obj && obj->isKindOf(KINDOF_INFANTRY))
-    {
-        const Object *lotus=operationSalvageRecruiter(obj);
-        if(!shared)
-            setIndicatorColor(lotus ? GameMakeColor(255,255,255,255) :
-                (TheGlobalData->m_timeOfDay==TIME_OF_DAY_NIGHT ? obj->getNightIndicatorColor() : obj->getIndicatorColor()));
-        const Player *viewer=rts::getObservedOrLocalPlayer();
-        showRecruitDecal=lotus && viewer && TheGameLogic->getDrawIconUI() &&
-            (viewer==lotus->getControllingPlayer() || viewer->getRelationship(lotus->getTeam())==ALLIES) &&
-            obj->getShroudedStatus(viewer->getPlayerIndex())==OBJECTSHROUD_CLEAR;
-    }
-    // Override the first draw module only, just as native horde decals do.
-    // Preserve the authoritative/native decal type and fade state (including
-    // actual Fanaticism upgrades) so cancellation restores it exactly.
-    if(showRecruitDecal || m_salvageRecruitDecal)
-    {
-        DrawModule **dm=getDrawModules();
-        if(*dm && showRecruitDecal!=m_salvageRecruitDecal)
-        {
-            (*dm)->setTerrainDecal(showRecruitDecal ? TERRAIN_DECAL_HORDE_WITH_FANATICISM_UPGRADE : m_terrainDecalType);
-            if(showRecruitDecal)
-            {
-                (*dm)->setTerrainDecalSize(24.0f,24.0f);
-                (*dm)->setTerrainDecalOpacity(1.0f);
-            }
-            else if(m_terrainDecalType!=TERRAIN_DECAL_NONE)
-                (*dm)->setTerrainDecalOpacity(m_decalOpacity);
-            m_salvageRecruitDecal=showRecruitDecal;
-        }
-    }
+    // No custom recruitment ground decal. Preserve native upgrade decals.
+    if(salvageActive && obj && obj->isKindOf(KINDOF_INFANTRY) && !shared)
+        setIndicatorColor(operationSalvageTranquilized(obj) ? GameMakeColor(255,255,255,255) :
+            (TheGlobalData->m_timeOfDay==TIME_OF_DAY_NIGHT ? obj->getNightIndicatorColor() : obj->getIndicatorColor()));
 	// Shared units use ONLY the reservation colour, never the owning colour
 	// first. W3DModelDraw is a no-op when the selected colour is unchanged.
 	if (shared)

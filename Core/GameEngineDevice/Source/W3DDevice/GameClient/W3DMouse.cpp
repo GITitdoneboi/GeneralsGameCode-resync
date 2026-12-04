@@ -483,6 +483,29 @@ void W3DMouse::draw()
 	//make sure the correct cursor image is selected
 	setCursor(m_currentCursor);
 
+#if RTS_ZEROHOUR
+    extern bool operationSalvageOpeningEnabled();
+    // A small outlined handshake, drawn only for the Salvage recruit hint.
+    if(m_currentCursor==DEFECTOR && m_visible && TheDisplay && operationSalvageOpeningEnabled())
+    {
+        SetCursor(nullptr);
+        if(m_currentRedrawMode==RM_DX8)DX8Wrapper::Raw_Show_Cursor(FALSE);
+        if(!isThread)
+        {
+            const Int x=m_currMouse.pos.x,y=m_currMouse.pos.y;
+            const Int points[][4]={
+                {-15,-5,-9,-12},{-9,-12,-3,-8},{-3,-8,2,-11},{2,-11,8,-11},
+                {8,-11,15,-5},{15,-5,9,3},{9,3,4,8},{4,8,0,6},
+                {0,6,-3,8},{-3,8,-7,4},{-7,4,-11,1},{-11,1,-15,-5},
+                {-3,-8,-7,-2},{-7,-2,-3,1},{-3,1,2,-3},{2,-3,9,3},
+                {0,6,-3,3},{4,5,1,2},{-12,-8,-7,-3},{12,-8,7,-3}
+            };
+            for(const auto &v:points)TheDisplay->drawLine(x+v[0],y+v[1],x+v[2],y+v[3],4.0f,GameMakeColor(12,20,12,255));
+            for(const auto &v:points)TheDisplay->drawLine(x+v[0],y+v[1],x+v[2],y+v[3],2.0f,GameMakeColor(170,255,150,255));
+        }
+    }
+    else
+#endif
 	if (m_currentRedrawMode == RM_DX8 && m_currentD3DCursor != NONE)
 	{
 		//called from update thread or rendering loop.  Tells D3D where
