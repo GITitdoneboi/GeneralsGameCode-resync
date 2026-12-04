@@ -179,6 +179,9 @@ Bool TransportContain::isValidContainerFor(const Object* rider, Bool checkCapaci
 
 
 	// extend functionality
+    extern bool operationSalvagePilot(const Object *actor);
+    // A pilot is a permanent driver, never a passenger.
+    if(operationSalvagePilot(rider))return false;
 	if( OpenContain::isValidContainerFor( rider, checkCapacity ) == false )
 		return false;
 

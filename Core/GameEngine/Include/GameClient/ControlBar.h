@@ -302,6 +302,7 @@ static_assert(ARRAY_SIZE(CommandButtonMappedBorderTypeNames) == COMMAND_BUTTON_B
 //-------------------------------------------------------------------------------------------------
 class CommandButton : public Overridable
 {
+	friend class ControlBar;
 
 	MEMORY_POOL_GLUE_WITH_USERLOOKUP_CREATE( CommandButton, "CommandButton" );
 
@@ -692,6 +693,9 @@ public:
 
 	/// find existing command button if present
 	const CommandButton *findCommandButton( const AsciiString& name );
+#if RTS_ZEROHOUR
+	const CommandButton *getSalvagePilotButton();
+#endif
 
 	/// find existing command set
 	const CommandSet *findCommandSet( const AsciiString& name );

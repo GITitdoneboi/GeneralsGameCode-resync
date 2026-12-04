@@ -848,12 +848,19 @@ CommandSet::CommandSet(const AsciiString& name) :
 //-------------------------------------------------------------------------------------------------
 const CommandButton* CommandSet::getCommandButton(Int i) const
 {
-	const CommandButton* button;
-  // Check for TheGameLogic == null, cause it is in Worldbuilder, and wb gets command bar info. jba.
-	if (TheGameLogic && TheGameLogic->findControlBarOverride(m_name, i, button))
-		return button;
-
-	return m_command[i];
+	const CommandButton* button=m_command[i];
+	// Check for TheGameLogic == null for Worldbuilder.
+	if (TheGameLogic)TheGameLogic->findControlBarOverride(m_name, i, button);
+#if RTS_ZEROHOUR
+    if(button && TheControlBar && operationSalvageOpeningEnabled() &&
+        strstr(m_name.str(),"Barracks") && button->getCommandType()==GUI_COMMAND_UNIT_BUILD &&
+        button->getThingTemplate() && button->getThingTemplate()->isKindOf(KINDOF_HERO))
+    {
+        // Only the three original scenario heroes exist. Recruit pilots instead.
+        if(const CommandButton *pilot=TheControlBar->getSalvagePilotButton())return pilot;
+    }
+#endif
+	return button;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2076,6 +2083,25 @@ const CommandButton *ControlBar::findCommandButton( const AsciiString& name )
 //-------------------------------------------------------------------------------------------------
 /** Find existing command set by name */
 //-------------------------------------------------------------------------------------------------
+#if RTS_ZEROHOUR
+const CommandButton *ControlBar::getSalvagePilotButton()
+{
+    const AsciiString name("Command_SalvageTrainPilot");
+    if(const CommandButton *existing=findCommandButton(name))return existing;
+    const ThingTemplate *pilot=TheThingFactory->findTemplate("AmericaInfantryPilot");
+    if(!pilot)return nullptr;
+    CommandButton *button=newCommandButton(name);
+    button->m_command=GUI_COMMAND_UNIT_BUILD;
+    button->m_thingTemplate=pilot;
+    button->m_textLabel="OBJECT:Pilot";
+    button->m_descriptionLabel="OBJECT:Pilot";
+    button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_BUILD;
+    button->m_buttonImageName="SAPilot";
+    button->cacheButtonImage();
+    return button;
+}
+#endif
+
 const CommandSet *ControlBar::findCommandSet( const AsciiString& name )
 {
 	CommandSet *set = findNonConstCommandSet(name);

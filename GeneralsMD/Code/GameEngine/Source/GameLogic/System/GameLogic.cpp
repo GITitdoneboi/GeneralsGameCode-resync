@@ -4779,6 +4779,16 @@ bool operationSalvageCaptureTarget(const Object *target)
 	return false; // Vehicles require an infantry crew, never a capture countdown.
 }
 
+// Stock pilots are used as permanent ground-vehicle crews in Salvage.
+bool operationSalvagePilot(const Object *actor)
+{
+    return actor && operationSalvageParticipant(actor->getControllingPlayer()) &&
+        actor->getTemplate() &&
+        (actor->getTemplate()->getName().compareNoCase("AmericaInfantryPilot")==0 ||
+         actor->getTemplate()->getName().compareNoCase("AirF_AmericaInfantryPilot")==0 ||
+         actor->getTemplate()->getName().compareNoCase("Lazr_AmericaInfantryPilot")==0 ||
+         actor->getTemplate()->getName().compareNoCase("SupW_AmericaInfantryPilot")==0);
+}
 bool operationSalvageCanBoardVehicle(const Object *actor,const Object *target)
 {
     if(!actor || !target || !operationSalvageOpeningEnabled() ||
@@ -4793,6 +4803,8 @@ bool operationSalvageCanBoardVehicle(const Object *actor,const Object *target)
     const bool vacant=target->isDisabledByType(DISABLED_UNMANNED) ||
         target->getControllingPlayer()==ThePlayerList->getNeutralPlayer();
     const bool friendly=owner->getRelationship(target->getTeam())==ALLIES;
+    if(operationSalvagePilot(actor))
+        return (vacant && contain->getContainCount()==0) || (friendly && target->isCaptured());
     if(vacant && contain->getContainCount()==0)
         return actor->getTransportSlotCount()>0 && actor->getTransportSlotCount()<=contain->getContainMax();
     return friendly && contain->isValidContainerFor(actor,TRUE);
@@ -4802,6 +4814,19 @@ bool operationSalvageBoardVehicle(Object *actor,Object *target)
 {
     if(!operationSalvageCanBoardVehicle(actor,target))return false;
     ContainModuleInterface *contain=target->getContain();
+    if(operationSalvagePilot(actor))
+    {
+        Player *owner=actor->getControllingPlayer();
+        if(!operationSalvageParticipant(target->getControllingPlayer()))
+            target->setTeam(owner->getDefaultTeam());
+        target->clearDisabled(DISABLED_UNMANNED);
+        // In Salvage, CAPTURED is the temporary passenger-operated flag.
+        // Removing it models an implicit permanent driver, just like stock vehicles.
+        target->setCaptured(false);
+        owner->getDefaultTeam()->setActive();
+        TheGameLogic->destroyObject(actor);
+        return true;
+    }
     if(target->isDisabledByType(DISABLED_UNMANNED) ||
        target->getControllingPlayer()==ThePlayerList->getNeutralPlayer())
     {

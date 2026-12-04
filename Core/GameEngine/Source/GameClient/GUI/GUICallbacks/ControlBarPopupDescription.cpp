@@ -404,6 +404,11 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
 
 		name = TheGameText->fetch(commandButton->getTextLabel().str());
 #if RTS_ZEROHOUR
+        if(commandButton->getName().compareNoCase("Command_SalvageTrainPilot")==0)
+        {
+            name=UnicodeString(L"Pilot");
+            descrip=UnicodeString(L"Recruit an unarmed pilot. Order the pilot into an unmanned or temporarily crewed friendly ground vehicle to permanently crew it. The pilot is consumed and does not occupy a passenger slot.");
+        }
         // The Salvage Lotus uses her native building capture power to recruit infantry.
         if(commandButton->getSpecialPowerTemplate() &&
            commandButton->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)

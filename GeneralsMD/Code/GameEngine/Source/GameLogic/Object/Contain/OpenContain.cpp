@@ -869,6 +869,14 @@ void OpenContain::onCollide( Object *other, const Coord3D *loc, const Coord3D *n
 	// (huh huh, he said "enter")
 	if (ai->getEnterTarget() != getObject())
 		return;
+    extern bool operationSalvagePilot(const Object *actor);
+    extern bool operationSalvageBoardVehicle(Object *actor,Object *target);
+    if(operationSalvagePilot(other) && getObject()->isKindOf(KINDOF_VEHICLE))
+    {
+        // Collision may happen before AIEnterState's proximity check.
+        operationSalvageBoardVehicle(other,getObject());
+        return;
+    }
 
 	// last-minute change: don't allow units from multiple (different) players to occupy the same
 	// unit. so eject everyone else if they aren't controlled by the same player. (srj)

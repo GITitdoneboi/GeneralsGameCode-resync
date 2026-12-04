@@ -1559,6 +1559,9 @@ Bool ThingTemplate::isEquivalentTo(const ThingTemplate* tt) const
 //-------------------------------------------------------------------------------------------------
 Bool ThingTemplate::isBuildableItem() const
 {
+#if RTS_ZEROHOUR
+    if(operationSalvageOpeningEnabled() && getName().compareNoCase("AmericaInfantryPilot")==0)return true;
+#endif
 	return (getBuildCost() != 0);
 }
 
@@ -1575,7 +1578,11 @@ Int ThingTemplate::calcCostToBuild( const Player* player) const
 	// changePercent format is "-.2 equals 20% cheaper"
 	Real factionModifier = 1 + player->getProductionCostChangePercent( getName() );
 	factionModifier *= player->getProductionCostChangeBasedOnKindOf( m_kindof );
-	return getBuildCost() * factionModifier * player->getHandicap()->getHandicap(Handicap::BUILDCOST, this);
+    Int cost=getBuildCost();
+#if RTS_ZEROHOUR
+    if(operationSalvageParticipant(player) && getName().compareNoCase("AmericaInfantryPilot")==0)cost=200;
+#endif
+	return cost * factionModifier * player->getHandicap()->getHandicap(Handicap::BUILDCOST, this);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1586,6 +1593,10 @@ Int ThingTemplate::calcCostToBuild( const Player* player) const
 Int ThingTemplate::calcTimeToBuild( const Player* player) const
 {
 	Int buildTime = getBuildTime() * LOGICFRAMES_PER_SECOND;
+#if RTS_ZEROHOUR
+    if(operationSalvageParticipant(player) && getName().compareNoCase("AmericaInfantryPilot")==0)
+        buildTime=5*LOGICFRAMES_PER_SECOND;
+#endif
 	buildTime *= player->getHandicap()->getHandicap(Handicap::BUILDTIME, this);
 
 	Real factionModifier = 1 + player->getProductionTimeChangePercent( getName() );

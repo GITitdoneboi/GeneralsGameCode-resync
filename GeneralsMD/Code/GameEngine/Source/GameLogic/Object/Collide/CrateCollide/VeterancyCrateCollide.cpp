@@ -74,6 +74,10 @@ Bool VeterancyCrateCollide::isValidToExecute( const Object *other ) const
 		return false;
 	}
 
+    extern bool operationSalvagePilot(const Object *actor);
+    // Prevent the native veterancy crate from consuming a purchased crew
+    // before the Salvage boarding system assigns permanent ownership.
+    if(d->m_isPilot && operationSalvagePilot(getObject()))return false;
 	if(!CrateCollide::isValidToExecute(other))
 		return false;
 
