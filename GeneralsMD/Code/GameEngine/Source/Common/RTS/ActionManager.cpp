@@ -1077,6 +1077,15 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 
 	Relationship r = obj->getRelationship(objectToCapture);
 
+    // Salvage Lotus can recruit infantry and capture neutral structures at rank one.
+    // Enemy-owned structures require her rank-three building-capture perk.
+    extern bool operationSalvageSkillUnlocked(const Object *,Int);
+    if (isOwnerBlackLotus && obj->getName().startsWithNoCase("salvage_hero_lotus") &&
+        objectToCapture->isKindOf(KINDOF_STRUCTURE) &&
+        objectToCapture->getControllingPlayer()!=ThePlayerList->getNeutralPlayer() &&
+        !operationSalvageSkillUnlocked(obj,8))
+        return false;
+
 	// ensure that it's capturable, and not allied
 	// exception: we can always capture enemy bldgs, regardless of kindof
 	if (!(r == ENEMIES || (objectToCapture->isKindOf(KINDOF_CAPTURABLE) && r != ALLIES)))
@@ -1116,8 +1125,7 @@ Bool ActionManager::canDisableVehicleViaHacking( const Object *obj, const Object
 {
     extern bool operationSalvageSkillUnlocked(const Object *,Int);
     if(obj && objectToHack && obj->getName().startsWithNoCase("salvage_hero_lotus") &&
-       (!operationSalvageSkillUnlocked(obj,8) ||
-        (objectToHack->isKindOf(KINDOF_AIRCRAFT) && !operationSalvageSkillUnlocked(obj,10))))return false;
+       objectToHack->isKindOf(KINDOF_AIRCRAFT) && !operationSalvageSkillUnlocked(obj,10))return false;
 
 	// sanity
 	if( obj == nullptr || objectToHack == nullptr )

@@ -1661,6 +1661,14 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
         return;
       }
 
+      // Check the perk again when the capture completes, in case the target changed owners.
+      extern bool operationSalvageSkillUnlocked(const Object *,Int);
+      if (spTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING &&
+          object->getName().startsWithNoCase("salvage_hero_lotus") &&
+          target->isKindOf(KINDOF_STRUCTURE) &&
+          target->getControllingPlayer()!=ThePlayerList->getNeutralPlayer() &&
+          !operationSalvageSkillUnlocked(object,8))
+        return;
       if( target->checkAndDetonateBoobyTrap(getObject()) )
       {
         // Whoops, it was mined.  Cancel if it or us is now dead.

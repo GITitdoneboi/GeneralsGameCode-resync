@@ -238,11 +238,11 @@ void ControlBar::populatePurchaseScience( Player* player )
     if(salvageRole>=0)
     {
         const Int first=salvageRole==0?2:salvageRole==1?8:5;
-        const Int skills[]={0,1,first,first+1,first+2};
+        const Int skills[]={0,1,salvageRole==1?9:first,salvageRole==1?8:first+1,first+2};
         GameWindow *slots[]={m_sciencePurchaseWindowsRank1[0],m_sciencePurchaseWindowsRank1[1],
             m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0]};
         const char *labels[]={"Repair","Fire Rate","Bldg Charge","Veh Charge","Aircraft",
-            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Vehicle Hack","Stealth Heal","Aircraft Hack"};
+            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack"};
         for(Int i=0;i<5;++i)
         {
             GameWindow *win=slots[i];
@@ -261,7 +261,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
                     "SSRepair","SSAutoLoader","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
-                    "SSSniperAttack","SNBunker","SUbattlebus","SSVehicleHack","SAAmbulance","SSPlaneLaserMissiles"
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SAAmbulance","SSPlaneLaserMissiles"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
                 if(!icon && TheMappedImageCollection)
