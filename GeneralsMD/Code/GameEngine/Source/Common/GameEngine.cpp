@@ -1365,6 +1365,16 @@ static void privateRestoreTestDelay(FILE *log,const char *variable,const char *r
     Sleep(delay);
 }
 
+// Exercise the bounded reload path without corrupting the authoritative state.
+static bool privateTestRejectFirstRestore(FILE *log,int attempt)
+{
+    if(attempt!=0 || !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_RETRY_RESTORE",nullptr,0))return false;
+    fprintf(log,"TEST_RESTORE_FIRST_VERIFICATION_REJECTED\n");fflush(log);
+    return true;
+}
+
 struct PrivateStateDiagnostic
 {
     UnsignedInt parts[5]={}; // object, player, partition, AI, object-word count
@@ -2417,27 +2427,36 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
             HostReloadScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE","1");}
             ~HostReloadScope(){SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);}
         };
-        SaveCode loaded;
-        { HostReloadScope scope; loaded=TheGameState->loadGame(info); }
-        const bool sameNetwork=TheNetwork==originalNetwork;
-        const bool sameRoster=loaded==SC_OK && sameNetwork && privateCheckRoster(roster);
-        const UnsignedInt restoredFrame=loaded==SC_OK?TheGameLogic->getFrame():0;
-        const UnsignedInt restoredCRC=loaded==SC_OK?TheGameLogic->getCRC(CRC_RECALC):0;
-        const UnsignedInt restoredRNG=loaded==SC_OK?GetGameLogicRandomSeedCRC():0;
-        const ObjectID restoredCounter=loaded==SC_OK?TheGameLogic->getObjectIDCounter():INVALID_ID;
-        if(loaded!=SC_OK || !sameNetwork || !sameRoster || restoredFrame!=frame ||
-           restoredCRC!=crc || restoredRNG!=rng || restoredCounter!=authoritativeObjectIDCounter)
+        for(int restoreAttempt=0;restoreAttempt<2;++restoreAttempt)
         {
-            fprintf(log,"PRIVATE_LAN_HOST_RELOAD_FAILED code=%d network=%d roster=%d frame=%u expected_frame=%u crc=%08X expected_crc=%08X rng=%08X expected_rng=%08X next_object=%u expected_object=%u\n",
-                (int)loaded,(int)sameNetwork,(int)sameRoster,restoredFrame,frame,restoredCRC,crc,restoredRNG,rng,(unsigned)restoredCounter,(unsigned)authoritativeObjectIDCounter);
-            if(loaded==SC_OK)privateLogReloadDifference(log,states[authority.donor]);
-            if(loaded==SC_OK && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0))
-                checkpointCRC("host-reload-failed");
-            fflush(log);
-            return false;
+            SaveCode loaded;
+            { HostReloadScope scope; loaded=TheGameState->loadGame(info); }
+            const bool sameNetwork=TheNetwork==originalNetwork;
+            const bool sameRoster=loaded==SC_OK && sameNetwork && privateCheckRoster(roster);
+            const UnsignedInt restoredFrame=loaded==SC_OK?TheGameLogic->getFrame():0;
+            const UnsignedInt restoredCRC=loaded==SC_OK?TheGameLogic->getCRC(CRC_RECALC):0;
+            const UnsignedInt restoredRNG=loaded==SC_OK?GetGameLogicRandomSeedCRC():0;
+            const ObjectID restoredCounter=loaded==SC_OK?TheGameLogic->getObjectIDCounter():INVALID_ID;
+            if(loaded!=SC_OK || !sameNetwork || !sameRoster || restoredFrame!=frame ||
+               restoredCRC!=crc || restoredRNG!=rng || restoredCounter!=authoritativeObjectIDCounter ||
+               privateTestRejectFirstRestore(log,restoreAttempt))
+            {
+                fprintf(log,"PRIVATE_LAN_HOST_RELOAD_FAILED code=%d network=%d roster=%d frame=%u expected_frame=%u crc=%08X expected_crc=%08X rng=%08X expected_rng=%08X next_object=%u expected_object=%u\n",
+                    (int)loaded,(int)sameNetwork,(int)sameRoster,restoredFrame,frame,restoredCRC,crc,restoredRNG,rng,(unsigned)restoredCounter,(unsigned)authoritativeObjectIDCounter);
+                if(loaded==SC_OK)privateLogReloadDifference(log,states[authority.donor]);
+                if(loaded==SC_OK && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0))
+                    checkpointCRC("host-reload-failed");
+                fflush(log);
+                if(restoreAttempt==0 && loaded==SC_OK && sameNetwork && sameRoster && restoredFrame==frame){
+                    fprintf(log,"PRIVATE_LAN_RESTORE_RETRY role=host attempt=2\n");fflush(log);
+                    continue;
+                }
+                return false;
+            }
+            fprintf(log,"PRIVATE_LAN_HOST_OBJECT_COUNTER next=%u\n",(unsigned)restoredCounter);
+            fprintf(log,"PRIVATE_LAN_HOST_RELOAD_VERIFIED frame=%u\n",frame);fflush(log);
+            break;
         }
-        fprintf(log,"PRIVATE_LAN_HOST_OBJECT_COUNTER next=%u\n",(unsigned)restoredCounter);
-        fprintf(log,"PRIVATE_LAN_HOST_RELOAD_VERIFIED frame=%u\n",frame);fflush(log);
     }
     // The payload is the unmodified selected authority state. Apply the authenticated
     // disconnect locally, then each survivor applies it after loading.
@@ -2689,18 +2708,28 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
     };
     if(privateMode)recoveryProgress(RecoveryStage::Restore);
     if(privateMode) privateRestoreTestDelay(log,"GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS","GUEST");
-    SaveCode loaded;
-    { ScopedRecoveryLoad scope(originalNetwork!=nullptr); loaded=TheGameState->loadGame(info); }
-    if (originalNetwork && originalNetwork != TheNetwork)
-    { fprintf(log,"LIVE_NETWORK_NOT_PRESERVED\n"); return false; }
-    if (originalNetwork) fprintf(log,"LIVE_NETWORK_PRESERVED local_slot=%u\n",TheNetwork->getLocalPlayerID());
-    if (loaded!=SC_OK) { fprintf(log,"LIVE_LOAD_FAILED code=%d\n",(int)loaded); return false; }
-    UnsignedInt restoredCRC=checkpointCRC("after-live-load"), restoredRNG=GetGameLogicRandomSeedCRC();
-    if (TheGameLogic->getFrame()!=frame || restoredCRC!=header[3] || restoredRNG!=header[4] ||
-        (privateMode && ((UnsignedInt)TheGameLogic->getObjectIDCounter()!=selectedCounter || !privateCheckRoster(table[3]))))
+    UnsignedInt restoredCRC=0,restoredRNG=0;
+    for(int restoreAttempt=0;restoreAttempt<(privateMode?2:1);++restoreAttempt)
     {
-        fprintf(log,"LIVE_RESTORE_DIVERGED frame=%u crc=%08X rng=%08X\n",(unsigned int)TheGameLogic->getFrame(),restoredCRC,restoredRNG);
-        return false;
+        SaveCode loaded;
+        { ScopedRecoveryLoad scope(originalNetwork!=nullptr); loaded=TheGameState->loadGame(info); }
+        if (originalNetwork && originalNetwork != TheNetwork)
+        { fprintf(log,"LIVE_NETWORK_NOT_PRESERVED\n"); return false; }
+        if (originalNetwork) fprintf(log,"LIVE_NETWORK_PRESERVED local_slot=%u\n",TheNetwork->getLocalPlayerID());
+        if (loaded!=SC_OK) { fprintf(log,"LIVE_LOAD_FAILED code=%d\n",(int)loaded); return false; }
+        restoredCRC=checkpointCRC("after-live-load"); restoredRNG=GetGameLogicRandomSeedCRC();
+        if (TheGameLogic->getFrame()!=frame || restoredCRC!=header[3] || restoredRNG!=header[4] ||
+            (privateMode && ((UnsignedInt)TheGameLogic->getObjectIDCounter()!=selectedCounter ||
+                !privateCheckRoster(table[3]) || privateTestRejectFirstRestore(log,restoreAttempt))))
+        {
+            fprintf(log,"LIVE_RESTORE_DIVERGED frame=%u crc=%08X rng=%08X\n",(unsigned int)TheGameLogic->getFrame(),restoredCRC,restoredRNG);
+            if(privateMode && restoreAttempt==0 && TheGameLogic->getFrame()==frame && privateCheckRoster(table[3])){
+                fprintf(log,"PRIVATE_LAN_RESTORE_RETRY role=guest attempt=2\n");fflush(log);
+                continue;
+            }
+            return false;
+        }
+        break;
     }
     if(kicked>0){
         if(!privateLanRecoveryNetworkRemove(kicked) || !privateCheckRoster(survivorMask) ||
@@ -5792,6 +5821,12 @@ static void runCheckpointRoundTripProbe()
                         if(f){fprintf(f,"object_crc=%08X\nplayer_crc=%08X\npartition_crc=%08X\nai_crc=%08X\n",parts[0],parts[1],parts[2],parts[3]);
                             for(size_t i=0;i+1<objects.size();i+=2)fprintf(f,"object_id=%u crc=%08X\n",objects[i],objects[i+1]);
                             fclose(f);}
+                    }
+                    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOAD_RESAVE",nullptr,0)){
+                        SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");
+                        const SaveResult saved=TheGameState->saveGame(AsciiString("probe-restored.sav"),UnicodeString(L"Restored probe"),SAVE_FILE_TYPE_NORMAL);
+                        SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);
+                        fprintf(result,"LOAD_RESAVE code=%d\n",(int)saved.saveCode);
                     }
                 }else fprintf(result,"LOAD_ONLY_FAILED code=%d\n",(int)loaded);
                 fclose(result);

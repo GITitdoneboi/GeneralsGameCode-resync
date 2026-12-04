@@ -12,6 +12,8 @@ param(
   [ValidateRange(0,60)][int]$GuestRestoreDelaySeconds=0,
   [ValidateRange(0,2147483647)][int]$Seed=0,
   [ValidatePattern('^(Random|Faction[A-Za-z0-9]+)$')][string[]]$Factions,
+  [switch]$RetryRestore,
+  [switch]$ResaveLoadedSnapshot,
   [string]$LoadOnlySnapshot,
   [ValidatePattern('^[0-9A-Fa-f]{8}$')][string]$ExpectedLoadCRC,
   [ValidatePattern('^[0-9A-Fa-f]{8}$')][string]$ExpectedLoadRNG,
@@ -83,6 +85,8 @@ if($HostFault -and (!$LateToken -or $WrongToken -or $LoadOnlySnapshot -or $Repea
 if($DropPeerAfterSnapshot -and (!$LateToken -or $WrongToken -or $RepeatDecision -or $LoadOnlySnapshot -or $ObjectIDGap -or $GuestRestoreDelaySeconds -lt 5)){throw 'DropPeerAfterSnapshot requires an authenticated normal fault, and guest delay of at least five seconds.'}
 if($ObjectIDGap -and (!$LateToken -or $KeyFault -or $LoadOnlySnapshot -or $WrongToken -or $RepeatDecision)){throw 'ObjectIDGap requires a normal native fault with LateToken.'}
 if(($ExpectedLoadCRC -or $ExpectedLoadRNG) -and (!$LoadOnlySnapshot -or !$ExpectedLoadCRC -or !$ExpectedLoadRNG)){throw 'ExpectedLoadCRC and ExpectedLoadRNG require each other and LoadOnlySnapshot.'}
+if($RetryRestore -and (!$LateToken -or $LoadOnlySnapshot -or $WrongToken -or $KeyFault -or $LiveRollback -or $RepeatDecision -or $DropPeerAfterSnapshot)){throw 'RetryRestore needs a normal authenticated mismatch fixture.'}
+if($ResaveLoadedSnapshot -and !$LoadOnlySnapshot){throw 'ResaveLoadedSnapshot requires LoadOnlySnapshot.'}
 if($LoadOnlySnapshot -and (!$LateToken -or $RepeatDecision -or $KeyFault -or $WrongToken -or $Frame -lt 21)){throw "Load-only requires LateToken, no alternate fault options and Frame >= 21."}
 if($RepeatDecision -and (!$LateToken -or $WrongToken -or $FollowFrames -lt 600)){throw 'RepeatDecision requires -LateToken, valid tokens and at least 600 follow frames.'}
 if($RepeatSlot -and !$RepeatDecision){throw 'RepeatSlot requires RepeatDecision.'}
@@ -179,7 +183,7 @@ if($NoLegacyDependencies){
   if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 }
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_RETRY_RESTORE','GENERALS_RESYNC_TEST_LOAD_RESAVE','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -191,6 +195,8 @@ try{
     $env:GENERALS_RESYNC_TEST_SEED="$Seed"
     $env:GENERALS_RESYNC_TEST_FACTIONS=if($Factions){$Factions -join ','}else{$null}
     $env:GENERALS_RESYNC_TEST_AI_PLAYERS="$AIPlayers"
+    $env:GENERALS_RESYNC_TEST_RETRY_RESTORE=if($RetryRestore){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_LOAD_RESAVE=if($ResaveLoadedSnapshot){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_LOAD_ONLY=if($LoadOnlySnapshot){(Resolve-Path -LiteralPath $LoadOnlySnapshot).Path}else{$null}
     $run=Join-Path $root ('build\multi-resync-tests\'+(Get-Date -Format 'yyyyMMdd-HHmmss')+"-$n-"+[Guid]::NewGuid().ToString('N').Substring(0,8))
     # Game lockstep uses UDP while recovery uses TCP. Probe both protocols
@@ -633,8 +639,13 @@ public static class PrivateReconnectStallTest {
         }
         if($logs[0] -notmatch 'PRIVATE_LAN_DECISION action=0 target=-1'){throw 'Tie did not commit manual retry'}
       }
+      if($RetryRestore){
+          foreach($l in $logs){if($l -notmatch 'TEST_RESTORE_FIRST_VERIFICATION_REJECTED' -or $l -notmatch 'PRIVATE_LAN_RESTORE_RETRY role=(host|guest) attempt=2'){throw "Expected automatic restore retry not observed: $run"}}
+          Write-Host "RESTORE_RETRY_VERIFIED peers=$n"
+      }
       if($LoadOnlySnapshot){
         $logs|Write-Host
+          if($ResaveLoadedSnapshot){foreach($l in $logs){if($l -notmatch 'LOAD_RESAVE code=0'){throw "Restored snapshot was not saved: $run"}}}
           foreach($l in $logs){if($l -notmatch 'LOAD_ONLY_PASS frame='){throw "Saved checkpoint failed load-only probe: $run"}}
           if(@($logs|Select-Object -Unique).Count -ne 1){throw "Load-only checksums differ: $run"}
           if($ExpectedLoadCRC -and ($logs[0] -notmatch "crc=$ExpectedLoadCRC rng=$ExpectedLoadRNG")){throw "Loaded checkpoint differs from authoritative CRC/RNG: $run"}

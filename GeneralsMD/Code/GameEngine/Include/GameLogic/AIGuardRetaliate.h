@@ -143,6 +143,7 @@ private:
 
 	GuardRetaliateExitConditions m_exitConditions;
 	AIAttackState *m_attackState;
+	Bool m_loadedGuardSubState = FALSE;
 	AIEnterState *m_enterState;
 };
 
@@ -190,6 +191,7 @@ private:
 
 	GuardRetaliateExitConditions m_exitConditions;
 	AIAttackState *m_attackState;
+	Bool m_loadedGuardSubState = FALSE;
 };
 
 //--------------------------------------------------------------------------------------
@@ -250,6 +252,7 @@ private:
 	AIGuardRetaliateMachine* getGuardMachine() { return (AIGuardRetaliateMachine*)getMachine(); }
 	GuardRetaliateExitConditions m_exitConditions;
 	AIAttackState *m_attackState;
+	Bool m_loadedGuardSubState = FALSE;
 };
 
 //--------------------------------------------------------------------------------------

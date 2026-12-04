@@ -49,6 +49,7 @@
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/CollideModule.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/Weapon.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/PolygonTrigger.h"
 
@@ -337,6 +338,56 @@ void AIGuardRetaliateMachine::loadPostProcess()
 {
 }
 
+// Private checkpoints must retain the active guard submachine and its original
+// exit deadline. Calling onEnter during restoration starts a different attack,
+// resets its shot count, and can restart its path and aim.
+static XferVersion guardSnapshotVersion(Xfer *xfer)
+{
+    return xfer->getXferMode()!=XFER_SAVE ||
+        GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr,0) ? 2 : 1;
+}
+
+static void xferGuardExitConditions(Xfer *xfer,GuardRetaliateExitConditions &conditions)
+{
+    xfer->xferInt(&conditions.m_conditionsToConsider);
+    xfer->xferCoord3D(&conditions.m_center);
+    xfer->xferReal(&conditions.m_radiusSqr);
+    xfer->xferUnsignedInt(&conditions.m_attackGiveUpFrame);
+}
+
+static void xferGuardAttack(Xfer *xfer,StateMachine *machine,GuardRetaliateExitConditions &conditions,AIAttackState *&attack)
+{
+    Bool present=attack!=nullptr;
+    xfer->xferBool(&present);
+    if(xfer->getXferMode()==XFER_LOAD){
+        if(!present){deleteInstance(attack);attack=nullptr;}
+        else if(!attack)attack=newInstance(AIAttackState)(machine,false,true,false,&conditions);
+    }
+    if(present)xfer->xferSnapshot(attack);
+}
+
+// Version 1 checkpoint files omitted the submachine. Reconstruct it as before,
+// but do not overwrite the authoritative weapon counters while re-entering.
+static void restoreLegacyGuardState(State *state)
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr,0)){
+        state->onEnter();
+        return;
+    }
+    Object *owner=state->getMachineOwner();
+    Int shots[WEAPONSLOT_COUNT]={};
+    bool present[WEAPONSLOT_COUNT]={};
+    for(Int i=0;i<WEAPONSLOT_COUNT;++i){
+        Weapon *w=owner->getWeaponInWeaponSlot((WeaponSlotType)i);
+        if(w){present[i]=true;shots[i]=w->getMaxShotCount();}
+    }
+    state->onEnter();
+    for(Int i=0;i<WEAPONSLOT_COUNT;++i){
+        Weapon *w=owner->getWeaponInWeaponSlot((WeaponSlotType)i);
+        if(w&&present[i])w->setMaxShotCount(shots[i]);
+    }
+}
+
 //-- AIGuardRetaliateInnerState ----------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
 /** CRC */
@@ -350,11 +401,21 @@ void AIGuardRetaliateInnerState::crc( Xfer *xfer )
 // ------------------------------------------------------------------------------------------------
 void AIGuardRetaliateInnerState::xfer( Xfer *xfer )
 {
-  // version
-  XferVersion currentVersion = 1;
-  XferVersion version = currentVersion;
-  xfer->xferVersion( &version, currentVersion );
-
+    XferVersion currentVersion=guardSnapshotVersion(xfer);
+    XferVersion version=currentVersion;
+    xfer->xferVersion(&version,currentVersion);
+    if(xfer->getXferMode()==XFER_LOAD)m_loadedGuardSubState=version>=2;
+    if(version>=2){
+        xferGuardExitConditions(xfer,m_exitConditions);
+        xferGuardAttack(xfer,getMachine(),m_exitConditions,m_attackState);
+        Bool entering=m_enterState!=nullptr;
+        xfer->xferBool(&entering);
+        if(xfer->getXferMode()==XFER_LOAD){
+            if(!entering){deleteInstance(m_enterState);m_enterState=nullptr;}
+            else if(!m_enterState)m_enterState=newInstance(AIEnterState)(getMachine());
+        }
+        if(entering)xfer->xferSnapshot(m_enterState);
+    }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -362,7 +423,7 @@ void AIGuardRetaliateInnerState::xfer( Xfer *xfer )
 // ------------------------------------------------------------------------------------------------
 void AIGuardRetaliateInnerState::loadPostProcess()
 {
-	onEnter();
+    if(!m_loadedGuardSubState)restoreLegacyGuardState(this);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -473,19 +534,22 @@ void AIGuardRetaliateOuterState::crc( Xfer *xfer )
 // ------------------------------------------------------------------------------------------------
 void AIGuardRetaliateOuterState::xfer( Xfer *xfer )
 {
-  // version
-  XferVersion currentVersion = 1;
-  XferVersion version = currentVersion;
-  xfer->xferVersion( &version, currentVersion );
-
+    XferVersion currentVersion=guardSnapshotVersion(xfer);
+    XferVersion version=currentVersion;
+    xfer->xferVersion(&version,currentVersion);
+    if(xfer->getXferMode()==XFER_LOAD)m_loadedGuardSubState=version>=2;
+    if(version>=2){
+        xferGuardExitConditions(xfer,m_exitConditions);
+        xferGuardAttack(xfer,getMachine(),m_exitConditions,m_attackState);
+    }
 }
 
 // ------------------------------------------------------------------------------------------------
 /** Load post process */
 // ------------------------------------------------------------------------------------------------
 void AIGuardRetaliateOuterState::loadPostProcess()
-{						 AIGuardRetaliateOuterState
-	onEnter();
+{
+    if(!m_loadedGuardSubState)restoreLegacyGuardState(this);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -865,16 +929,19 @@ void AIGuardRetaliateAttackAggressorState::crc( Xfer *xfer )
 //-------------------------------------------------------------------------------------------------
 void AIGuardRetaliateAttackAggressorState::xfer( Xfer *xfer )
 {
-  // version
-  XferVersion currentVersion = 1;
-  XferVersion version = currentVersion;
-  xfer->xferVersion( &version, currentVersion );
-
+    XferVersion currentVersion=guardSnapshotVersion(xfer);
+    XferVersion version=currentVersion;
+    xfer->xferVersion(&version,currentVersion);
+    if(xfer->getXferMode()==XFER_LOAD)m_loadedGuardSubState=version>=2;
+    if(version>=2){
+        xferGuardExitConditions(xfer,m_exitConditions);
+        xferGuardAttack(xfer,getMachine(),m_exitConditions,m_attackState);
+    }
 }
 
 //-------------------------------------------------------------------------------------------------
 void AIGuardRetaliateAttackAggressorState::loadPostProcess()
 {
-	onEnter();
+    if(!m_loadedGuardSubState)restoreLegacyGuardState(this);
 }
 
