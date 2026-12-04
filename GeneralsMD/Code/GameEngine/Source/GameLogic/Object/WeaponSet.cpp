@@ -342,6 +342,22 @@ void WeaponSet::updateWeaponSet(const Object* obj)
 		m_totalDamageTypeMask.clear();
 		m_hasPitchLimit = false;
 		m_hasDamageWeapon = false;
+        // Promotion or upgrade can reconstruct the entire weapon set. Keep the
+        // original reload state long enough to restore the driver-snipe timer.
+        Weapon *previousSnipe=nullptr;
+        if(obj->getName().startsWithNoCase("salvage_hero_kell") &&
+           operationSalvageParticipant(obj->getControllingPlayer()))
+        {
+            for(Int i=0;i<WEAPONSLOT_COUNT;++i)
+            {
+                Weapon *w=m_weapons[i];
+                if(w && w->getDamageType()==DAMAGE_KILLPILOT &&
+                   w->getPossibleNextShotFrame()>TheGameLogic->getFrame())
+                {
+                    previousSnipe=w; m_weapons[i]=nullptr;break;
+                }
+            }
+        }
 		for (Int i = WEAPONSLOT_COUNT - 1; i >= PRIMARY_WEAPON ; --i)
 		{
 			deleteInstance(m_weapons[i]);
@@ -365,6 +381,18 @@ void WeaponSet::updateWeaponSet(const Object* obj)
 				// m_curWeapon = (WeaponSlotType)i;
 			}
 		}
+        if(previousSnipe)
+        {
+            for(Int i=0;i<WEAPONSLOT_COUNT;++i)
+            {
+                if(m_weapons[i] && m_weapons[i]->getDamageType()==DAMAGE_KILLPILOT)
+                {
+                    m_weapons[i]->transferNextShotStatsFrom(*previousSnipe);
+                    break;
+                }
+            }
+            deleteInstance(previousSnipe);
+        }
 		m_curWeaponTemplateSet = set;
 		//DEBUG_LOG(("WeaponSet::updateWeaponSet -- changed curweapon to %s",getCurWeapon()->getName().str()));
 	}
@@ -668,7 +696,7 @@ Int salvageKellSnipeSlot(const Object *source,const Object *victim,CommandSource
         Weapon *w=source->getWeaponInWeaponSlot((WeaponSlotType)i);
         if(w && w->getDamageType()==DAMAGE_KILLPILOT &&
            (w->getAntiMask() & getVictimAntiMask(victim)) &&
-           (w->getStatus()!=OUT_OF_AMMO || w->getAutoReloadsClip()))return i;
+           (w->getAutoReloadsClip() || w->getStatus()!=OUT_OF_AMMO))return i;
     }
     return -1;
 }

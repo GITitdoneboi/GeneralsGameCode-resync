@@ -2850,9 +2850,12 @@ void Drawable::drawIconUI()
                 for(Int slot=0;slot<WEAPONSLOT_COUNT;++slot)
                 {
                     const Weapon *w=kell->getWeaponInWeaponSlot((WeaponSlotType)slot);
-                    if(!w || w->getDamageType()!=DAMAGE_KILLPILOT || w->getStatus()==READY_TO_FIRE)continue;
-                    const Real progress=w->getPercentReadyToFire();
-                    if(progress>=1.0f)continue;
+                    if(!w || w->getDamageType()!=DAMAGE_KILLPILOT)continue;
+                    const UnsignedInt now=TheGameLogic->getFrame();
+                    const UnsignedInt deadline=w->getPossibleNextShotFrame();
+                    const UnsignedInt started=w->getLastReloadStartedFrame();
+                    if(deadline<=now || deadline<=started)continue;
+                    const Real progress=now>started?Real(now-started)/Real(deadline-started):0.0f;
                     Coord3D pos=*obj->getPosition();
                     pos.z+=obj->getContainedBy()?24.0f:max(24.0f,obj->getGeometryInfo().getMaxHeightAbovePosition()+12.0f);
                     ICoord2D screen;

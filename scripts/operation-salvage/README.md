@@ -191,6 +191,13 @@ special in Salvage. A completed hack causes normal, attributed fatal damage
 if the target is airborne; landed aircraft receive the existing temporary
 disable. Ordinary game modes keep their original target restrictions.
 
+In USA 5, a completed ground-vehicle hack instead ejects its enemy driver
+as hostile infantry and leaves the intact vehicle neutral and unmanned.
+The driver retaliates against Lotus for five seconds, then walks back to
+reclaim the vehicle if still vacant. Killing or recruiting the driver prevents
+reclaim; players capture the vehicle by boarding with real infantry. If no
+legal exit is available, the ordinary temporary disable is retained.
+
 Enemy dozers use native task state to determine availability. The original
 test map has a broader flat base area and searches more candidate build
 positions. Extended construction and direct hero-ability tests are pending.
@@ -332,9 +339,9 @@ adjustments. Build succeeded; actual visual feel needs interactive testing.
   unmanned or neutral vehicle. Additional allied passengers can board within
   capacity; an empty captured vehicle is unmanned. Native containment is
   serialized for recovery.
-- Lotus gets the installed Burton knife as her primary weapon in the preview.
-  Her existing capture power also accepts exposed hostile non-hero infantry;
-  ordinary attack orders use the knife. Vehicle capture remains crew-only.
+- Lotus has no direct weapon. Her Capture / Recruit power accepts exposed hostile
+  non-hero infantry, and the default action on eligible enemy troops is recruitment
+  with the Defector cursor. Vehicle capture remains crew-only.
 - Jarmen's charge/trap setup is instant, retaining existing explosive fuses.
   Lotus's vehicle-disable preparation is three seconds.
 - The ten-second revival is unchanged, with a progress bar but no text.
@@ -397,3 +404,7 @@ USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Ea
 - Colonel Burton's full name appears in the LAN hero selector and the Escape menu restart label is RESTART.
 - Jarmen's automatic driver-snipe selection is available inside firing garrisons; attack hints display the native driver-snipe crosshair. The real weapon recharge indicator follows him into an occupied building or vehicle.
 - Black Lotus's dedicated ground locomotor is 20% faster in the synchronized Salvage scenario, without changing ability times.
+
+- Driver-snipe reload retains its original synchronized deadline when Jarmen enters or exits garrisons, gains veterancy, reloads his infantry rifle or reconstructs his weapon set. HUD cooldown queries read the deadline without changing weapon state.
+
+- The sniper crosshair appears only when the real driver-snipe cooldown has finished; the unavailable cursor replaces the attack cursor while recharging, but a queued attack can wait for the ability.

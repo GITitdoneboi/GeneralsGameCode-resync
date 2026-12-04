@@ -36,8 +36,10 @@ Use the same test ZIP and matching game version/data on every PC.
    Barracks and other completed production buildings are shared too.
    Release your selection so another commander can select the building
    and queue units using the shared treasury.
-   Black Lotus moves 20% faster on foot. Lotus has a close-range knife, and her Capture Building power can also
-   recruit exposed enemy infantry. Her vehicle-disable hack takes 3 seconds
+   Black Lotus moves 20% faster on foot. She has no weapon: right-click exposed enemy infantry to recruit them,
+   or use her Capture / Recruit ability. The Defector cursor indicates a valid recruitment target.
+   Her vehicle hack ejects the driver, who retaliates for five seconds before trying to reclaim the vacant vehicle.
+   Her vehicle-disable hack takes 3 seconds
    to activate. Jarmen can place timed or remote charges and booby traps without a setup
    countdown; the explosives retain their usual fuse.
    Revive a downed teammate with the existing 10-second action (progress bar,

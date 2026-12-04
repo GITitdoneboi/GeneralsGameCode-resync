@@ -2867,23 +2867,46 @@ void InGameUI::createMouseoverHint( const GameMessage *msg )
 	* Changing the mouse cursor is an example
 	*/
 extern Int salvageKellSnipeSlot(const Object *,const Object *,CommandSourceType);
-static bool salvageSelectionSnipes(const DrawableList *selected,const Object *target)
+// Keep target eligibility separate from the cooldown. A ready driver-snipe
+// gets its own crosshair; a recharging Kell does not have a normal rifle
+// attack against a vehicle. Orders may wait for the real reload to finish.
+enum SalvageSnipeCursorState { SALVAGE_SNIPE_NONE, SALVAGE_SNIPE_RECHARGING, SALVAGE_SNIPE_READY };
+static SalvageSnipeCursorState salvageSnipeCursorState(const Object *source,const Object *target)
 {
-    if(!selected || !target)return false;
+    const Int slot=salvageKellSnipeSlot(source,target,CMD_FROM_PLAYER);
+    if(slot<0)return SALVAGE_SNIPE_NONE;
+    const Weapon *weapon=source->getWeaponInWeaponSlot((WeaponSlotType)slot);
+    if(!weapon)return SALVAGE_SNIPE_NONE;
+    return weapon->getPossibleNextShotFrame()<=TheGameLogic->getFrame()?
+        SALVAGE_SNIPE_READY:SALVAGE_SNIPE_RECHARGING;
+}
+static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const Object *target,Mouse::MouseCursor fallback)
+{
+    if(!selected || !target)return fallback;
+    bool recharging=false;
     for(auto draw:*selected)
     {
         const Object *source=draw?draw->getObject():nullptr;
         if(!source || !source->isLocallyCommandable())continue;
-        if(salvageKellSnipeSlot(source,target,CMD_FROM_PLAYER)>=0)return true;
+        const auto state=salvageSnipeCursorState(source,target);
+        if(state==SALVAGE_SNIPE_READY)return Mouse::SNIPE_VEHICLE;
+        if(state==SALVAGE_SNIPE_RECHARGING)recharging=true;
         const ContainModuleInterface *contain=source->getContain();
         if(contain && contain->isPassengerAllowedToFire())
             if(const ContainedItemsList *items=contain->getContainedItemsList())
                 for(const Object *rider:*items)
-                    if(rider && salvageKellSnipeSlot(rider,target,CMD_FROM_PLAYER)>=0 &&
-                       rider->getAbleToUseWeaponAgainstTarget(ATTACK_NEW_TARGET,target,target->getPosition(),CMD_FROM_PLAYER)==ATTACKRESULT_POSSIBLE)
-                        return true;
+                {
+                    if(!rider)continue;
+                    const auto riderState=salvageSnipeCursorState(rider,target);
+                    if(riderState==SALVAGE_SNIPE_NONE ||
+                       rider->getAbleToUseWeaponAgainstTarget(ATTACK_NEW_TARGET,target,target->getPosition(),CMD_FROM_PLAYER)!=ATTACKRESULT_POSSIBLE)
+                        continue;
+                    if(riderState==SALVAGE_SNIPE_READY)return Mouse::SNIPE_VEHICLE;
+                    recharging=true;
+                }
     }
-    return false;
+    // Preserve a normal attack cursor for independently selected mixed units.
+    return recharging&&selected->size()==1?Mouse::GENERIC_INVALID:fallback;
 }
 void InGameUI::createCommandHint( const GameMessage *msg )
 {
@@ -3002,10 +3025,10 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 						setMouseCursor( Mouse::WAYPOINT );
 						break;
 					case GameMessage::MSG_DO_ATTACK_OBJECT_HINT:
-                        setMouseCursor(salvageSelectionSnipes(getAllSelectedDrawables(),obj)?Mouse::SNIPE_VEHICLE:Mouse::ATTACK_OBJECT);
+                        setMouseCursor(salvageAttackCursor(getAllSelectedDrawables(),obj,Mouse::ATTACK_OBJECT));
 						break;
 					case GameMessage::MSG_DO_ATTACK_OBJECT_AFTER_MOVING_HINT:
-                        setMouseCursor(salvageSelectionSnipes(getAllSelectedDrawables(),obj)?Mouse::SNIPE_VEHICLE:Mouse::OUTRANGE);
+                        setMouseCursor(salvageAttackCursor(getAllSelectedDrawables(),obj,Mouse::OUTRANGE));
 						break;
 					case GameMessage::MSG_DO_FORCE_ATTACK_OBJECT_HINT:
 						setMouseCursor( Mouse::FORCE_ATTACK_OBJECT );
@@ -3048,7 +3071,11 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 						setMouseCursor( Mouse::CAPTUREBUILDING );
 						break;
 					case GameMessage::MSG_HACK_HINT:
-						setMouseCursor( Mouse::HACK );
+                        if(srcObj && obj && srcObj->getName().startsWithNoCase("salvage_hero_lotus") &&
+                           obj->isKindOf(KINDOF_INFANTRY) && TheActionManager->canCaptureBuilding(srcObj,obj,CMD_FROM_PLAYER))
+                            setMouseCursor(Mouse::DEFECTOR);
+                        else
+                            setMouseCursor( Mouse::HACK );
 						break;
 					case GameMessage::MSG_IMPOSSIBLE_ATTACK_HINT:
 						setMouseCursor( Mouse::GENERIC_INVALID );
@@ -3122,6 +3149,15 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 								break;
 						}
 
+                        if(t==GameMessage::MSG_VALID_GUICOMMAND_HINT && srcObj && obj &&
+                           srcObj->getName().startsWithNoCase("salvage_hero_lotus") &&
+                           obj->isKindOf(KINDOF_INFANTRY) &&
+                           m_pendingGUICommand->getSpecialPowerTemplate() &&
+                           m_pendingGUICommand->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
+                        {
+                            setMouseCursor(Mouse::DEFECTOR);
+                            break;
+                        }
 						Int index = TheMouse->getCursorIndex(cursorName);
 						if( index != Mouse::INVALID_MOUSE_CURSOR )
 						{

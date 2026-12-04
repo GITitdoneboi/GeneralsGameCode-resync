@@ -68,6 +68,7 @@
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/GlobalData.h"
+#include "Common/SpecialPower.h"
 #include "Common/BuildAssistant.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
@@ -402,6 +403,20 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
 		}
 
 		name = TheGameText->fetch(commandButton->getTextLabel().str());
+#if RTS_ZEROHOUR
+        // The Salvage Lotus uses her native building capture power to recruit infantry.
+        if(commandButton->getSpecialPowerTemplate() &&
+           commandButton->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
+        {
+            const Drawable *selected=TheInGameUI->getFirstSelectedDrawable();
+            const Object *lotus=selected?selected->getObject():nullptr;
+            if(lotus && lotus->getName().startsWithNoCase("salvage_hero_lotus"))
+            {
+                name=UnicodeString(L"Capture / Recruit");
+                descrip=UnicodeString(L"Capture an enemy building or recruit exposed enemy infantry. Right-click an eligible infantry unit to recruit it. Enemy fire interrupts recruitment.");
+            }
+        }
+#endif
 
 		if( thingTemplate && commandButton->getCommandType() != GUI_COMMAND_PURCHASE_SCIENCE )
 		{

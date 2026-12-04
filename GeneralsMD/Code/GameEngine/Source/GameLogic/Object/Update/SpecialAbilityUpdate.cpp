@@ -1438,7 +1438,12 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
         target->attemptDamage(&damage);
         break;
       }
-      // Ground vehicles and landed aircraft retain the ordinary temporary disable.
+      // Ground vehicle crews bail out in Salvage; the empty vehicle can be boarded.
+      extern bool operationSalvageEjectHackedDriver(Object *lotus,Object *vehicle);
+      if (spTemplate->getSpecialPowerType() == SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK &&
+          operationSalvageEjectHackedDriver(object,target))
+        break;
+      // Landed aircraft and vehicles with no legal exit retain temporary disable.
       target->setDisabledUntil( DISABLED_HACKED, TheGameLogic->getFrame() + data->m_effectDuration );
 
       UnsignedInt durationInterleaveFactor = 1;

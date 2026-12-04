@@ -44,6 +44,7 @@
 #include "Common/LatchRestore.h"
 #include "Common/MapObject.h"
 #include <cmath>
+#include <cstdio>
 #include "Common/MultiplayerSettings.h"
 #include "Common/OSDisplay.h"
 #include "Common/PerfTimer.h"
@@ -89,6 +90,7 @@
 #include "GameLogic/Locomotor.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/Module/StealthUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
@@ -4813,6 +4815,136 @@ static void operationSalvageAlertEnemies(const Coord3D &position, const Player *
 	}
 }
 
+// Lotus's successful ground-vehicle hack ejects its implicit driver, without
+// damaging the vehicle. The driver's serialized object name keeps the original
+// vehicle, hacker, controller and return deadline in the authoritative state.
+bool operationSalvageEjectHackedDriver(Object *lotus,Object *vehicle)
+{
+    if(!operationSalvageOpeningEnabled() || !lotus || !vehicle ||
+       !operationSalvageParticipant(lotus->getControllingPlayer()) ||
+       lotus->getName().compareNoCase("salvage_hero_lotus")!=0 ||
+       lotus->getRelationship(vehicle)!=ENEMIES ||
+       !vehicle->isKindOf(KINDOF_VEHICLE) || vehicle->isKindOf(KINDOF_AIRCRAFT) ||
+       vehicle->isEffectivelyDead() || vehicle->isDestroyed() || vehicle->isContained() ||
+       vehicle->isDisabledByType(DISABLED_UNMANNED) || !vehicle->getAI() || !vehicle->getContain())
+        return false;
+    Player *owner=vehicle->getControllingPlayer();
+    if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER)
+        return false;
+
+    const UnsignedInt attackFrames=5*LOGICFRAMES_PER_SECOND;
+    const Coord3D center=*vehicle->getPosition();
+    Coord3D exit=center;
+    const Coord3D *hacker=lotus->getPosition();
+    const Real dx=hacker->x-center.x,dy=hacker->y-center.y;
+    const Real length=(Real)std::sqrt(dx*dx+dy*dy);
+    const Real distance=vehicle->getGeometryInfo().getBoundingCircleRadius()+18.0f;
+    exit.x+=length>0.1f ? dx*distance/length : distance;
+    exit.y+=length>0.1f ? dy*distance/length : 0.0f;
+    AsciiString name;
+    name.format("salvage_hack_driver_%u_%u_%u_%u",(unsigned)vehicle->getID(),
+        (unsigned)lotus->getID(),(unsigned)owner->getPlayerIndex(),
+        (unsigned)(TheGameLogic->getFrame()+attackFrames));
+    // USA 5's native vehicles have an implicit driver separate from passengers.
+    // Spawn a real enemy infantryman adjacent to the vehicle before stripping ownership.
+    Object *driver=salvagePreviewSpawn("AmericaInfantryRanger",name.str(),owner,exit,lotus);
+    if(!driver)
+        return false; // No legal exit: retain the normal temporary vehicle disable.
+    if(!driver->getAI())
+    {
+        TheGameLogic->destroyObject(driver);
+        return false;
+    }
+    // Eject any carried troops as well, so a Humvee really is empty when boarded.
+    vehicle->getAI()->aiIdle(CMD_FROM_SCRIPT);
+    vehicle->getContain()->removeAllContained(TRUE);
+    vehicle->clearDisabled(DISABLED_HACKED);
+    vehicle->setDisabled(DISABLED_UNMANNED);
+    TheGameLogic->deselectObject(vehicle,PLAYERMASK_ALL,TRUE);
+    vehicle->setTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
+    if(vehicle->getPhysics())
+        vehicle->getPhysics()->resetDynamicPhysics();
+
+    if(StealthUpdate *stealth=lotus->getStealth())
+        stealth->markAsDetected(attackFrames);
+    driver->getAI()->aiAttackObject(lotus,NO_MAX_SHOTS_LIMIT,CMD_FROM_SCRIPT);
+    return true;
+}
+
+static void operationSalvageHackedDriverTick()
+{
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(!operationSalvageOpeningEnabled() || frame%10!=0)
+        return;
+    for(Object *driver=TheGameLogic->getFirstObject(),*next=nullptr;driver;driver=next)
+    {
+        next=driver->getNextObject();
+        if(!driver->getName().startsWithNoCase("salvage_hack_driver_") ||
+           !driver->isKindOf(KINDOF_INFANTRY) || driver->isEffectivelyDead() || driver->isDestroyed())
+            continue;
+        unsigned vehicleID,lotusID,ownerIndex,returnAt;
+        if(std::sscanf(driver->getName().str(),"salvage_hack_driver_%u_%u_%u_%u",
+                       &vehicleID,&lotusID,&ownerIndex,&returnAt)!=4)
+            continue;
+        Player *owner=driver->getControllingPlayer();
+        // Recruited/captured drivers are real friendly infantry, not returning crew.
+        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER ||
+           (unsigned)owner->getPlayerIndex()!=ownerIndex)
+        {
+            driver->setName(AsciiString::TheEmptyString);
+            continue;
+        }
+        AIUpdateInterface *ai=driver->getAI();
+        Object *vehicle=TheGameLogic->findObjectByID((ObjectID)vehicleID);
+        if(!ai || !vehicle || vehicle->isEffectivelyDead() || vehicle->isDestroyed() ||
+           vehicle->getControllingPlayer()!=ThePlayerList->getNeutralPlayer() ||
+           !vehicle->isDisabledByType(DISABLED_UNMANNED) ||
+           !vehicle->getContain() || vehicle->getContain()->getContainCount()!=0)
+        {
+            // No vacant vehicle to reclaim. Surviving crew revert to normal combat AI.
+            driver->setName(AsciiString::TheEmptyString);
+            if(ai && !ai->isAttacking())ai->aiIdle(CMD_FROM_SCRIPT);
+            continue;
+        }
+        if(driver->isContained() || driver->isDisabled())
+            continue;
+        Object *lotus=TheGameLogic->findObjectByID((ObjectID)lotusID);
+        if(frame<returnAt && lotus && !lotus->isEffectivelyDead() && !lotus->isDestroyed() &&
+           !lotus->isContained() && !lotus->isDisabledByType(DISABLED_SCRIPT_DISABLED) &&
+           driver->getRelationship(lotus)==ENEMIES)
+        {
+            if(ai->getGoalObject()!=lotus || !ai->isAttacking())
+                ai->aiAttackObject(lotus,NO_MAX_SHOTS_LIMIT,CMD_FROM_SCRIPT);
+            continue;
+        }
+        // After the retaliation window, walk back to the original vehicle.
+        // Reclaim only at boarding distance, never at a distance or from an owner.
+        const Coord3D *center=vehicle->getPosition();
+        const Coord3D *pos=driver->getPosition();
+        const Real dx=pos->x-center->x,dy=pos->y-center->y;
+        const Real d2=dx*dx+dy*dy;
+        const Real radius=vehicle->getGeometryInfo().getBoundingCircleRadius()+18.0f;
+        if(d2<=radius*radius)
+        {
+            vehicle->setTeam(driver->getTeam());
+            vehicle->clearDisabled(DISABLED_UNMANNED);
+            vehicle->clearDisabled(DISABLED_HACKED);
+            vehicle->getAI()->aiIdle(CMD_FROM_SCRIPT);
+            TheGameLogic->destroyObject(driver); // Back in the implicit pilot seat; not a kill.
+            continue;
+        }
+        if(ai->isAttacking() || ai->getGoalObject() || !ai->isMoving())
+        {
+            const Real length=(Real)std::sqrt(d2);
+            Coord3D destination=*center;
+            destination.x+=dx*(radius-5.0f)/length;
+            destination.y+=dy*(radius-5.0f)/length;
+            destination.z=TheTerrainLogic->getGroundHeight(destination.x,destination.y);
+            ai->aiMoveToPosition(&destination,CMD_FROM_SCRIPT);
+        }
+    }
+}
+
 static void operationSalvageCaptureTick()
 {
 	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
@@ -5740,6 +5872,7 @@ static void operationSalvageEngagementTick()
 			enemy->isDisabled() || !enemy->isAbleToAttack() ||
 			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)))
 			continue;
+		if(enemy->getName().startsWithNoCase("salvage_hack_driver_"))continue;
 		const bool sniper=enemy->getName().startsWithNoCase("salvage_guard_sniper_");
 		if(sniper)
 		{
@@ -6170,6 +6303,7 @@ void GameLogic::update()
 	operationSalvageEnemyBaseTick();
 	operationSalvageReviveTick();
 	operationSalvageHealingTick();
+	operationSalvageHackedDriverTick();
 	operationSalvageCaptureTick();
 	operationSalvageReinforcementTick();
 	operationSalvageEscortTick();

@@ -1206,6 +1206,8 @@ void PhysicsBehavior::onCollide( Object *other, const Coord3D *loc, const Coord3
 			//This is in fact the case, and we are doing it here because it applies to all infantry in any unmanned vehicle.
 			//This could be done via a special/new module, but doing it here doesn't require a new module update to every infantry.
 			// Salvage ground equipment requires real infantry passengers, not a consumed driver.
+			if (operationSalvageOpeningEnabled() && obj->getName().startsWithNoCase("salvage_hack_driver_"))
+				return;
 			if (operationSalvageOpeningEnabled() && obj->isKindOf(KINDOF_INFANTRY) &&
 				operationSalvageParticipant(obj->getControllingPlayer()) && other->getContain() && !other->isKindOf(KINDOF_AIRCRAFT))
 				return;

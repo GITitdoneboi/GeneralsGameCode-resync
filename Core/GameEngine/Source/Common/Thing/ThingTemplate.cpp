@@ -1402,21 +1402,6 @@ const ArmorTemplateSet* ThingTemplate::findArmorTemplateSet(const ArmorSetFlags&
 //=============================================================================
 const WeaponTemplateSet* ThingTemplate::findWeaponTemplateSet(const WeaponSetFlags& t) const
 {
-#if RTS_ZEROHOUR
-  extern bool operationSalvageCampaignPreview();
-  if (operationSalvageCampaignPreview() && getName().compareNoCase("ChinaInfantryBlackLotus") == 0)
-  {
-      const ThingTemplate *burton = TheThingFactory->findTemplate("AmericaInfantryColonelBurton", FALSE);
-      const WeaponTemplateSet *weapons = burton ? burton->findWeaponTemplateSet(WeaponSetFlags()) : nullptr;
-      const WeaponTemplate *knife = weapons ? weapons->getNth(SECONDARY_WEAPON) : nullptr;
-      if (knife)
-      {
-          static WeaponTemplateSet lotusKnife;
-          lotusKnife.initSalvageKnife(this, knife);
-          return &lotusKnife;
-      }
-  }
-#endif
   return m_weaponTemplateSetFinder.findBestInfo(m_weaponTemplateSets, t);
 }
 
@@ -1425,14 +1410,6 @@ const WeaponTemplateSet* ThingTemplate::findWeaponTemplateSet(const WeaponSetFla
 // returns false if we have no weaponsets, or they are all empty.
 Bool ThingTemplate::canPossiblyHaveAnyWeapon() const
 {
-#if RTS_ZEROHOUR
-	extern bool operationSalvageCampaignPreview();
-	if (operationSalvageCampaignPreview() && getName().compareNoCase("ChinaInfantryBlackLotus") == 0)
-	{
-		const WeaponTemplateSet *set = findWeaponTemplateSet(WeaponSetFlags());
-		if (set && set->hasAnyWeapons()) return true;
-	}
-#endif
 	for (WeaponTemplateSetVector::const_iterator it = m_weaponTemplateSets.begin();
 					it != m_weaponTemplateSets.end();
 					++it)

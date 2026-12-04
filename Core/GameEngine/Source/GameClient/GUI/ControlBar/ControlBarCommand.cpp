@@ -1315,7 +1315,7 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
             {
                 // Disabled controls use the genuine grey image, not the
                 // coloured not-ready clock used by other weapon buttons.
-                return w->getStatus()==READY_TO_FIRE && w->getPossibleNextShotFrame()<=now?
+                return w->getPossibleNextShotFrame()<=now?
                     COMMAND_AVAILABLE:COMMAND_RESTRICTED;
             }
 #endif

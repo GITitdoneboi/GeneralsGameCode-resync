@@ -2007,11 +2007,25 @@ void Weapon::rebuildScatterTargets()
 }
 
 //-------------------------------------------------------------------------------------------------
+// The driver's snipe is a dedicated cooldown, not the shared rifle reload.
+// Its native start/deadline fields are already serialized and synchronized.
+static bool salvageIndependentKellReload(const Object *source)
+{
+    return source && source->getName().startsWithNoCase("salvage_hero_kell") &&
+        operationSalvageParticipant(source->getControllingPlayer());
+}
+
 void Weapon::reloadWithBonus(const Object *sourceObj, const WeaponBonus& bonus, Bool loadInstantly)
 {
+    const bool independent=salvageIndependentKellReload(sourceObj);
+    // An external reload request cannot restart or finish a live driver-snipe
+    // cooldown. The actual shot requests its own reload only once ready.
+    if(independent && getDamageType()==DAMAGE_KILLPILOT &&
+       m_whenWeCanFireAgain>TheGameLogic->getFrame())return;
+    const bool shareReload=sourceObj->isReloadTimeShared() && !independent;
 	if (m_template->getClipSize() > 0 &&
 			m_ammoInClip == m_template->getClipSize() &&
-			!sourceObj->isReloadTimeShared())
+			!shareReload)
 		return;	// don't restart our reload delay.
 
 	m_ammoInClip = m_template->getClipSize();
@@ -2028,7 +2042,7 @@ void Weapon::reloadWithBonus(const Object *sourceObj, const WeaponBonus& bonus, 
 			// go through other weapons in weapon set
 			// set their m_whenWeCanFireAgain to this guy's delay
 			// set their m_status to this guy's status
-	if (sourceObj->isReloadTimeShared())
+	if (shareReload)
 	{
 		for (Int wt = 0; wt<WEAPONSLOT_COUNT; wt++)
 		{
@@ -2067,6 +2081,10 @@ static void clipToTerrainExtent(Coord3D& approachTargetPos)
 //-------------------------------------------------------------------------------------------------
 void Weapon::onWeaponBonusChange(const Object *source)
 {
+    // Garrison entry/exit and gaining veterancy both arrive here. Preserve
+    // the original sniper deadline instead of starting another 30s reload.
+    if(salvageIndependentKellReload(source) && getDamageType()==DAMAGE_KILLPILOT)
+        return;
 	// We are concerned with our reload times being off if our ROF just changed.
 
 	WeaponBonus bonus;
@@ -2091,7 +2109,7 @@ void Weapon::onWeaponBonusChange(const Object *source)
 		m_whenLastReloadStarted = TheGameLogic->getFrame();
 		m_whenWeCanFireAgain = m_whenLastReloadStarted + newDelay;
 
-		if (source->isReloadTimeShared())
+		if (source->isReloadTimeShared() && !salvageIndependentKellReload(source))
 		{
 			for (Int wt = 0; wt<WEAPONSLOT_COUNT; wt++)
 			{
@@ -2787,7 +2805,7 @@ Bool Weapon::privateFireWeapon(
 			// set their m_whenWeCanFireAgain to this guy's delay
 			// set their m_status to this guy's status
 
-			if ( sourceObj->isReloadTimeShared() )
+			if ( sourceObj->isReloadTimeShared() && !salvageIndependentKellReload(sourceObj) )
 			{
 				for (Int wt = 0; wt<WEAPONSLOT_COUNT; wt++)
 				{
