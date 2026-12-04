@@ -27,6 +27,7 @@
 // Author: Chris Huybregts, October 2001
 // Description: Lan Game Options Menu
 ///////////////////////////////////////////////////////////////////////////////////////
+#include <cstdlib>
 #include "GameClient/SalvageMenuTheme.h"
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 
@@ -508,11 +509,11 @@ static void hideSalvageFixedCombo(GameWindow *combo)
     // a visible cash label, arrow, or stale selection.
     if(!combo->winIsHidden())GadgetComboBoxHideList(combo);
     combo->winEnable(FALSE);
-    combo->winHide(TRUE);
+    if(!combo->winIsHidden())combo->winHide(TRUE);
     GameWindow *children[]={GadgetComboBoxGetEditBox(combo),
         GadgetComboBoxGetDropDownButton(combo),GadgetComboBoxGetListBox(combo)};
     for(GameWindow *child:children)
-        if(child){child->winEnable(FALSE);child->winHide(TRUE);}
+        if(child){child->winEnable(FALSE);if(!child->winIsHidden())child->winHide(TRUE);}
 }
 
 static void hideSalvageCashLabel(GameWindow *parent, const UnicodeString &label)
@@ -522,7 +523,7 @@ static void hideSalvageCashLabel(GameWindow *parent, const UnicodeString &label)
         if(BitIsSet(child->winGetStyle(),GWS_STATIC_TEXT) && GadgetStaticTextGetText(child).compare(label)==0)
         {
             child->winEnable(FALSE);
-            child->winHide(TRUE);
+            if(!child->winIsHidden())child->winHide(TRUE);
         }
         hideSalvageCashLabel(child,label);
     }
@@ -536,7 +537,7 @@ static void lockSalvageLobbyControls()
     if(checkboxLimitSuperweapons)
     {
         const LANGameInfo *game=TheLAN->GetMyGame();
-        checkboxLimitSuperweapons->winHide(FALSE);
+        if(checkboxLimitSuperweapons->winIsHidden())checkboxLimitSuperweapons->winHide(FALSE);
         checkboxLimitSuperweapons->winEnable(game->amIHost() && !salvageLobbyStarting && !game->isGameInProgress());
         updatingSalvageFogCheckbox=true;
         if(GadgetCheckBoxIsChecked(checkboxLimitSuperweapons)!=game->getSalvageFogOfWar())
@@ -545,13 +546,16 @@ static void lockSalvageLobbyControls()
     }
     hideSalvageFixedCombo(superweaponDropdown);
     hideSalvageFixedCombo(cameraHeightDropdown);
-    if(checkboxResync){checkboxResync->winEnable(FALSE);checkboxResync->winHide(TRUE);}
-    if(buttonSelectMap){buttonSelectMap->winEnable(FALSE);buttonSelectMap->winHide(TRUE);}
+    if(checkboxResync){checkboxResync->winEnable(FALSE);if(!checkboxResync->winIsHidden())checkboxResync->winHide(TRUE);}
+    if(buttonSelectMap){buttonSelectMap->winEnable(FALSE);if(!buttonSelectMap->winIsHidden())buttonSelectMap->winHide(TRUE);}
     hideSalvageCashLabel(parentLanGameOptions,TheGameText->fetch("GUI:Team"));
     GameWindow *faction=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextFaction"));
-    if(faction)GadgetStaticTextSetText(faction,UnicodeString(L"HERO"));
-    if(buttonStart)GadgetButtonSetText(buttonStart,UnicodeString(TheLAN->AmIHost()?L"DEPLOY":L"READY"));
-    if(buttonBack)GadgetButtonSetText(buttonBack,UnicodeString(L"LEAVE LOBBY"));
+    if(faction && GadgetStaticTextGetText(faction).compare(UnicodeString(L"HERO"))!=0)
+        GadgetStaticTextSetText(faction,UnicodeString(L"HERO"));
+    const UnicodeString action(TheLAN->AmIHost()?L"DEPLOY":L"READY");
+    if(buttonStart && buttonStart->winGetText().compare(action)!=0)GadgetButtonSetText(buttonStart,action);
+    if(buttonBack && buttonBack->winGetText().compare(UnicodeString(L"LEAVE LOBBY"))!=0)
+        GadgetButtonSetText(buttonBack,UnicodeString(L"LEAVE LOBBY"));
     for(Int n=0;n<MAX_SLOTS;++n)
     {
         hideSalvageFixedCombo(comboBoxTeam[n]);
@@ -1465,7 +1469,14 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 	}
 	lanUpdateSlotList();
 	LanPositionStartSpots();
-	TheTransitionHandler->setGroup("LanGameOptionsFade");
+    if(fixedSalvageLobby())
+    {
+        TheTransitionHandler->reset();
+        GameWindow *panel=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:GadgetParent"));
+        if(panel)panel->winHide(FALSE);
+        lockSalvageLobbyControls();
+    }
+    else TheTransitionHandler->setGroup("LanGameOptionsFade");
 
 	// animate controls
 	//TheShell->registerWithAnimateManager(buttonBack, WIN_ANIMATION_SLIDE_RIGHT, TRUE, 1);
@@ -1609,8 +1620,12 @@ void LanGameOptionsMenuShutdown( WindowLayout *layout, void *userData )
 
 	}
 
-	TheShell->reverseAnimatewindow();
-	TheTransitionHandler->reverse("LanGameOptionsFade");
+    if(std::getenv("GENERALS_SALVAGE_LAN_PREVIEW"))TheTransitionHandler->reset();
+    else
+    {
+        TheShell->reverseAnimatewindow();
+        TheTransitionHandler->reverse("LanGameOptionsFade");
+    }
 	if (TheLAN)
 		TheLAN->ResetGameStartTimer();
 

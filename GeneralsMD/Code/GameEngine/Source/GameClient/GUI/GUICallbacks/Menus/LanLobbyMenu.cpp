@@ -519,7 +519,7 @@ void LanLobbyMenuInit( WindowLayout *layout, void *userData )
 		GadgetButtonSetText(buttonJoin,UnicodeString(L"JOIN MISSION"));
 		GadgetButtonSetText(buttonDirectConnect,UnicodeString(L"CONNECT BY IP"));
 		GadgetButtonSetText(buttonBack,UnicodeString(L"BACK"));
-		if(buttonClear)GadgetButtonSetText(buttonClear,UnicodeString(L"CLEAR CHAT"));
+		if(buttonClear){buttonClear->winHide(TRUE);buttonClear->winEnable(FALSE);}
 		applySalvageMenuTheme(parentLanLobby,true);
 		GameWindow *panel=TheWindowManager->winGetWindowFromId(parentLanLobby,TheNameKeyGenerator->nameToKey("LanLobbyMenu.wnd:GadgetParent"));
 		applySalvageMenuTheme(panel,true);
@@ -528,9 +528,14 @@ void LanLobbyMenuInit( WindowLayout *layout, void *userData )
 	justEntered = TRUE;
 	initialGadgetDelay = 2;
 	GameWindow *win = TheWindowManager->winGetWindowFromId(nullptr, TheNameKeyGenerator->nameToKey("LanLobbyMenu.wnd:GadgetParent"));
-	if(win)
+	if(std::getenv("GENERALS_SALVAGE_LAN_PREVIEW"))
+	{
+		TheTransitionHandler->reset();
+		justEntered=FALSE;
+		if(win)win->winHide(FALSE);
+	}
+	else if(win)
 		win->winHide(TRUE);
-
 
 	// animate controls
 	//TheShell->registerWithAnimateManager(parentLanLobby, WIN_ANIMATION_SLIDE_TOP, TRUE);
@@ -602,8 +607,12 @@ void LanLobbyMenuShutdown( WindowLayout *layout, void *userData )
 
 	}
 
-	TheShell->reverseAnimatewindow();
-	TheTransitionHandler->reverse("LanLobbyFade");
+	if(std::getenv("GENERALS_SALVAGE_LAN_PREVIEW"))TheTransitionHandler->reset();
+	else
+	{
+		TheShell->reverseAnimatewindow();
+		TheTransitionHandler->reverse("LanLobbyFade");
+	}
 	//if(	shellmapOn)
 //		TheShell->showShellMap(TRUE);
 }

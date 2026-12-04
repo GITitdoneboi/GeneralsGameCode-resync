@@ -209,6 +209,31 @@ static void salvageMenuStyleButtons(GameWindow *window)
 			child->winSetHiliteTextColors(GameMakeColor(255,224,173,255),shadow);
 			child->winSetDisabledTextColors(GameMakeColor(125,135,136,255),shadow);
 		}
+		else if(BitIsSet(child->winGetStyle(),GWS_ENTRY_FIELD) ||
+		        BitIsSet(child->winGetStyle(),GWS_SCROLL_LISTBOX) ||
+		        BitIsSet(child->winGetStyle(),GWS_COMBO_BOX))
+		{
+			// Retain native editing, scrolling and selection rendering (not a
+			// decorative replacement); use the color-based native draw functions.
+			child->winClearStatus(WIN_STATUS_IMAGE);
+			if(BitIsSet(child->winGetStyle(),GWS_ENTRY_FIELD))
+				child->winSetDrawFunc(W3DGadgetTextEntryDraw);
+			else if(BitIsSet(child->winGetStyle(),GWS_SCROLL_LISTBOX))
+				child->winSetDrawFunc(W3DGadgetListBoxDraw);
+			else child->winSetDrawFunc(W3DGadgetComboBoxDraw);
+			const Color field=GameMakeColor(15,19,16,255),edge=GameMakeColor(100,95,71,255);
+			const Color hi=GameMakeColor(192,153,92,255),dim=GameMakeColor(55,61,50,255);
+			child->winSetEnabledColor(0,field);child->winSetEnabledBorderColor(0,edge);
+			child->winSetHiliteColor(0,field);child->winSetHiliteBorderColor(0,hi);
+			child->winSetDisabledColor(0,field);child->winSetDisabledBorderColor(0,dim);
+			if(!BitIsSet(child->winGetStyle(),GWS_ENTRY_FIELD))
+			{
+				const Color selected=GameMakeColor(82,72,46,255);
+				child->winSetEnabledColor(1,selected);child->winSetEnabledBorderColor(1,hi);
+				child->winSetHiliteColor(1,selected);child->winSetHiliteBorderColor(1,hi);
+				child->winSetDisabledColor(1,dim);child->winSetDisabledBorderColor(1,edge);
+			}
+		}
 		else if(BitIsSet(child->winGetStyle(),GWS_STATIC_TEXT))
 		{
 			const Color shadow=GameMakeColor(16,19,16,255);
@@ -224,7 +249,7 @@ static void W3DSalvagePanelDraw(GameWindow *window, WinInstanceData *instData)
 {
 	ICoord2D pos,size;window->winGetScreenPosition(&pos.x,&pos.y);window->winGetSize(&size.x,&size.y);
 	if(size.x<=0 || size.y<=0)return;
-	TheDisplay->drawFillRect(pos.x,pos.y,size.x,size.y,GameMakeColor(22,26,23,250));
+	TheDisplay->drawFillRect(pos.x,pos.y,size.x,size.y,GameMakeColor(22,26,23,255));
 	TheDisplay->drawOpenRect(pos.x,pos.y,size.x,size.y,1,GameMakeColor(122,112,80,255));
 	TheDisplay->drawFillRect(pos.x,pos.y,size.x,(std::max)(2,size.y/180),GameMakeColor(187,146,83,255));
 }

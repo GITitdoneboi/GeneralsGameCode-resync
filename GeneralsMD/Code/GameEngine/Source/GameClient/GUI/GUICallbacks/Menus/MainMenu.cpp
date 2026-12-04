@@ -688,7 +688,20 @@ void MainMenuInit( WindowLayout *layout, void *userData )
 		rule->winHide(TRUE);
 	campaignSelected = FALSE;
 //	dropDownWindows[DROPDOWN_MAIN]->winHide(FALSE);
-	if(FirstTimeRunningTheGame)
+	if(salvageMenuMode())
+	{
+		// Stock transition groups render their own blue image frames and move the
+		// fixed-position buttons. Use a direct, stable layout instead.
+		TheTransitionHandler->reset();
+		FirstTimeRunningTheGame=FALSE;
+		notShown=FALSE;justEntered=FALSE;showLogo=FALSE;showFade=FALSE;
+		dontAllowTransitions=FALSE;
+		TheMouse->setVisibility(TRUE);
+		dropDownWindows[DROPDOWN_MAIN]->winHide(FALSE);
+		for(GameWindow *action:{buttonMultiPlayer,buttonOptions,buttonExit})
+			if(action){action->winHide(FALSE);action->winEnable(TRUE);}
+	}
+	else if(FirstTimeRunningTheGame)
 	{
 		TheMouse->setVisibility(FALSE);
 
@@ -920,8 +933,7 @@ void MainMenuUpdate( WindowLayout *layout, void *userData )
 
 	if(dontAllowTransitions && TheTransitionHandler->isFinished())
 		dontAllowTransitions = FALSE;
-	if(salvageMenuMode() && !isShuttingDown && !notShown && !dontAllowTransitions)
-		simplifySalvageMainMenu();
+
 
 	if(showLogo && dontAllowTransitions == FALSE)
 	{
@@ -1539,13 +1551,16 @@ WindowMsgHandledType MainMenuSystem( GameWindow *window, UnsignedInt msg,
 				dontAllowTransitions = TRUE;
 				buttonPushed = TRUE;
 				if(salvageMenuMode())
-					TheTransitionHandler->reverse("MainMenuDefaultMenu");
+				{
+					TheTransitionHandler->reset();
+					TheShell->push("Menus/LanLobbyMenu.wnd",TRUE);
+				}
 				else
 				{
 					dropDownWindows[DROPDOWN_MULTIPLAYER]->winHide(FALSE);
 					TheTransitionHandler->reverse("MainMenuMultiPlayerMenuTransitionToNext");
+					TheShell->push("Menus/LanLobbyMenu.wnd");
 				}
-				TheShell->push( "Menus/LanLobbyMenu.wnd" );
 
 				TheScriptEngine->signalUIInteract(TheShellHookNames[SHELL_SCRIPT_HOOK_MAIN_MENU_NETWORK_SELECTED]);
 			}
