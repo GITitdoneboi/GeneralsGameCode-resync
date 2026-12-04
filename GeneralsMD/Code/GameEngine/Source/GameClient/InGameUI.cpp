@@ -2866,6 +2866,25 @@ void InGameUI::createMouseoverHint( const GameMessage *msg )
 /** A command would be given if a click were to happen, so give a preview hint of what it would be.
 	* Changing the mouse cursor is an example
 	*/
+extern Int salvageKellSnipeSlot(const Object *,const Object *,CommandSourceType);
+static bool salvageSelectionSnipes(const DrawableList *selected,const Object *target)
+{
+    if(!selected || !target)return false;
+    for(auto draw:*selected)
+    {
+        const Object *source=draw?draw->getObject():nullptr;
+        if(!source || !source->isLocallyCommandable())continue;
+        if(salvageKellSnipeSlot(source,target,CMD_FROM_PLAYER)>=0)return true;
+        const ContainModuleInterface *contain=source->getContain();
+        if(contain && contain->isPassengerAllowedToFire())
+            if(const ContainedItemsList *items=contain->getContainedItemsList())
+                for(const Object *rider:*items)
+                    if(rider && salvageKellSnipeSlot(rider,target,CMD_FROM_PLAYER)>=0 &&
+                       rider->getAbleToUseWeaponAgainstTarget(ATTACK_NEW_TARGET,target,target->getPosition(),CMD_FROM_PLAYER)==ATTACKRESULT_POSSIBLE)
+                        return true;
+    }
+    return false;
+}
 void InGameUI::createCommandHint( const GameMessage *msg )
 {
 	if (m_isScrolling || m_isSelecting || TheRecorder->getMode() == RECORDERMODETYPE_PLAYBACK)
@@ -2983,10 +3002,10 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 						setMouseCursor( Mouse::WAYPOINT );
 						break;
 					case GameMessage::MSG_DO_ATTACK_OBJECT_HINT:
-						setMouseCursor( Mouse::ATTACK_OBJECT );
+                        setMouseCursor(salvageSelectionSnipes(getAllSelectedDrawables(),obj)?Mouse::SNIPE_VEHICLE:Mouse::ATTACK_OBJECT);
 						break;
 					case GameMessage::MSG_DO_ATTACK_OBJECT_AFTER_MOVING_HINT:
-						setMouseCursor( Mouse::OUTRANGE );
+                        setMouseCursor(salvageSelectionSnipes(getAllSelectedDrawables(),obj)?Mouse::SNIPE_VEHICLE:Mouse::OUTRANGE);
 						break;
 					case GameMessage::MSG_DO_FORCE_ATTACK_OBJECT_HINT:
 						setMouseCursor( Mouse::FORCE_ATTACK_OBJECT );

@@ -245,7 +245,7 @@ void PopulatePlayerTemplateComboBox(Int comboBox, GameWindow *comboArray[], Game
 		Int entry=GadgetComboBoxAddEntry(comboArray[comboBox],UnicodeString(ai?L"Choose army":L"Choose hero"),def->getColor());
 		GadgetComboBoxSetItemData(comboArray[comboBox],entry,(void*)PLAYERTEMPLATE_RANDOM);
 		static const char *factions[]={"FactionAmerica","FactionChina","FactionGLA"};
-		static const wchar_t *names[]={L"Burton",L"Black Lotus",L"Jarmen Kell"};
+		static const wchar_t *names[]={L"Colonel Burton",L"Black Lotus",L"Jarmen Kell"};
 		for(Int hero=0;hero<(ai?1:3);++hero)
 			for(Int c=0;c<numPlayerTemplates;++c)
 			{

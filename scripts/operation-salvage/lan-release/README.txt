@@ -14,7 +14,7 @@ Use the same test ZIP and matching game version/data on every PC.
 4. Choose Multiplayer > Network. One player creates the game; USA 5,
    three human slots (including the host), and a Brutal USA enemy
    are configured automatically.
-5. Each of 1-3 human players selects ONE different hero: Burton, Lotus,
+5. Each of 1-3 human players selects ONE different hero: Colonel Burton, Black Lotus,
    or Jarmen Kell. Human and enemy teams are assigned automatically.
 6. Accept and start. Starting cash is zero, superweapons are disabled,
    mismatch re-sync is enabled and the view height is 700 automatically.
@@ -29,12 +29,14 @@ Use the same test ZIP and matching game version/data on every PC.
    Heroes escape destroyed vehicles onto nearby ground, retaining their health.
    Jarmen automatically selects driver-snipe against eligible enemy vehicles;
    the ability recharges using its normal timer, shown by a small blue bar
-   above him and a greyed-out ability icon. Valid targets can be sniped again
+   above him or his occupied vehicle/building, and a greyed-out ability icon.
+   The native sniper crosshair appears on valid enemy vehicles, including
+   when he is garrisoned. Valid targets can be sniped again
    automatically when ready.
    Barracks and other completed production buildings are shared too.
    Release your selection so another commander can select the building
    and queue units using the shared treasury.
-   Lotus has a close-range knife, and her Capture Building power can also
+   Black Lotus moves 20% faster on foot. Lotus has a close-range knife, and her Capture Building power can also
    recruit exposed enemy infantry. Her vehicle-disable hack takes 3 seconds
    to activate. Jarmen can place timed or remote charges and booby traps without a setup
    countdown; the explosives retain their usual fuse.

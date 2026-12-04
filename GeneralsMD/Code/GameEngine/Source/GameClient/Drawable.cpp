@@ -2829,20 +2829,32 @@ void Drawable::drawIconUI()
 
 		//Icons that can be drawn on dead things
         drawHealthBar( healthBarRegion );
-        // The driver-snipe recharge is a read-only presentation of the
-        // simulation's weapon timer, just like the revival progress bar.
-        if (obj->getName().startsWithNoCase("salvage_hero_kell") && !obj->isEffectivelyDead() && !obj->getContainedBy())
+        // Display the same timer above Jarmen or the container he occupies.
+        // Never reveal his location to enemies; no state changes are made by UI.
+        if(!obj->isEffectivelyDead() && !obj->getContainedBy())
         {
+            const Object *kell=nullptr;
+            if(obj->getName().startsWithNoCase("salvage_hero_kell"))kell=obj;
+            else if(const ContainModuleInterface *contain=obj->getContain())
+            {
+                if(const ContainedItemsList *items=contain->getContainedItemsList())
+                    for(const Object *rider:*items)
+                        if(rider && rider->getName().startsWithNoCase("salvage_hero_kell"))
+                        {kell=rider;break;}
+            }
             const Player *viewer=rts::getObservedOrLocalPlayer();
-            if(viewer && (viewer==obj->getControllingPlayer() || viewer->getRelationship(obj->getTeam())==ALLIES))
+            if(kell && !kell->isEffectivelyDead() && viewer &&
+               operationSalvageParticipant(kell->getControllingPlayer()) &&
+               (viewer==kell->getControllingPlayer() || viewer->getRelationship(kell->getTeam())==ALLIES))
             {
                 for(Int slot=0;slot<WEAPONSLOT_COUNT;++slot)
                 {
-                    const Weapon *w=obj->getWeaponInWeaponSlot((WeaponSlotType)slot);
+                    const Weapon *w=kell->getWeaponInWeaponSlot((WeaponSlotType)slot);
                     if(!w || w->getDamageType()!=DAMAGE_KILLPILOT || w->getStatus()==READY_TO_FIRE)continue;
                     const Real progress=w->getPercentReadyToFire();
                     if(progress>=1.0f)continue;
-                    Coord3D pos=*obj->getPosition();pos.z+=24.0f;
+                    Coord3D pos=*obj->getPosition();
+                    pos.z+=obj->getContainedBy()?24.0f:max(24.0f,obj->getGeometryInfo().getMaxHeightAbovePosition()+12.0f);
                     ICoord2D screen;
                     if(TheTacticalView->worldToScreen(&pos,&screen))
                     {

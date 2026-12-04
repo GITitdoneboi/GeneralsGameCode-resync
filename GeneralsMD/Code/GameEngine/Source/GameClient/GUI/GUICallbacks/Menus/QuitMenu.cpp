@@ -398,7 +398,7 @@ void ToggleQuitMenu()
 			buttonRestartWin->winEnable(TRUE);
 			if (TheGameLogic->isInSkirmishGame() == FALSE) {
                 if(salvageRestartMenuEnabled())
-                    GadgetButtonSetText(buttonRestartWin,UnicodeString(L"Restart"));
+                    GadgetButtonSetText(buttonRestartWin,UnicodeString(L"RESTART"));
                 else GadgetButtonSetText(buttonRestartWin, TheGameText->fetch("GUI:Surrender"));
 
 			}

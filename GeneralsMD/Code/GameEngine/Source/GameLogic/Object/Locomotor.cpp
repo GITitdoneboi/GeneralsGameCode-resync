@@ -795,6 +795,11 @@ Real Locomotor::getMaxSpeedForCondition(BodyDamageType condition) const
 	else
 		speed = m_template->m_maxSpeedDamaged;
 
+    // Scale the dedicated Lotus locomotor only in the synchronized Salvage scenario.
+    // Preserve group speed caps, damaged-state penalties and ability timings.
+    extern bool operationSalvageCampaignPreview();
+    if(m_template->m_name.compareNoCase("BlackLotusLocomotor")==0 && operationSalvageCampaignPreview())
+        speed *= 1.2f;
 	if (speed > m_maxSpeed)
 		speed = m_maxSpeed;
 

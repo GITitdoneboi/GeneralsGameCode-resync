@@ -664,6 +664,12 @@ void GarrisonContain::addValidObjectsToGarrisonPoints()
 			// add this object to the garrison point that is closest to its target if it's not
 			// already in there
 			//
+            if(victim && obj->getName().startsWithNoCase("salvage_hero_kell"))
+            {
+                extern Int salvageKellSnipeSlot(const Object *,const Object *,CommandSourceType);
+                if(salvageKellSnipeSlot(obj,victim,ai->getLastCommandSource())>=0)
+                    obj->chooseBestWeaponForTarget(victim,PREFER_MOST_DAMAGE,ai->getLastCommandSource());
+            }
 			if( victim )
 				putObjectAtBestGarrisonPoint( obj, victim, nullptr );
 			else if( victimPos )

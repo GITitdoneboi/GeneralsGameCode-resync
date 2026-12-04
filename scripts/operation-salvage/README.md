@@ -391,3 +391,9 @@ USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Ea
 - The results screen gains a host-controlled Restart button for the retained USA 5 LAN roster. Peers acknowledge the authenticated rematch request; the new match uses the same seed and hero selections and a fresh game port.
 - Jarmen defaults to the existing driver-sniper weapon against eligible enemy vehicles, waits for its real cooldown, and resumes on a valid target when ready. The button is grey during recharge and an allied-only blue progress bar appears above Jarmen.
 - Heroes are ejected before a destroyed vehicle damages its passengers, using the normal containment removal and navigation placement. Ordinary passengers retain the existing death behavior.
+
+### Garrison sniper and interface update
+
+- Colonel Burton's full name appears in the LAN hero selector and the Escape menu restart label is RESTART.
+- Jarmen's automatic driver-snipe selection is available inside firing garrisons; attack hints display the native driver-snipe crosshair. The real weapon recharge indicator follows him into an occupied building or vehicle.
+- Black Lotus's dedicated ground locomotor is 20% faster in the synchronized Salvage scenario, without changing ability times.

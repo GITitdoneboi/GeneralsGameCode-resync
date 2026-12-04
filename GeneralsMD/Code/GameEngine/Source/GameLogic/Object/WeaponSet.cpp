@@ -658,7 +658,7 @@ CanAttackResult WeaponSet::getAbleToAttackSpecificObject( AbleToAttackType attac
 //supports both victim or position.
 // Salvage Kell uses the native driver-snipe weapon for normal attacks on
 // eligible occupied hostile vehicles; use the same restrictions as the button.
-static Int salvageKellSnipeSlot(const Object *source,const Object *victim,CommandSourceType command)
+Int salvageKellSnipeSlot(const Object *source,const Object *victim,CommandSourceType command)
 {
     if(!source || !victim || !source->getName().startsWithNoCase("salvage_hero_kell") ||
        !operationSalvageParticipant(source->getControllingPlayer()) ||
@@ -666,7 +666,9 @@ static Int salvageKellSnipeSlot(const Object *source,const Object *victim,Comman
     for(Int i=0;i<WEAPONSLOT_COUNT;++i)
     {
         Weapon *w=source->getWeaponInWeaponSlot((WeaponSlotType)i);
-        if(w && w->getDamageType()==DAMAGE_KILLPILOT && w->estimateWeaponDamage(source,victim)>0.0f)return i;
+        if(w && w->getDamageType()==DAMAGE_KILLPILOT &&
+           (w->getAntiMask() & getVictimAntiMask(victim)) &&
+           (w->getStatus()!=OUT_OF_AMMO || w->getAutoReloadsClip()))return i;
     }
     return -1;
 }
@@ -799,11 +801,11 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 		for( Int i = first; i >= last ; --i )
 		{
 			Weapon *weapon = m_weapons[ i ];
-			if (weapon && weapon->estimateWeaponDamage( source, victim ))
+			if (weapon && (i==autoSnipe || weapon->estimateWeaponDamage( source, victim )))
 			{
 				//Kris: Aug 22, 2003
 				//Surgical fix so Jarmen Kell doesn't get a targeting cursor on enemy vehicles unless he is in snipe mode.
-				if( weapon->getDamageType() == DAMAGE_KILLPILOT && source->isKindOf( KINDOF_HERO ) && m_curWeapon == PRIMARY_WEAPON && specificSlot == (WeaponSlotType)-1 && autoSnipe<0 )
+				if( weapon->getDamageType() == DAMAGE_KILLPILOT && source->isKindOf( KINDOF_HERO ) && (kell || m_curWeapon == PRIMARY_WEAPON) && specificSlot == (WeaponSlotType)-1 && autoSnipe<0 )
 				{
 					continue;
 				}
