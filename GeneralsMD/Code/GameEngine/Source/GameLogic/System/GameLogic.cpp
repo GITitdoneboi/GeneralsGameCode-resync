@@ -5482,12 +5482,8 @@ static void operationSalvageReviveTick()
 				down->clearDisabled(DISABLED_PARALYZED);
 			continue;
 		}
-        // Refresh a short serialized detection deadline, so cancellation
-        // doesn't leave either hero exposed for the entire unused revive time.
-        if (StealthUpdate *stealth = helper->getStealth())
-            stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND + stealth->getStealthDelay());
-        if (StealthUpdate *stealth = down->getStealth())
-            stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND + stealth->getStealthDelay());
+        // Reviving does not reveal either hero. Native detection and damage
+        // interruption remain active; do not grant immunity or force a cloak.
 		if (!deadline)
 		{
 			down->setDisabledUntil(DISABLED_PARALYZED, frame + 10*LOGICFRAMES_PER_SECOND + 1);

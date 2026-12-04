@@ -348,7 +348,7 @@ adjustments. Build succeeded; actual visual feel needs interactive testing.
   a green overhead flag, changing allegiance only upon arrival. Other hostile fire
   still interrupts the action.
 - The ten-second revival is unchanged, with a progress bar but no text.
-  Rescuer and casualty are detected during rescue plus their native stealth delay.
+  Rescue does not force either hero to become detected; ordinary detection and interruption by hostile hits still apply.
 - Captured oil derricks have shared capture bonuses and recurring income.
 - The enemy construction manager waits on available builders, travel and
   replacement cooldowns. Forward expansion still uses authored site regions,
@@ -406,7 +406,7 @@ USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Ea
 
 - Colonel Burton's full name appears in the LAN hero selector and the Escape menu restart label is RESTART.
 - Jarmen's automatic driver-snipe selection is available inside firing garrisons; attack hints display the native driver-snipe crosshair. The real weapon recharge indicator follows him into an occupied building or vehicle.
-- Black Lotus's dedicated ground locomotor is 20% faster in the synchronized Salvage scenario, without changing ability times.
+- All three heroes move 10% faster on foot in Salvage; Lotus retains her prior 20% bonus (32% total above original). Reviving does not force either hero out of stealth.
 
 - Driver-snipe reload retains its original synchronized deadline when Jarmen enters or exits garrisons, gains veterancy, reloads his infantry rifle or reconstructs his weapon set. HUD cooldown queries read the deadline without changing weapon state.
 

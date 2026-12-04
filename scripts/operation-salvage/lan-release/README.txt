@@ -36,14 +36,14 @@ Use the same test ZIP and matching game version/data on every PC.
    Barracks and other completed production buildings are shared too.
    Release your selection so another commander can select the building
    and queue units using the shared treasury.
-   Black Lotus moves 20% faster on foot. She has no weapon: right-click exposed enemy infantry to recruit them,
+   All heroes move 10% faster on foot; Black Lotus retains her prior 20% bonus (32% total). She has no weapon: right-click exposed enemy infantry to recruit them,
    or use her Capture / Recruit ability. The Defector cursor indicates a valid recruitment target.
    Her vehicle hack ejects the driver, who retaliates for five seconds before trying to reclaim the vacant vehicle.
    Her vehicle-disable hack takes 1.5 seconds
    to activate. Jarmen can place timed or remote charges and booby traps without a setup
    countdown; the explosives retain their usual fuse.
    Revive a downed teammate with the existing 10-second action (progress bar,
-   no numerical counter). Both heroes are exposed during the revive.
+   no numerical counter). Reviving no longer reveals either hero; normal enemy detection still applies.
    A targeted recruit stops fighting, turns white with a green flag and runs to Lotus.
    They join her only on arrival; interruption restores hostile behaviour. Other enemy damage
    cancels reviving, capturing and Lotus recruitment; progress
