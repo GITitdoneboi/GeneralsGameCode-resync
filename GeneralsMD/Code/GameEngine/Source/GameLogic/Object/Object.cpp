@@ -1526,7 +1526,7 @@ void Object::fireCurrentWeapon(Object *target)
 	//USE_PERF_TIMER(fireCurrentWeapon)
 
 	// victim may have already been destroyed or incapacitated.
-	if (target == nullptr || operationSalvageHeroDowned(target))
+	if (target == nullptr || operationSalvageHeroDowned(target) || operationSalvageRecruiter(target))
 		return;
 
 	Weapon* weapon = m_weaponSet.getCurWeapon();

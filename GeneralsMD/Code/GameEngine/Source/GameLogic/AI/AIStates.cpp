@@ -5024,6 +5024,7 @@ StateReturnType AIAttackAimAtTargetState::onEnter()
  */
 
 extern bool operationSalvageHeroDowned(const Object *hero);
+extern const Object *operationSalvageRecruiter(const Object *recruit);
 StateReturnType AIAttackAimAtTargetState::update()
 {
 	// contained by AIAttackState, so no separate timer
@@ -5036,7 +5037,7 @@ StateReturnType AIAttackAimAtTargetState::update()
 	Object* victim = getMachineGoalObject();
 	if (m_isAttackingObject)
 	{
-		if (!victim || victim->isEffectivelyDead() || operationSalvageHeroDowned(victim))
+		if (!victim || victim->isEffectivelyDead() || (operationSalvageHeroDowned(victim) || operationSalvageRecruiter(victim)))
 			return STATE_FAILURE;	// can't aim at dead things
 	}
 
@@ -5221,7 +5222,7 @@ StateReturnType AIAttackFireWeaponState::update()
 	if (m_att->isAttackingObject())
 	{
 		// if our target is dead, go ahead and stop.
-		if (!victim || victim->isEffectivelyDead() || operationSalvageHeroDowned(victim))
+		if (!victim || victim->isEffectivelyDead() || (operationSalvageHeroDowned(victim) || operationSalvageRecruiter(victim)))
 			return STATE_FAILURE;
 	}
 	WeaponSlotType wslot;
@@ -5282,7 +5283,7 @@ StateReturnType AIAttackFireWeaponState::update()
 		if (
 			continueRange > 0.0f &&
 			victim &&
-			(victim->isDestroyed() || victim->isEffectivelyDead() || operationSalvageHeroDowned(victim) || (victim->isKindOf(KINDOF_MINE) && victim->testStatus(OBJECT_STATUS_MASKED)))
+			(victim->isDestroyed() || victim->isEffectivelyDead() || (operationSalvageHeroDowned(victim) || operationSalvageRecruiter(victim)) || (victim->isKindOf(KINDOF_MINE) && victim->testStatus(OBJECT_STATUS_MASKED)))
 		)
 		{
 			const Coord3D* originalVictimPos = m_att ? m_att->getOriginalVictimPos() : nullptr;
@@ -5554,7 +5555,7 @@ StateReturnType AIAttackState::onEnter()
 	if (m_isAttackingObject)
 	{
 		Object* victim = getMachineGoalObject();
-		if (victim == nullptr || victim->isEffectivelyDead() || operationSalvageHeroDowned(victim))
+		if (victim == nullptr || victim->isEffectivelyDead() || (operationSalvageHeroDowned(victim) || operationSalvageRecruiter(victim)))
 		{
 			ai->notifyVictimIsDead();
 			return STATE_FAILURE;	// we have nothing to attack!
@@ -5622,7 +5623,7 @@ StateReturnType AIAttackState::update()
 	{
 		Object* victim = getMachineGoalObject();
 
-		if (victim == nullptr || victim->isEffectivelyDead() || operationSalvageHeroDowned(victim))
+		if (victim == nullptr || victim->isEffectivelyDead() || (operationSalvageHeroDowned(victim) || operationSalvageRecruiter(victim)))
 		{
 			source->getAI()->notifyVictimIsDead();
 			return STATE_SUCCESS;	// my, that was easy
