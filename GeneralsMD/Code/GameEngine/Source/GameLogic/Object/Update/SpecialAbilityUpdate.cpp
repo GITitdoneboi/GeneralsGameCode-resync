@@ -242,6 +242,28 @@ UpdateSleepTime SpecialAbilityUpdate::update()
   }
 
 
+    // A soldier being recruited stops fighting as soon as Lotus reaches
+    // ability range. Refresh only a short synchronized disable window while
+    // the active action lives; interruption or completion releases the target.
+    // Do not shorten a longer native paralysis or affect other enemies.
+    if(operationSalvageOpeningEnabled() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
+       getObject()->getName().startsWithNoCase("salvage_hero_lotus") &&
+       getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING && m_targetID!=INVALID_ID &&
+       isWithinStartAbilityRange())
+    {
+        Object *recruit=TheGameLogic->findObjectByID(m_targetID);
+        if(recruit && recruit->isKindOf(KINDOF_INFANTRY) && !recruit->isKindOf(KINDOF_HERO) &&
+           !recruit->isEffectivelyDead() && !recruit->isDestroyed() && !recruit->isContained() &&
+           getObject()->getRelationship(recruit)==ENEMIES)
+        {
+            if(AIUpdateInterface *recruitAI=recruit->getAIUpdateInterface())
+                if(!recruitAI->isIdle())recruitAI->aiIdle(CMD_FROM_SCRIPT);
+            const UnsignedInt deadline=TheGameLogic->getFrame()+2;
+            if(recruit->getDisabledUntil(DISABLED_PARALYZED)<deadline)
+                recruit->setDisabledUntil(DISABLED_PARALYZED,deadline);
+        }
+    }
+
     // Native Lotus captures use the same exposure rule as right-click
     // neutral captures. Refresh a short detection window while working.
     if(operationSalvageOpeningEnabled() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
@@ -1024,7 +1046,7 @@ void SpecialAbilityUpdate::startPreparation()
   //Set the preparation timer
   m_prepFrames = data->m_preparationFrames;
   if(salvageInstantCharge(getObject(),data)) m_prepFrames=0;
-  else if(salvageQuickLotus(getObject(),data)) m_prepFrames=3*LOGICFRAMES_PER_SECOND;
+  else if(salvageQuickLotus(getObject(),data)) m_prepFrames=3*LOGICFRAMES_PER_SECOND/2;
 
   switch( spTemplate->getSpecialPowerType() )
   {

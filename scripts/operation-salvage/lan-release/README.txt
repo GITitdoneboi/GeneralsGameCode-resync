@@ -39,12 +39,13 @@ Use the same test ZIP and matching game version/data on every PC.
    Black Lotus moves 20% faster on foot. She has no weapon: right-click exposed enemy infantry to recruit them,
    or use her Capture / Recruit ability. The Defector cursor indicates a valid recruitment target.
    Her vehicle hack ejects the driver, who retaliates for five seconds before trying to reclaim the vacant vehicle.
-   Her vehicle-disable hack takes 3 seconds
+   Her vehicle-disable hack takes 1.5 seconds
    to activate. Jarmen can place timed or remote charges and booby traps without a setup
    countdown; the explosives retain their usual fuse.
    Revive a downed teammate with the existing 10-second action (progress bar,
    no numerical counter). Both heroes are exposed during the revive.
-   Enemy damage cancels reviving, capturing and Lotus recruitment; progress
+   A targeted recruit stops fighting while being recruited. Other enemy damage
+   cancels reviving, capturing and Lotus recruitment; progress
    resets, and a player must give a fresh order.
    Garrison alerts, escorts, and base snipers make this a tougher test.
    Your minimap starts offline. Locate the guarded Radar Station in the northwest,
