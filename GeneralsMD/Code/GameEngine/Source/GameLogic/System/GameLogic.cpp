@@ -4790,6 +4790,21 @@ Real operationSalvageCaptureRadius(const Object *target)
 }
 
 extern const Object *operationSalvageRecruiter(const Object *recruit);
+
+// Neutral salvage is a boarding opportunity, not a combat target. Derive this
+// from authoritative gameplay state, so it ends as soon as a crew retakes it.
+bool operationSalvageProtectedTarget(const Object *target)
+{
+    if(!target || !operationSalvageOpeningEnabled() ||
+       target->getControllingPlayer()!=ThePlayerList->getNeutralPlayer())
+        return false;
+    if(target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
+       target->isDisabledByType(DISABLED_UNMANNED) && target->getContain() &&
+       target->getContain()->getContainCount()==0)
+        return true;
+    return operationSalvageRecruiter(target)!=nullptr;
+}
+
 static void operationSalvageAlertEnemies(const Coord3D &position, const Player *commander)
 {
 	// The equipment reclamation creates a local noise event, not a global

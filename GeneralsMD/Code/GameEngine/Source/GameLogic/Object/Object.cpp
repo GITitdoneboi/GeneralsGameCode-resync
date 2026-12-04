@@ -1490,6 +1490,7 @@ Bool Object::getAmmoPipShowingInfo(Int& numTotal, Int& numFull) const
 	call isAbleToAttack prior to calling this! (srj)
 */
 extern const Object *operationSalvageRecruiter(const Object *recruit);
+extern bool operationSalvageProtectedTarget(const Object *target);
 CanAttackResult Object::getAbleToAttackSpecificObject( AbleToAttackType t, const Object* target, CommandSourceType commandSource, WeaponSlotType specificSlot ) const
 {
     if(operationSalvageRecruiter(this))return ATTACKRESULT_NOT_POSSIBLE;
@@ -1526,7 +1527,7 @@ void Object::fireCurrentWeapon(Object *target)
 	//USE_PERF_TIMER(fireCurrentWeapon)
 
 	// victim may have already been destroyed or incapacitated.
-	if (target == nullptr || operationSalvageHeroDowned(target) || operationSalvageRecruiter(target))
+	if (target == nullptr || operationSalvageHeroDowned(target) || operationSalvageProtectedTarget(target))
 		return;
 
 	Weapon* weapon = m_weaponSet.getCurWeapon();

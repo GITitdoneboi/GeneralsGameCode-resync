@@ -2842,11 +2842,11 @@ void Weapon::preFireWeapon( const Object *source, const Object *victim )
 }
 
 //-------------------------------------------------------------------------------------------------
-extern const Object *operationSalvageRecruiter(const Object *recruit);
+extern bool operationSalvageProtectedTarget(const Object *target);
 Bool Weapon::fireWeapon(const Object *source, Object *target, ObjectID* projectileID)
 {
-	// Neutral infantry in active recruitment cannot be directly targeted.
-	if (operationSalvageRecruiter(target))
+	// Active recruits and vacant neutral salvage vehicles cannot be directly targeted.
+	if (operationSalvageProtectedTarget(target))
 		return FALSE;
 	//CRCDEBUG_LOG(("Weapon::fireWeapon() for %s at %s", DescribeObject(source).str(), DescribeObject(target).str()));
 	return privateFireWeapon( source, target, nullptr, false, false, 0, projectileID, TRUE );
