@@ -32,8 +32,71 @@
 #include "Common/INI.h"
 #include "Common/Player.h"
 #include "Common/Science.h"
+#include "Common/PlayerTemplate.h"
+#include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"
 
 ScienceStore* TheScienceStore = nullptr;
+
+// The promotion buttons unlock existing abilities only. These identifiers are
+// registered in a fixed order on every peer; purchases use MSG_PURCHASE_SCIENCE.
+namespace {
+struct SalvageSkill { const char *key; const wchar_t *name, *description; Int role, rank, prerequisite; };
+const SalvageSkill salvageSkills[] = {
+    {"SCIENCE_SalvageRepair", L"Vehicle Repair", L"Unlock existing automatic repair when aboard an allied vehicle. Rank 1.", -1,1,-1},
+    {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Unlock the existing 25% firing-speed bonus when aboard an allied vehicle or building. Rank 1.", -1,1,-1},
+    {"SCIENCE_SalvageBuildingCharge", L"Building Demolition", L"Unlock Burton's existing building charges. Rank 2.", 0,2,-1},
+    {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Unlock Burton's existing vehicle charges. Requires Building Demolition and rank 3.", 0,3,2},
+    {"SCIENCE_SalvageAircraftRifle", L"Aircraft Targeting", L"Unlock Burton's existing rifle attack against aircraft. Rank 4.", 0,4,-1},
+    {"SCIENCE_SalvageDriverSnipe", L"Driver Sniping", L"Unlock Kell's existing driver-snipe shot on foot. Rank 2.", 2,2,-1},
+    {"SCIENCE_SalvageGarrisonSnipe", L"Garrison Sniping", L"Use the existing driver shot from buildings. Requires Driver Sniping and rank 3.", 2,3,5},
+    {"SCIENCE_SalvageVehicleSnipe", L"Vehicle Sniping", L"Use the existing driver shot from vehicles. Requires Driver Sniping and rank 4.", 2,4,5},
+    {"SCIENCE_SalvageGroundHack", L"Vehicle Hacking", L"Unlock the existing driver-ejection hack. Enter the abandoned vehicle to take control. Rank 2.", 1,2,-1},
+    {"SCIENCE_SalvageStealthHeal", L"Stealth Healing", L"Unlock Lotus's existing passive healing while concealed. Rank 3.", 1,3,-1},
+    {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Unlock Lotus's existing aircraft hack. Requires Vehicle Hacking and rank 4.", 1,4,8}
+};
+ScienceType salvageSkillIds[ARRAY_SIZE(salvageSkills)];
+}
+Int operationSalvageSkillRole(const Player *player)
+{
+    if (!TheGameLogic || !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled() ||
+        !operationSalvageParticipant(player) || !player->getPlayerTemplate()) return -1;
+    const AsciiString &faction=player->getPlayerTemplate()->getName();
+    return faction.compareNoCase("FactionAmerica")==0?0:
+           faction.compareNoCase("FactionChina")==0?1:
+           faction.compareNoCase("FactionGLA")==0?2:-1;
+}
+Int operationSalvageSkillIndex(ScienceType science)
+{
+    for(Int i=0;i<ARRAY_SIZE(salvageSkills);++i)
+        if(salvageSkillIds[i]==science)return i;
+    return -1;
+}
+ScienceType operationSalvageSkillId(Int index)
+{
+    return index>=0 && index<ARRAY_SIZE(salvageSkills)?salvageSkillIds[index]:SCIENCE_INVALID;
+}
+bool operationSalvageSkillUnlocked(const Object *hero,Int index)
+{
+    if(!hero || !hero->isKindOf(KINDOF_HERO) || !hero->getName().startsWithNoCase("salvage_hero_"))return true;
+    const Player *owner=hero->getControllingPlayer();
+    if(operationSalvageSkillRole(owner)<0)return true;
+    return owner->hasScience(operationSalvageSkillId(index));
+}
+bool operationSalvageSnipeUnlocked(const Object *hero)
+{
+    if(!operationSalvageSkillUnlocked(hero,5))return false;
+    const Object *container=hero?hero->getContainedBy():nullptr;
+    if(!container)return true;
+    return operationSalvageSkillUnlocked(hero,container->isKindOf(KINDOF_STRUCTURE)?6:7);
+}
+bool operationSalvageSkillMatches(const Player *player,Int index)
+{
+    const Int role=operationSalvageSkillRole(player);
+    return role>=0 && index>=0 && index<ARRAY_SIZE(salvageSkills) &&
+        (salvageSkills[index].role<0 || salvageSkills[index].role==role);
+}
+
 
 
 //-----------------------------------------------------------------------------
@@ -41,6 +104,17 @@ void ScienceStore::init()
 {
 	DEBUG_ASSERTCRASH(m_sciences.empty(), ("Hmm"));
 	m_sciences.clear();
+    for(Int i=0;i<ARRAY_SIZE(salvageSkills);++i)
+    {
+        ScienceInfo *info=newInstance(ScienceInfo);
+        info->m_science=(ScienceType)NAMEKEY(salvageSkills[i].key);
+        salvageSkillIds[i]=info->m_science;
+        info->m_name.set(salvageSkills[i].name);
+        info->m_description.set(salvageSkills[i].description);
+        info->m_sciencePurchasePointCost=1;
+        info->m_grantable=false;
+        m_sciences.push_back(info);
+    }
 }
 
 //-----------------------------------------------------------------------------
@@ -273,6 +347,12 @@ Bool ScienceStore::getNameAndDescription(ScienceType st, UnicodeString& name, Un
 //-----------------------------------------------------------------------------
 Bool ScienceStore::playerHasPrereqsForScience(const Player* player, ScienceType st) const
 {
+    const Int skill=operationSalvageSkillIndex(st);
+    if(skill>=0)
+        return operationSalvageSkillMatches(player,skill) &&
+            player->getRankLevel()>=salvageSkills[skill].rank &&
+            (salvageSkills[skill].prerequisite<0 || player->hasScience(salvageSkillIds[salvageSkills[skill].prerequisite]));
+
 	const ScienceInfo* si = findScienceInfo(st);
 	if (si)
 	{
@@ -294,6 +374,9 @@ Bool ScienceStore::playerHasPrereqsForScience(const Player* player, ScienceType 
 //-----------------------------------------------------------------------------
 Bool ScienceStore::playerHasRootPrereqsForScience(const Player* player, ScienceType st) const
 {
+    const Int skill=operationSalvageSkillIndex(st);
+    if(skill>=0)return operationSalvageSkillMatches(player,skill);
+
 	const ScienceInfo* si = findScienceInfo(st);
 	if (si)
 	{

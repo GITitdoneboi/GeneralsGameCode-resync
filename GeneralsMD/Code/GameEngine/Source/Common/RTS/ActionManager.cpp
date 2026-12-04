@@ -1114,6 +1114,11 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 // ------------------------------------------------------------------------------------------------
 Bool ActionManager::canDisableVehicleViaHacking( const Object *obj, const Object *objectToHack, CommandSourceType commandSource, Bool checkSourceRequirements)
 {
+    extern bool operationSalvageSkillUnlocked(const Object *,Int);
+    if(obj && objectToHack && obj->getName().startsWithNoCase("salvage_hero_lotus") &&
+       (!operationSalvageSkillUnlocked(obj,8) ||
+        (objectToHack->isKindOf(KINDOF_AIRCRAFT) && !operationSalvageSkillUnlocked(obj,10))))return false;
+
 	// sanity
 	if( obj == nullptr || objectToHack == nullptr )
 		return FALSE;
@@ -1409,6 +1414,9 @@ Bool ActionManager::canCutBuildingPower( const Object *obj, const Object *buildi
 // ------------------------------------------------------------------------------------------------
 Bool ActionManager::canSnipeVehicle( const Object *obj, const Object *objectToSnipe, CommandSourceType commandSource )
 {
+    extern bool operationSalvageSnipeUnlocked(const Object *);
+    if(obj && obj->getName().startsWithNoCase("salvage_hero_kell") && !operationSalvageSnipeUnlocked(obj))return false;
+
 	//Sanity check
 	if( obj == nullptr || objectToSnipe == nullptr )
 	{
@@ -1632,6 +1640,12 @@ Bool ActionManager::canDoSpecialPowerAtLocation( const Object *obj, const Coord3
 // ------------------------------------------------------------------------------------------------
 Bool ActionManager::canDoSpecialPowerAtObject( const Object *obj, const Object *target, CommandSourceType commandSource, const SpecialPowerTemplate *spTemplate, UnsignedInt commandOptions, Bool checkSourceRequirements )
 {
+    extern bool operationSalvageSkillUnlocked(const Object *,Int);
+    if(obj && target && spTemplate && obj->getName().startsWithNoCase("salvage_hero_burton") &&
+       (spTemplate->getSpecialPowerType()==SPECIAL_TIMED_CHARGES || spTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES) &&
+       (!operationSalvageSkillUnlocked(obj,2) ||
+        (target->isKindOf(KINDOF_VEHICLE) && !operationSalvageSkillUnlocked(obj,3))))return false;
+
 	if (checkSourceRequirements)
 	{
 		//First check, if our object can do this special power.

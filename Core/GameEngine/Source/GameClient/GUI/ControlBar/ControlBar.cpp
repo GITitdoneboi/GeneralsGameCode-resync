@@ -175,6 +175,13 @@ Relationship ControlBar::getCurrentlyViewedPlayerRelationship(const Team* team)
 	return NEUTRAL;
 }
 
+#if !RTS_GENERALS
+extern Int operationSalvageSkillRole(const Player *);
+extern ScienceType operationSalvageSkillId(Int);
+extern Int operationSalvageSkillIndex(ScienceType);
+extern bool operationSalvageSkillUnlocked(const Object *,Int);
+extern bool operationSalvageSnipeUnlocked(const Object *);
+#endif
 void ControlBar::populatePurchaseScience( Player* player )
 {
 //	TheInGameUI->deselectAllDrawables();
@@ -206,6 +213,58 @@ void ControlBar::populatePurchaseScience( Player* player )
 		if (m_sciencePurchaseWindowsRank8[i] != nullptr)
 			m_sciencePurchaseWindowsRank8[i]->winHide(TRUE);
 
+#if !RTS_GENERALS
+    const Int salvageRole=operationSalvageSkillRole(player);
+    if(salvageRole>=0)
+    {
+        const Int first=salvageRole==0?2:salvageRole==1?8:5;
+        const Int skills[]={0,1,first,first+1,first+2};
+        GameWindow *slots[]={m_sciencePurchaseWindowsRank1[0],m_sciencePurchaseWindowsRank1[1],
+            m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0]};
+        const char *labels[]={"Repair","Fire Rate","Building Charge","Vehicle Charge","Aircraft",
+            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Vehicle Hack","Stealth Heal","Aircraft Hack"};
+        for(Int i=0;i<5;++i)
+        {
+            GameWindow *win=slots[i];
+            if(!win)continue;
+            const Int skill=skills[i];
+            AsciiString buttonName;buttonName.format("SalvagePromotion%d",skill);
+            const CommandButton *entry=findCommandButton(buttonName);
+            if(!entry)
+            {
+                CommandButton *button=newInstance(CommandButton);
+                button->setName(buttonName);
+                button->m_command=GUI_COMMAND_PURCHASE_SCIENCE;
+                button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
+                button->m_science.push_back(operationSalvageSkillId(skill));
+                // Use existing unit/power cameos where there is a matching button.
+                const Image *icon=nullptr;
+                for(const CommandButton *candidate=m_commandButtons;candidate;candidate=candidate->getNext())
+                {
+                    const SpecialPowerTemplate *sp=candidate->getSpecialPowerTemplate();
+                    if(sp && ((skill==2 || skill==3) && sp->getSpecialPowerType()==SPECIAL_TIMED_CHARGES ||
+                        (skill==8 || skill==10) && sp->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK ||
+                        skill==0 && sp->getSpecialPowerType()==SPECIAL_REPAIR_VEHICLES))
+                    {icon=candidate->getButtonImage();if(icon)break;}
+                }
+                if(!icon)icon=(i<2?m_rankVeteranIcon:i<4?m_rankEliteIcon:m_rankHeroicIcon);
+                button->setButtonImage(icon);
+                button->friend_addToList(&m_commandButtons);
+                entry=button;
+            }
+            setControlCommand(win,entry);
+            UnicodeString label;label.translate(labels[skill]);
+            GadgetButtonSetText(win,label);
+            win->winHide(FALSE);
+            const ScienceType science=operationSalvageSkillId(skill);
+            win->winEnable(player->isCapableOfPurchasingScience(science));
+            if(player->hasScience(science))win->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
+            else win->winClearStatus(WIN_STATUS_ALWAYS_COLOR);
+        }
+    }
+    else
+#endif
+    {
 	// if no command set match is found hide all the buttons
 	if( commandSet1 == nullptr ||
 			commandSet3 == nullptr ||
@@ -402,6 +461,8 @@ void ControlBar::populatePurchaseScience( Player* player )
 	}
 
 
+    }
+
 	GameWindow *win = nullptr;
 	UnicodeString tempUS;
 	win = TheWindowManager->winGetWindowFromId( m_contextParent[ CP_PURCHASE_SCIENCE ], TheNameKeyGenerator->nameToKey( "GeneralsExpPoints.wnd:StaticTextRankPointsAvailable" ) );
@@ -436,6 +497,15 @@ void ControlBar::populatePurchaseScience( Player* player )
 		AsciiString tempAs;
 
 		tempAs.format("SCIENCE:Rank%d", player->getRankLevel());
+#if !RTS_GENERALS
+        if(salvageRole>=0)
+        {
+            UnicodeString title;
+            title.format(L"%ls Skills - Rank %d",salvageRole==0?L"Burton":salvageRole==1?L"Lotus":L"Kell",player->getRankLevel());
+            GadgetStaticTextSetText(win,title);
+        }
+        else
+#endif
 		GadgetStaticTextSetText(win, TheGameText->fetch(tempAs));
 	}
 
@@ -481,6 +551,35 @@ void ControlBar::updateContextPurchaseScience()
 {
 	GameWindow *win =nullptr;
 	Player *player = ThePlayerList->getLocalPlayer();
+#if !RTS_GENERALS
+    if(operationSalvageSkillRole(player)>=0 && m_contextParent[CP_PURCHASE_SCIENCE] &&
+       !m_contextParent[CP_PURCHASE_SCIENCE]->winIsHidden())
+    {
+        auto refresh=[&](GameWindow *w)
+        {
+            if(!w || w->winIsHidden())return;
+            const CommandButton *entry=(const CommandButton *)GadgetButtonGetData(w);
+            if(!entry || entry->getScienceVec().empty())return;
+            ScienceType science=entry->getScienceVec()[0];
+            if(operationSalvageSkillIndex(science)<0)return;
+            w->winEnable(player->isCapableOfPurchasingScience(science));
+            if(player->hasScience(science))w->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
+            else w->winClearStatus(WIN_STATUS_ALWAYS_COLOR);
+        };
+        for(auto *w:m_sciencePurchaseWindowsRank1)refresh(w);
+        for(auto *w:m_sciencePurchaseWindowsRank3)refresh(w);
+        for(auto *w:m_sciencePurchaseWindowsRank8)refresh(w);
+        GameWindow *points=TheWindowManager->winGetWindowFromId(m_contextParent[CP_PURCHASE_SCIENCE],NAMEKEY("GeneralsExpPoints.wnd:StaticTextRankPointsAvailable"));
+        UnicodeString count;count.format(L"%d",player->getSciencePurchasePoints());
+        if(points)GadgetStaticTextSetText(points,count);
+        GameWindow *title=TheWindowManager->winGetWindowFromId(m_contextParent[CP_PURCHASE_SCIENCE],NAMEKEY("GeneralsExpPoints.wnd:StaticTextTitle"));
+        const Int role=operationSalvageSkillRole(player);
+        UnicodeString name;
+        name.format(L"%ls Skills - Rank %d",role==0?L"Burton":role==1?L"Lotus":L"Kell",player->getRankLevel());
+        if(title)GadgetStaticTextSetText(title,name);
+    }
+#endif
+
 	win = TheWindowManager->winGetWindowFromId( m_contextParent[ CP_PURCHASE_SCIENCE ], TheNameKeyGenerator->nameToKey( "GeneralsExpPoints.wnd:ProgressBarExperience" ) );
 	if(win)
 	{

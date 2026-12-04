@@ -5341,6 +5341,7 @@ static void operationSalvageCaptureTick()
 				}
 				target->clearDisabled(DISABLED_SCRIPT_DISABLED);
 				target->setTeam(commander->getDefaultTeam());
+                commander->addSkillPoints(50);
 				if (target->isDisabledByType(DISABLED_UNMANNED))
 					target->clearDisabled(DISABLED_UNMANNED);
 				target->setCaptured(true);
@@ -5503,6 +5504,7 @@ static void operationSalvageReviveTick()
 			BodyModuleInterface *body = down->getBodyModule();
 			body->setIndestructible(FALSE);
 			down->attemptHealing(body->getMaxHealth()*0.5f - body->getHealth(), helper);
+            helper->getControllingPlayer()->addSkillPoints(25);
 			for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
 			{
 				AIUpdateInterface *ai = hero->getAI();
@@ -5536,9 +5538,10 @@ static bool operationSalvageCanBandage(const Object *hero, UnsignedInt frame)
 	return true;
 }
 
+extern bool operationSalvageSkillUnlocked(const Object *,Int);
 static bool operationSalvageCanRepairVehicle(const Object *hero)
 {
-    if(!hero || !hero->isKindOf(KINDOF_HERO) ||
+    if(!hero || !hero->isKindOf(KINDOF_HERO) || !operationSalvageSkillUnlocked(hero,0) ||
        !operationSalvageParticipant(hero->getControllingPlayer()) ||
        !hero->getControllingPlayer()->isPlayerActive() || operationSalvageHeroDowned(hero) ||
        hero->isDestroyed() || hero->isEffectivelyDead() || !hero->isContained())
@@ -5584,7 +5587,7 @@ static void operationSalvageHealingTick()
         }
 		// Lotus regenerates when genuinely concealed, including while moving.
 		// Detection or incapacitation immediately prevents the next heal.
-		if (hero->getName().compareNoCase("salvage_hero_lotus")==0 &&
+		if (hero->getName().compareNoCase("salvage_hero_lotus")==0 && operationSalvageSkillUnlocked(hero,9) &&
 			hero->isKindOf(KINDOF_HERO) && operationSalvageParticipant(hero->getControllingPlayer()) &&
 			hero->getControllingPlayer()->isPlayerActive() && !hero->isDestroyed() &&
 			!hero->isEffectivelyDead() && !hero->isContained() && !hero->isDisabled() &&

@@ -687,6 +687,8 @@ CanAttackResult WeaponSet::getAbleToAttackSpecificObject( AbleToAttackType attac
 //supports both victim or position.
 // Burton's original rifle gains air-to-ground-target eligibility only in
 // Operation Salvage. Do not give the knife, charges or other infantry AA.
+extern bool operationSalvageSkillUnlocked(const Object *,Int);
+extern bool operationSalvageSnipeUnlocked(const Object *);
 static bool salvageBurtonAirRifle(const Object *source,const Object *victim,const Weapon *weapon)
 {
     return source && victim && weapon && victim->isAirborneTarget() &&
@@ -694,6 +696,7 @@ static bool salvageBurtonAirRifle(const Object *source,const Object *victim,cons
         !victim->isKindOf(KINDOF_PROJECTILE) &&
         source->getName().startsWithNoCase("salvage_hero_burton") &&
         weapon->getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
+        operationSalvageSkillUnlocked(source,4) &&
         operationSalvageOpeningEnabled() &&
         operationSalvageParticipant(source->getControllingPlayer());
 }
@@ -852,7 +855,8 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 		for( Int i = first; i >= last ; --i )
 		{
 			Weapon *weapon = m_weapons[ i ];
-			if (weapon && (!burtonAircraft || weapon==burtonRifle) &&
+			if (weapon && !(kell && weapon->getDamageType()==DAMAGE_KILLPILOT && !operationSalvageSnipeUnlocked(source)) &&
+                (!burtonAircraft || weapon==burtonRifle) &&
                 (i==autoSnipe || weapon->estimateWeaponDamage( source, victim )))
 			{
 				//Kris: Aug 22, 2003
@@ -986,6 +990,8 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
 		if (weapon == nullptr)
 			continue;
 
+        if(obj->getName().startsWithNoCase("salvage_hero_kell") &&
+           weapon->getDamageType()==DAMAGE_KILLPILOT && !operationSalvageSnipeUnlocked(obj))continue;
 		// No bad wrong!  Being out of range does not mean this weapon can not affect the target!
 		// weapon out of range.
 //		if (!weapon->isWithinAttackRange(obj, victim))

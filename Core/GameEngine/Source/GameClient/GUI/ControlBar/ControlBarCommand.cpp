@@ -1044,6 +1044,22 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
 	if (obj == nullptr)
 		return COMMAND_HIDDEN;	// probably better than crashing....
 
+    #if !RTS_GENERALS
+    extern bool operationSalvageSkillUnlocked(const Object *,Int);
+    extern bool operationSalvageSnipeUnlocked(const Object *);
+    const SpecialPowerTemplate *salvagePower=command->getSpecialPowerTemplate();
+    if(obj->getName().startsWithNoCase("salvage_hero_burton") && salvagePower &&
+       (salvagePower->getSpecialPowerType()==SPECIAL_TIMED_CHARGES || salvagePower->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES) &&
+       !operationSalvageSkillUnlocked(obj,2))return COMMAND_RESTRICTED;
+    if(obj->getName().startsWithNoCase("salvage_hero_lotus") && salvagePower &&
+       salvagePower->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK &&
+       !operationSalvageSkillUnlocked(obj,8))return COMMAND_RESTRICTED;
+    if(obj->getName().startsWithNoCase("salvage_hero_kell") && command->getCommandType()==GUI_COMMAND_FIRE_WEAPON)
+    {
+        Weapon *weapon=obj->getWeaponInWeaponSlot(command->getWeaponSlot());
+        if(weapon && weapon->getDamageType()==DAMAGE_KILLPILOT && !operationSalvageSnipeUnlocked(obj))return COMMAND_RESTRICTED;
+    }
+    #endif
 	Player *player = obj->getControllingPlayer();
 
 	if (obj->testScriptStatusBit(OBJECT_STATUS_SCRIPT_DISABLED) || obj->testScriptStatusBit(OBJECT_STATUS_SCRIPT_UNPOWERED))

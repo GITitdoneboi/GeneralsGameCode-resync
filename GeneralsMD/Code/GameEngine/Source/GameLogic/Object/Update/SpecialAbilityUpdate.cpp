@@ -1702,6 +1702,9 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
         if (target->getAI()) target->getAI()->aiIdle(CMD_FROM_SCRIPT);
       }
       target->defect( object->getControllingPlayer()->getDefaultTeam(), 1); // one frame of flash!
+      if(operationSalvageParticipant(object->getControllingPlayer()))
+          object->getControllingPlayer()->addSkillPoints(target->isKindOf(KINDOF_INFANTRY)?25:50);
+
 
       SpecialPowerModuleInterface *spmInterface = getMySPM();
       if (spmInterface && spTemplate->getSpecialPowerType() == SPECIAL_BLACKLOTUS_CAPTURE_BUILDING )

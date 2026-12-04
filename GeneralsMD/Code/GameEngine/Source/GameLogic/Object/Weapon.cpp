@@ -1931,6 +1931,8 @@ Weapon::~Weapon()
 // retail conditions. This survives travel time without changing weapon INIs.
 static constexpr WeaponBonusConditionFlags SALVAGE_HERO_CREW_BONUS = 1u << 27;
 static_assert(WEAPONBONUSCONDITION_COUNT <= 27, "Salvage crew flag conflicts with stock flags");
+extern bool operationSalvageSkillUnlocked(const Object *,Int);
+extern bool operationSalvageSnipeUnlocked(const Object *);
 WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *source)
 {
     if(!source || !(source->isKindOf(KINDOF_VEHICLE) || source->isKindOf(KINDOF_STRUCTURE)) ||
@@ -1943,7 +1945,8 @@ WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *sourc
     {
         if(hero && hero->isKindOf(KINDOF_HERO) && !hero->isEffectivelyDead() &&
            !hero->isDestroyed() && !hero->isDisabledByType(DISABLED_SCRIPT_DISABLED) &&
-           hero->getContainedBy()==source && source->getRelationship(hero)==ALLIES)
+           hero->getContainedBy()==source && source->getRelationship(hero)==ALLIES &&
+           operationSalvageSkillUnlocked(hero,1))
             return SALVAGE_HERO_CREW_BONUS;
     }
     return 0;
@@ -2873,6 +2876,12 @@ void Weapon::preFireWeapon( const Object *source, const Object *victim )
 extern bool operationSalvageProtectedTarget(const Object *target);
 Bool Weapon::fireWeapon(const Object *source, Object *target, ObjectID* projectileID)
 {
+    if(source && source->getName().startsWithNoCase("salvage_hero_kell") &&
+       getDamageType()==DAMAGE_KILLPILOT && !operationSalvageSnipeUnlocked(source))return FALSE;
+    if(source && target && source->getName().startsWithNoCase("salvage_hero_burton") &&
+       target->isKindOf(KINDOF_AIRCRAFT) && target->isAirborneTarget() &&
+       !operationSalvageSkillUnlocked(source,4))return FALSE;
+
 	// Active recruits and vacant neutral salvage vehicles cannot be directly targeted.
 	if (operationSalvageProtectedTarget(target))
 		return FALSE;

@@ -2680,6 +2680,13 @@ Bool Player::grantScience(ScienceType science)
 //=============================================================================
 Bool Player::isCapableOfPurchasingScience(ScienceType science) const
 {
+    extern Int operationSalvageSkillRole(const Player *);
+    extern Int operationSalvageSkillIndex(ScienceType);
+    // Block legacy general powers in the dedicated cooperative mode and
+    // reject mismatched skill requests before consuming any points.
+    if(operationSalvageSkillRole(this)>=0 && operationSalvageSkillIndex(science)<0)
+        return false;
+
 	if (science == SCIENCE_INVALID)
 	{
 		return false;
@@ -4254,7 +4261,20 @@ void Player::crc( Xfer *xfer )
 		xfer->xferUnsignedInt(&balance);
 	}
 	if (operationSalvageParticipant(this))
+    {
 		xfer->xferReal(&m_cashBountyPercent);
+        extern Int operationSalvageSkillRole(const Player *);
+        extern ScienceType operationSalvageSkillId(Int);
+        if(operationSalvageSkillRole(this)>=0)
+        {
+            // Two players can have identical spending totals but different skills.
+            // Check the actual unlock set in addition to the native XP/points.
+            UnsignedInt skills=0;
+            for(Int i=0;i<11;++i)
+                if(hasScience(operationSalvageSkillId(i)))skills|=1u<<i;
+            xfer->xferUnsignedInt(&skills);
+        }
+    }
 
 
 	// Player battle plan bonuses
