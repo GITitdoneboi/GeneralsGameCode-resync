@@ -279,6 +279,15 @@ static void copySuperweaponComboVisuals(GameWindow *dst, GameWindow *src)
 static void createSuperweaponDropdown()
 {
     if (!checkboxLimitSuperweapons || !comboBoxStartingCash) return;
+    // The Salvage launcher only exposes USA 5. Do not create an editable
+    // superweapon control even during initial lobby setup, before the map
+    // has been assigned. Normal LAN games retain the dropdown.
+    if(GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0))
+    {
+        checkboxLimitSuperweapons->winHide(TRUE);
+        checkboxLimitSuperweapons->winEnable(FALSE);
+        return;
+    }
     superweaponDropdownID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:SuperweaponDropdown");
     superweaponDropdown=TheWindowManager->winGetWindowFromId(parentLanGameOptions,superweaponDropdownID);
     if (!superweaponDropdown)
@@ -488,12 +497,41 @@ static bool configureSalvageLobby()
     return changed;
 }
 
+static void hideSalvageFixedCombo(GameWindow *combo)
+{
+    if(!combo)return;
+    // The combo owns other gadgets (including the drop-down list). Hide
+    // all of them explicitly so the layout's show operation cannot leave
+    // a visible cash label, arrow, or stale selection.
+    if(!combo->winIsHidden())GadgetComboBoxHideList(combo);
+    combo->winEnable(FALSE);
+    combo->winHide(TRUE);
+    GameWindow *children[]={GadgetComboBoxGetEditBox(combo),
+        GadgetComboBoxGetDropDownButton(combo),GadgetComboBoxGetListBox(combo)};
+    for(GameWindow *child:children)
+        if(child){child->winEnable(FALSE);child->winHide(TRUE);}
+}
+
+static void hideSalvageCashLabel(GameWindow *parent, const UnicodeString &label)
+{
+    for(GameWindow *child=parent ? parent->winGetChild() : nullptr; child; child=child->winGetNext())
+    {
+        if(BitIsSet(child->winGetStyle(),GWS_STATIC_TEXT) && GadgetStaticTextGetText(child).compare(label)==0)
+        {
+            child->winEnable(FALSE);
+            child->winHide(TRUE);
+        }
+        hideSalvageCashLabel(child,label);
+    }
+}
+
 static void lockSalvageLobbyControls()
 {
     if(!fixedSalvageLobby())return;
-    if(comboBoxStartingCash){comboBoxStartingCash->winHide(TRUE);comboBoxStartingCash->winEnable(FALSE);}
+    hideSalvageFixedCombo(comboBoxStartingCash);
+    hideSalvageCashLabel(parentLanGameOptions,TheGameText->fetch("GUI:StartingMoney"));
     if(checkboxLimitSuperweapons){checkboxLimitSuperweapons->winHide(TRUE);checkboxLimitSuperweapons->winEnable(FALSE);}
-    if(superweaponDropdown)superweaponDropdown->winEnable(FALSE);
+    hideSalvageFixedCombo(superweaponDropdown);
     if(cameraHeightDropdown)cameraHeightDropdown->winEnable(FALSE);
     if(checkboxResync)checkboxResync->winEnable(FALSE);
     if(buttonSelectMap)buttonSelectMap->winEnable(FALSE);
@@ -1369,6 +1407,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 //
 	// Show the Menu
 	layout->hide( FALSE );
+    lockSalvageLobbyControls();
 
 	// Set Keyboard to Main Parent
 	TheWindowManager->winSetFocus( parentLanGameOptions );

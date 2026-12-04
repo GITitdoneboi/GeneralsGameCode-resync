@@ -254,7 +254,9 @@ UpdateSleepTime SpecialAbilityUpdate::update()
         if(target && target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO))
         {
             if(target->isEffectivelyDead() || target->isDestroyed() || target->isContained() ||
-               !target->getAI() || !target->isMobile() || getObject()->getRelationship(target)!=ENEMIES)
+               // isMobile() is false during our own short paralysis. Do not
+               // cancel a valid recruit just because we pacified it.
+               !target->getAI() || target->isKindOf(KINDOF_IMMOBILE) || getObject()->getRelationship(target)!=ENEMIES)
             {
                 ai->aiIdle(CMD_FROM_AI);
                 onExit(FALSE);

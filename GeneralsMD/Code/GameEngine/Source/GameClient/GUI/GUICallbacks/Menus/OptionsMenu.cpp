@@ -79,6 +79,7 @@
 #include "WW3D2/ww3d.h"
 #include "WW3D2/texturefilter.h"
 #include "CameraHeightDropdown.h"
+#include <cstdlib>
 
 // This is for non-RC builds only!!!
 #define VERBOSE_VERSION L"Release"
@@ -248,11 +249,13 @@ WindowLayout *OptionsLayout = nullptr;
 
 static OptionPreferences *pref = nullptr;
 static GameWindow *cameraHeightDropdown = nullptr;
+static GameWindow *displayModeDropdown = nullptr;
 
 static void setDefaults()
 {
 	constexpr const Bool ModifyDisplaySettings = FALSE;
 	if (cameraHeightDropdown && cameraHeightDropdown->winGetEnabled()) GadgetComboBoxSetSelectedPos(cameraHeightDropdown,0);
+    if (displayModeDropdown && displayModeDropdown->winGetEnabled()) GadgetComboBoxSetSelectedPos(displayModeDropdown,0);
 
 	//-------------------------------------------------------------------------------------------------
 	// provider type
@@ -404,6 +407,30 @@ static void setDefaults()
 
 static void saveOptions()
 {
+    if (displayModeDropdown && displayModeDropdown->winGetEnabled())
+    {
+        Int selected=-1;
+        GadgetComboBoxGetSelectedPos(displayModeDropdown,&selected);
+        if(selected==0 || selected==1)
+            (*pref)["SalvageDisplayMode"]=selected==1 ? "Windowed" : "Fullscreen";
+
+        // Remember the ordinary window size separately from desktop-sized
+        // borderless mode. Mode changes are applied at the next launch.
+        if(!std::getenv("GENERALS_SALVAGE_BORDERLESS"))
+        {
+            Int width=TheDisplay->getWidth(), height=TheDisplay->getHeight(), depth=TheDisplay->getBitDepth();
+            Int res=-1;
+            if(comboBoxResolution && comboBoxResolution->winGetEnabled())
+            {
+                GadgetComboBoxGetSelectedPos(comboBoxResolution,&res);
+                if(res>=0 && res<TheDisplay->getDisplayModeCount())
+                    TheDisplay->getDisplayModeDescription(res,&width,&height,&depth);
+            }
+            AsciiString size;
+            size.format("%d %d",width,height);
+            (*pref)["SalvageWindowedResolution"]=size;
+        }
+    }
     if (cameraHeightDropdown && cameraHeightDropdown->winGetEnabled())
     {
         Int selected=-1;
@@ -1512,6 +1539,7 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
 	GameWindow *parent = TheWindowManager->winGetWindowFromId( nullptr, parentID );
 	TheWindowManager->winSetFocus( parent );
     cameraHeightDropdown=nullptr;
+    displayModeDropdown=nullptr;
     if (comboBoxResolution)
     {
         // Right of the Resolution combo, within the Display Options panel.
@@ -1526,6 +1554,20 @@ void OptionsMenuInit( WindowLayout *layout, void *userData )
             GadgetComboBoxSetSelectedPos(cameraHeightDropdown,(getEffectiveCameraHeight()-500)/50);
             cameraHeightDropdown->winEnable(!locked);
             cameraHeightDropdown->winSetTooltip(UnicodeString(locked ? L"Camera height is set by the LAN host." : L"Maximum camera height. Default 500; maximum 800."));
+        }
+        if(std::getenv("GENERALS_SALVAGE_LAN_PREVIEW"))
+        {
+            displayModeDropdown=createCameraCombo(parent,comboBoxResolution->winGetParent(),comboBoxResolution,
+                TheNameKeyGenerator->nameToKey("OptionsMenu.wnd:SalvageDisplayMode"),x+w+w/30,y+h+MAX(2,h/5),w*52/100,h,TRUE);
+            if(displayModeDropdown)
+            {
+                GadgetComboBoxReset(displayModeDropdown);
+                GadgetComboBoxAddEntry(displayModeDropdown,UnicodeString(L"Fullscreen"),comboBoxResolution->winGetEnabledTextColor());
+                GadgetComboBoxAddEntry(displayModeDropdown,UnicodeString(L"Windowed"),comboBoxResolution->winGetEnabledTextColor());
+                AsciiString mode=(*pref)["SalvageDisplayMode"];
+                GadgetComboBoxSetSelectedPos(displayModeDropdown,mode.compareNoCase("Windowed")==0 ? 1 : 0);
+                displayModeDropdown->winSetTooltip(UnicodeString(L"Borderless fullscreen or windowed. Takes effect when you restart the game."));
+            }
         }
     }
 

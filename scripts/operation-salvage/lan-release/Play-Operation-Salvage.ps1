@@ -51,12 +51,29 @@ New-Item -ItemType Directory -Force $textureFolder|Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageTitle.tga') -Destination (Join-Path $textureFolder 'SalvageTitle.tga') -Force
 $options=Join-Path $profile 'Options.ini'
 $lines=if(Test-Path $options){@(Get-Content -LiteralPath $options)}else{@('IdealStaticGameLOD = High','StaticGameLOD = High')}
-if(!$Windowed){
- Add-Type -AssemblyName System.Windows.Forms
- $bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+# Keep the display choice local to each player's isolated options profile.
+$useWindowed=$Windowed -or [bool]($lines -match '^\s*SalvageDisplayMode\s*=\s*Windowed\s*$')
+Add-Type -AssemblyName System.Windows.Forms
+$screen=[Windows.Forms.Screen]::PrimaryScreen
+if(!$useWindowed){
+ $bounds=$screen.Bounds
  $res="Resolution = $($bounds.Width) $($bounds.Height)"
- $lines=@($lines|Where-Object {$_ -notmatch '^\s*Resolution\s*='})+@($res)
-}elseif(!($lines -match '^\s*Resolution\s*=')){$lines+=@('Resolution = 1600 900')}
+ $displayMode='Fullscreen'
+}else{
+ $work=$screen.WorkingArea
+ $maxW=[Math]::Max(640,$work.Width-60)
+ $maxH=[Math]::Max(480,$work.Height-100)
+ $w=[Math]::Min(1600,$maxW); $h=[Math]::Min(900,$maxH)
+ foreach($line in $lines){
+  if($line -match '^\s*SalvageWindowedResolution\s*=\s*(\d+)\s+(\d+)\s*$'){
+   $w=[Math]::Min($maxW,[Math]::Max(640,[int]$Matches[1]))
+   $h=[Math]::Min($maxH,[Math]::Max(480,[int]$Matches[2]))
+  }
+ }
+ $res="Resolution = $w $h"
+ $displayMode='Windowed'
+}
+$lines=@($lines|Where-Object {$_ -notmatch '^\s*(Resolution|SalvageDisplayMode)\s*='})+@($res,"SalvageDisplayMode = $displayMode")
 $lines|Set-Content -LiteralPath $options -Encoding ASCII
 if(!$NoShortcut){
  $desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
@@ -81,7 +98,7 @@ $env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
 # The windowed graphics device avoids exclusive fullscreen mode changes.
 # WinMain removes the decorations for the default launch, but -Windowed
 # remains available for a conventional desktop window.
-if(!$Windowed){$env:GENERALS_SALVAGE_BORDERLESS='1'}
+if(!$useWindowed){$env:GENERALS_SALVAGE_BORDERLESS='1'}
 $mode='-win'
 $exe=Join-Path $PSScriptRoot 'generalszh-salvage-lan.exe'
 $arguments="$mode -nologo -noshellmap -useCwd"

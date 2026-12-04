@@ -16,7 +16,7 @@ Use the same test ZIP and matching game version/data on every PC.
    are configured automatically.
 5. Each of 1-3 human players selects ONE different hero: Colonel Burton, Black Lotus,
    or Jarmen Kell. Human and enemy teams are assigned automatically.
-6. Accept and start. Starting cash is zero, superweapons are disabled,
+6. Accept and start. Starting cash is locked at zero, superweapons are disabled (both lobby controls hidden),
    mismatch re-sync is enabled and the view height is 700 automatically.
    The host rejects duplicate heroes or an invalid roster.
 7. WASD pans the camera; legacy WASD hotkeys use Ctrl+Alt+WASD.
