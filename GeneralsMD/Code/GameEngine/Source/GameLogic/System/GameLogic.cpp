@@ -6636,14 +6636,20 @@ static void operationSalvageEnemyBaseTick()
 
 static void operationSalvageEngagementTick()
 {
-	if (!operationSalvageOpeningEnabled() || TheGameLogic->getFrame() % 15 != 0)
+	if (!operationSalvageOpeningEnabled() || !ThePartitionManager)
 		return;
+
+    // Same two checks per second per fighter, distributed by synchronized
+    // object ID instead of re-evaluating the entire army on one frame.
+    // No wall-clock budget or local scheduling enters multiplayer logic.
+    const UnsignedInt phase=TheGameLogic->getFrame()%15;
 
 	// Moving towards a report is not the same as acquiring a combat target.
 	// Give actual attack orders when a hostile unit is in the fighter's own
 	// vision and is detectable. Do not overwrite an ongoing attack.
 	for (Object *enemy = TheGameLogic->getFirstObject(); enemy; enemy = enemy->getNextObject())
 	{
+        if((UnsignedInt)enemy->getID()%15!=phase)continue;
 		Player *owner = enemy->getControllingPlayer();
 		AIUpdateInterface *ai = enemy->getAI();
 		if (!owner || owner->getPlayerType() != PLAYER_COMPUTER || !ai ||
@@ -6703,9 +6709,6 @@ static void operationSalvageEngagementTick()
 				target->getShroudedStatus(owner->getPlayerIndex()) != OBJECTSHROUD_CLEAR ||
 				(target->testStatus(OBJECT_STATUS_STEALTHED) && !target->testStatus(OBJECT_STATUS_DETECTED)))
 				continue;
-			const CanAttackResult canAttack = enemy->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET, target, CMD_FROM_AI);
-			if (canAttack != ATTACKRESULT_POSSIBLE && (sniper || canAttack != ATTACKRESULT_POSSIBLE_AFTER_MOVING))
-				continue;
 			const Real dx = enemy->getPosition()->x - target->getPosition()->x;
 			const Real dy = enemy->getPosition()->y - target->getPosition()->y;
 			Real d = dx*dx + dy*dy;
@@ -6714,8 +6717,14 @@ static void operationSalvageEngagementTick()
                 const Real edge=(std::max)(0.0f,(Real)std::sqrt(d)-target->getGeometryInfo().getBoundingCircleRadius());
                 d=edge*edge;
             }
+            // Do not run the expensive native attack/weapon/path tests for
+            // candidates that cannot beat the closest already-legal target.
+            // Distance and stable ID tie-breaking remain unchanged.
 			if (d < bestDistance || (d == bestDistance && best && target->getID() < best->getID()))
 			{
+                const CanAttackResult canAttack = enemy->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,target,CMD_FROM_AI);
+                if(canAttack != ATTACKRESULT_POSSIBLE && (sniper || canAttack != ATTACKRESULT_POSSIBLE_AFTER_MOVING))
+                    continue;
 				best = target;
 				bestDistance = d;
 			}
