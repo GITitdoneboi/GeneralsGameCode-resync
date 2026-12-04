@@ -2627,15 +2627,19 @@ void Drawable::setStealthLook(StealthLookType look)
 extern const Object *operationSalvageRecruiter(const Object *recruit);
 void Drawable::draw()
 {
-    // Cosmetic house colour only. The soldier remains an actual enemy until arrival.
-    // Reapply the true colour on the first draw after a completed/cancelled recruitment.
+    // Choose ONE cosmetic colour per frame. Applying the owning colour
+    // followed by the shared-reservation colour repeatedly regenerates the
+    // W3D model and restarts its walking animation, producing sliding units.
+    const bool salvageActive=operationSalvageActive();
+    const Object *obj=getObject();
+    const bool shared=salvageActive && operationSalvageIsSharedUnit(obj);
     Bool showRecruitDecal=FALSE;
-    if(operationSalvageActive() && getObject() && getObject()->isKindOf(KINDOF_INFANTRY))
+    if(salvageActive && obj && obj->isKindOf(KINDOF_INFANTRY))
     {
-        const Object *obj=getObject();
         const Object *lotus=operationSalvageRecruiter(obj);
-        setIndicatorColor(lotus ? GameMakeColor(255,255,255,255) :
-            (TheGlobalData->m_timeOfDay==TIME_OF_DAY_NIGHT ? obj->getNightIndicatorColor() : obj->getIndicatorColor()));
+        if(!shared)
+            setIndicatorColor(lotus ? GameMakeColor(255,255,255,255) :
+                (TheGlobalData->m_timeOfDay==TIME_OF_DAY_NIGHT ? obj->getNightIndicatorColor() : obj->getIndicatorColor()));
         const Player *viewer=rts::getObservedOrLocalPlayer();
         showRecruitDecal=lotus && viewer && TheGameLogic->getDrawIconUI() &&
             (viewer==lotus->getControllingPlayer() || viewer->getRelationship(lotus->getTeam())==ALLIES) &&
@@ -2660,11 +2664,11 @@ void Drawable::draw()
             m_salvageRecruitDecal=showRecruitDecal;
         }
     }
-	// Visual only: keep actual teams, ownership and gameplay colours intact.
-	// W3DModelDraw::replaceIndicatorColor is a no-op when the colour is unchanged.
-	if (operationSalvageActive() && operationSalvageIsSharedUnit(getObject()))
+	// Shared units use ONLY the reservation colour, never the owning colour
+	// first. W3DModelDraw is a no-op when the selected colour is unchanged.
+	if (shared)
 	{
-		const Player *controller = operationSalvageReservation(getObject());
+		const Player *controller = operationSalvageReservation(obj);
 		const Color colour = controller ? controller->getPlayerColor() : GameMakeColor(160, 160, 160, 255);
 		setIndicatorColor(colour);
 	}
