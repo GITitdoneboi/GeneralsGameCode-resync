@@ -257,17 +257,15 @@ void ControlBar::populatePurchaseScience( Player* player )
                 button->m_command=GUI_COMMAND_PURCHASE_SCIENCE;
                 button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
                 button->m_science.push_back(operationSalvageSkillId(skill));
-                // Use existing unit/power cameos where there is a matching button.
-                const Image *icon=nullptr;
-                for(const CommandButton *candidate=m_commandButtons;candidate;candidate=candidate->getNext())
-                {
-                    const SpecialPowerTemplate *sp=candidate->getSpecialPowerTemplate();
-                    if(sp && ((skill==2 || skill==3) && sp->getSpecialPowerType()==SPECIAL_TIMED_CHARGES ||
-                        (skill==8 || skill==10) && sp->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK ||
-                        skill==0 && sp->getSpecialPowerType()==SPECIAL_REPAIR_VEHICLES))
-                    {icon=candidate->getButtonImage();if(icon)break;}
-                }
-                if(!icon)icon=(i<2?m_rankVeteranIcon:i<4?m_rankEliteIcon:m_rankHeroicIcon);
+                // Each skill references a specific installed cameo, rather than
+                // whichever matching command is encountered first or a rank stripe.
+                static const char *const skillIcons[]={
+                    "SSRepair","SSAutoLoader","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSVehicleHack","SAAmbulance","SSPlaneLaserMissiles"
+                };
+                const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
+                if(!icon && TheMappedImageCollection)
+                    icon=TheMappedImageCollection->findImageByName("SSRepair");
                 button->setButtonImage(icon);
                 button->friend_addToList(&m_commandButtons);
                 entry=button;

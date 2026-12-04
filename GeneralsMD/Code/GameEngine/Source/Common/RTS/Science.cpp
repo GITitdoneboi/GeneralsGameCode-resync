@@ -43,17 +43,17 @@ ScienceStore* TheScienceStore = nullptr;
 namespace {
 struct SalvageSkill { const char *key; const wchar_t *name, *description; Int role, rank, prerequisite; };
 const SalvageSkill salvageSkills[] = {
-    {"SCIENCE_SalvageRepair", L"Vehicle Repair", L"Unlock existing automatic repair when aboard an allied vehicle. Rank 1.", -1,1,-1},
-    {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Unlock the existing 25% firing-speed bonus when aboard an allied vehicle or building. Rank 1.", -1,1,-1},
-    {"SCIENCE_SalvageBuildingCharge", L"Building Demolition", L"Unlock Burton's existing building charges. Rank 2.", 0,2,-1},
-    {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Unlock Burton's existing vehicle charges. Requires Building Demolition and rank 3.", 0,3,2},
-    {"SCIENCE_SalvageAircraftRifle", L"Aircraft Targeting", L"Unlock Burton's existing rifle attack against aircraft. Rank 4.", 0,4,-1},
-    {"SCIENCE_SalvageDriverSnipe", L"Driver Sniping", L"Unlock Kell's existing driver-snipe shot on foot. Rank 2.", 2,2,-1},
-    {"SCIENCE_SalvageGarrisonSnipe", L"Garrison Sniping", L"Use the existing driver shot from buildings. Requires Driver Sniping and rank 3.", 2,3,5},
-    {"SCIENCE_SalvageVehicleSnipe", L"Vehicle Sniping", L"Use the existing driver shot from vehicles. Requires Driver Sniping and rank 4.", 2,4,5},
-    {"SCIENCE_SalvageGroundHack", L"Vehicle Hacking", L"Unlock the existing driver-ejection hack. Enter the abandoned vehicle to take control. Rank 2.", 1,2,-1},
-    {"SCIENCE_SalvageStealthHeal", L"Stealth Healing", L"Unlock Lotus's existing passive healing while concealed. Rank 3.", 1,3,-1},
-    {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Unlock Lotus's existing aircraft hack. Requires Vehicle Hacking and rank 4.", 1,4,8}
+    {"SCIENCE_SalvageRepair", L"Vehicle Repair", L"Automatically repair an allied vehicle by 5% of its maximum health per second while aboard. Rank 1.", -1,1,-1},
+    {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Increases an allied vehicle's firing rate by 25% while this hero is aboard. Rank 1.", -1,1,-1},
+    {"SCIENCE_SalvageBuildingCharge", L"Building Demolition", L"Plant timed or remote demolition charges on enemy buildings. Rank 2.", 0,2,-1},
+    {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Demolition charges clear enemy crews and leave vehicles at 10% health or less, ready to capture. Requires Building Demolition. Rank 3.", 0,3,2},
+    {"SCIENCE_SalvageAircraftRifle", L"Aircraft Targeting", L"Engage enemy aircraft with Colonel Burton's rifle. Rank 4.", 0,4,-1},
+    {"SCIENCE_SalvageDriverSnipe", L"Driver Sniping", L"Snipe an enemy vehicle's driver to leave the vehicle available for capture. Rank 2.", 2,2,-1},
+    {"SCIENCE_SalvageGarrisonSnipe", L"Garrison Sniping", L"Snipe enemy vehicle drivers from inside a garrisoned building. Requires Driver Sniping. Rank 3.", 2,3,5},
+    {"SCIENCE_SalvageVehicleSnipe", L"Vehicle Sniping", L"Snipe enemy vehicle drivers while aboard an allied vehicle. Requires Driver Sniping. Rank 4.", 2,4,5},
+    {"SCIENCE_SalvageGroundHack", L"Vehicle Hacking", L"Hack enemy ground vehicles to force their drivers out. Board the abandoned vehicle with infantry to capture it. Rank 2.", 1,2,-1},
+    {"SCIENCE_SalvageStealthHeal", L"Stealth Healing", L"Recover 5% of maximum health per second while undetected and concealed. Rank 3.", 1,3,-1},
+    {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Requires Vehicle Hacking. Rank 4.", 1,4,8}
 };
 ScienceType salvageSkillIds[ARRAY_SIZE(salvageSkills)];
 }

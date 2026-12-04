@@ -1935,7 +1935,7 @@ extern bool operationSalvageSkillUnlocked(const Object *,Int);
 extern bool operationSalvageSnipeUnlocked(const Object *);
 WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *source)
 {
-    if(!source || !(source->isKindOf(KINDOF_VEHICLE) || source->isKindOf(KINDOF_STRUCTURE)) ||
+    if(!source || !source->isKindOf(KINDOF_VEHICLE) || source->isKindOf(KINDOF_STRUCTURE) ||
        !source->getContain() || !source->getContain()->getContainCount() ||
        !operationSalvageOpeningEnabled() || !operationSalvageParticipant(source->getControllingPlayer()))
         return 0;
