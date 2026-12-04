@@ -194,7 +194,8 @@ void MissileAIUpdate::projectileLaunchAtObjectOrPosition(
 
 	m_launcherID = launcher ? launcher->getID() : INVALID_ID;
 	m_detonationWeaponTmpl = detWeap;
-	m_extraBonusFlags = launcher ? launcher->getWeaponBonusCondition() : 0;
+	extern WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *source);
+	m_extraBonusFlags = launcher ? (launcher->getWeaponBonusCondition() | operationSalvageHeroCrewBonusFlags(launcher)) : 0;
 
 	Weapon::positionProjectileForLaunch(getObject(), launcher, wslot, specificBarrelToUse);
 

@@ -1927,10 +1927,32 @@ Weapon::~Weapon()
 }
 
 //-------------------------------------------------------------------------------------------------
+// Reserve a bit in the existing serialized projectile bonus flags, outside the
+// retail conditions. This survives travel time without changing weapon INIs.
+static constexpr WeaponBonusConditionFlags SALVAGE_HERO_CREW_BONUS = 1u << 27;
+static_assert(WEAPONBONUSCONDITION_COUNT <= 27, "Salvage crew flag conflicts with stock flags");
+WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *source)
+{
+    if(!source || !(source->isKindOf(KINDOF_VEHICLE) || source->isKindOf(KINDOF_STRUCTURE)) ||
+       !source->getContain() || !source->getContain()->getContainCount() ||
+       !operationSalvageOpeningEnabled() || !operationSalvageParticipant(source->getControllingPlayer()))
+        return 0;
+    const ContainedItemsList *items=source->getContain()->getContainedItemsList();
+    if(!items)return 0;
+    for(const Object *hero:*items)
+    {
+        if(hero && hero->isKindOf(KINDOF_HERO) && !hero->isEffectivelyDead() &&
+           !hero->isDestroyed() && !hero->isDisabledByType(DISABLED_SCRIPT_DISABLED) &&
+           hero->getContainedBy()==source && source->getRelationship(hero)==ALLIES)
+            return SALVAGE_HERO_CREW_BONUS;
+    }
+    return 0;
+}
+
 void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraBonusFlags, WeaponBonus& bonus) const
 {
 	bonus.clear();
-	WeaponBonusConditionFlags flags = source->getWeaponBonusCondition();
+	WeaponBonusConditionFlags flags = source->getWeaponBonusCondition() | operationSalvageHeroCrewBonusFlags(source);
 	//CRCDEBUG_LOG(("Weapon::computeBonus() - flags are %X for %s", flags, DescribeObject(source).str()));
 	flags |= extraBonusFlags;
 
@@ -1947,6 +1969,13 @@ void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraB
 	const WeaponBonusSet* extra = m_template->getExtraBonus();
 	if (extra)
 		extra->appendBonuses(flags, bonus);
+    // Multiply the existing bonuses once. The stock rate-of-fire calculation
+    // divides the shot/clip delay by RATE_OF_FIRE (1.25x means 80% delay).
+    if(flags & SALVAGE_HERO_CREW_BONUS)
+    {
+        bonus.setField(WeaponBonus::DAMAGE,bonus.getField(WeaponBonus::DAMAGE)*1.25f);
+        bonus.setField(WeaponBonus::RATE_OF_FIRE,bonus.getField(WeaponBonus::RATE_OF_FIRE)*1.25f);
+    }
 }
 
 //-------------------------------------------------------------------------------------------------

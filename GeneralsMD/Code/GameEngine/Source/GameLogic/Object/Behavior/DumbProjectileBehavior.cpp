@@ -335,7 +335,8 @@ void DumbProjectileBehavior::projectileLaunchAtObjectOrPosition(
 	DEBUG_ASSERTCRASH(specificBarrelToUse>=0, ("specificBarrelToUse must now be explicit"));
 
 	m_launcherID = launcher ? launcher->getID() : INVALID_ID;
-	m_extraBonusFlags = launcher ? launcher->getWeaponBonusCondition() : 0;
+	extern WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *source);
+	m_extraBonusFlags = launcher ? (launcher->getWeaponBonusCondition() | operationSalvageHeroCrewBonusFlags(launcher)) : 0;
 	m_victimID = victim ? victim->getID() : INVALID_ID;
 	m_detonationWeaponTmpl = detWeap;
 	m_lifespanFrame = TheGameLogic->getFrame() + d->m_maxLifespan;
@@ -758,7 +759,7 @@ void DumbProjectileBehavior::xfer( Xfer *xfer )
 #if RETAIL_COMPATIBLE_XFER_SAVE
 	XferVersion currentVersion = 1;
 #else
-	XferVersion currentVersion = 2;
+	XferVersion currentVersion = 3;
 #endif
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
@@ -814,6 +815,8 @@ void DumbProjectileBehavior::xfer( Xfer *xfer )
 	{
 		xfer->xferInt( &m_currentFlightPathStep );
 	}
+    // Preserve launch-time weapon bonuses across a checkpoint/mismatch recovery.
+    if(version>=3)xfer->xferUnsignedInt(&m_extraBonusFlags);
 
 }
 
