@@ -242,25 +242,35 @@ UpdateSleepTime SpecialAbilityUpdate::update()
   }
 
 
-    // A soldier being recruited stops fighting as soon as Lotus reaches
-    // ability range. Refresh only a short synchronized disable window while
-    // the active action lives; interruption or completion releases the target.
-    // Do not shorten a longer native paralysis or affect other enemies.
+    // First convince the infantryman; when the preparation reaches its last
+    // frame, he runs to Lotus. The existing active ability, target ID and
+    // remaining preparation frame are serialized, including during transit.
+    Object *salvageRecruit=nullptr;
     if(operationSalvageOpeningEnabled() && operationSalvageParticipant(getObject()->getControllingPlayer()) &&
        getObject()->getName().startsWithNoCase("salvage_hero_lotus") &&
-       getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING && m_targetID!=INVALID_ID &&
-       isWithinStartAbilityRange())
+       getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING && m_targetID!=INVALID_ID)
     {
-        Object *recruit=TheGameLogic->findObjectByID(m_targetID);
-        if(recruit && recruit->isKindOf(KINDOF_INFANTRY) && !recruit->isKindOf(KINDOF_HERO) &&
-           !recruit->isEffectivelyDead() && !recruit->isDestroyed() && !recruit->isContained() &&
-           getObject()->getRelationship(recruit)==ENEMIES)
+        Object *target=TheGameLogic->findObjectByID(m_targetID);
+        if(target && target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO))
         {
-            if(AIUpdateInterface *recruitAI=recruit->getAIUpdateInterface())
-                if(!recruitAI->isIdle())recruitAI->aiIdle(CMD_FROM_SCRIPT);
-            const UnsignedInt deadline=TheGameLogic->getFrame()+2;
-            if(recruit->getDisabledUntil(DISABLED_PARALYZED)<deadline)
-                recruit->setDisabledUntil(DISABLED_PARALYZED,deadline);
+            if(target->isEffectivelyDead() || target->isDestroyed() || target->isContained() ||
+               !target->getAI() || !target->isMobile() || getObject()->getRelationship(target)!=ENEMIES)
+            {
+                ai->aiIdle(CMD_FROM_AI);
+                onExit(FALSE);
+                return calcSleepTime();
+            }
+            if(isWithinStartAbilityRange())
+            {
+                salvageRecruit=target;
+                if(m_prepFrames!=1)
+                {
+                    if(!target->getAI()->isIdle())target->getAI()->aiIdle(CMD_FROM_SCRIPT);
+                    const UnsignedInt deadline=TheGameLogic->getFrame()+2;
+                    if(target->getDisabledUntil(DISABLED_PARALYZED)<deadline)
+                        target->setDisabledUntil(DISABLED_PARALYZED,deadline);
+                }
+            }
         }
     }
 
@@ -375,6 +385,23 @@ UpdateSleepTime SpecialAbilityUpdate::update()
     if( isPersistentAbility() && getDoesPersistenceRequireRecharge() )//unless I intend to persist in this ability's effect, whereupon I must verify that power is recharged
       SPMReady = ( spm->isReady() && spm->getReadyFrame() < TheGameLogic->getFrame() );
 
+    if(salvageRecruit && m_prepFrames==1)
+    {
+        // Hold the native completion frame until the recruit physically
+        // reaches Lotus. Never teleport or transfer the team at long range.
+        const Real dist=ThePartitionManager->getDistanceSquared(getObject(),salvageRecruit,FROM_BOUNDINGSPHERE_2D);
+        if(dist>10.0f*10.0f)
+        {
+            SPMReady=FALSE;
+            const UnsignedInt expiry=salvageRecruit->getDisabledUntil(DISABLED_PARALYZED);
+            if(expiry && expiry<=TheGameLogic->getFrame()+2)
+                salvageRecruit->clearDisabled(DISABLED_PARALYZED);
+            AIUpdateInterface *recruitAI=salvageRecruit->getAI();
+            if(!salvageRecruit->isDisabled() &&
+               (recruitAI->getCurrentStateID()!=AI_MOVE_TO || recruitAI->getGoalObject()!=getObject()))
+                recruitAI->aiMoveToObject(getObject(),CMD_FROM_SCRIPT);
+        }
+    }
     if ( SPMReady )// if power requires recharging, lets freeze prep countdown until power is ready
       m_prepFrames--;
 
@@ -630,6 +657,29 @@ Bool SpecialAbilityUpdate::isPowerCurrentlyInUse( const CommandButton *command )
 }
 
 //-------------------------------------------------------------------------------------------------
+bool SpecialAbilityUpdate::isSalvageRecruitTransit(ObjectID target) const
+{
+    return m_active && m_withinStartAbilityRange && m_prepFrames==1 &&
+        m_targetID==target && getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING;
+}
+
+const Object *operationSalvageRecruiter(const Object *recruit)
+{
+    if(!recruit || !operationSalvageOpeningEnabled() ||
+       !recruit->isKindOf(KINDOF_INFANTRY) || recruit->isKindOf(KINDOF_HERO) ||
+       recruit->isEffectivelyDead() || recruit->isDestroyed() || recruit->isContained())
+        return nullptr;
+    const AIUpdateInterface *ai=recruit->getAI();
+    if(!ai || ai->getCurrentStateID()!=AI_MOVE_TO)return nullptr;
+    const Object *lotus=const_cast<AIUpdateInterface *>(ai)->getGoalObject(); // legacy read-only getter is non-const
+    if(!lotus || !lotus->getName().startsWithNoCase("salvage_hero_lotus") ||
+       lotus->isEffectivelyDead() || lotus->isDestroyed() || lotus->isContained() ||
+       !operationSalvageParticipant(lotus->getControllingPlayer()) || lotus->getRelationship(recruit)!=ENEMIES)
+        return nullptr;
+    const SpecialAbilityUpdate *capture=lotus->findSpecialAbilityUpdate(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+    return capture && capture->isSalvageRecruitTransit(recruit->getID()) ? lotus : nullptr;
+}
+
 void SpecialAbilityUpdate::interruptSalvageCapture()
 {
     if(!m_active || (getSpecialPowerType()!=SPECIAL_BLACKLOTUS_CAPTURE_BUILDING &&
@@ -641,6 +691,13 @@ void SpecialAbilityUpdate::interruptSalvageCapture()
 void SpecialAbilityUpdate::onExit( Bool cleanup )
 {
   const SpecialAbilityUpdateModuleData* data = getSpecialAbilityUpdateModuleData();
+  if(m_active && operationSalvageOpeningEnabled() && getObject()->getName().startsWithNoCase("salvage_hero_lotus") &&
+     getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING && m_prepFrames==1)
+  {
+      Object *recruit=TheGameLogic->findObjectByID(m_targetID);
+      if(recruit && recruit->getAI() && recruit->getAI()->getCurrentStateID()==AI_MOVE_TO && recruit->getAI()->getGoalObject()==getObject())
+          recruit->getAI()->aiIdle(CMD_FROM_SCRIPT);
+  }
 
   getObject()->clearModelConditionFlags(
     MAKE_MODELCONDITION_MASK4( MODELCONDITION_UNPACKING, MODELCONDITION_PACKING, MODELCONDITION_FIRING_A, MODELCONDITION_RAISING_FLAG ) );
@@ -1047,6 +1104,12 @@ void SpecialAbilityUpdate::startPreparation()
   m_prepFrames = data->m_preparationFrames;
   if(salvageInstantCharge(getObject(),data)) m_prepFrames=0;
   else if(salvageQuickLotus(getObject(),data)) m_prepFrames=3*LOGICFRAMES_PER_SECOND/2;
+  if(operationSalvageOpeningEnabled() && getObject()->getName().startsWithNoCase("salvage_hero_lotus") &&
+     spTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
+  {
+      const Object *target=TheGameLogic->findObjectByID(m_targetID);
+      if(target && target->isKindOf(KINDOF_INFANTRY) && m_prepFrames<2)m_prepFrames=2;
+  }
 
   switch( spTemplate->getSpecialPowerType() )
   {
@@ -1271,7 +1334,7 @@ Bool SpecialAbilityUpdate::continuePreparation()
         return false;
       }
 
-      if (data->m_doCaptureFX)
+      if (data->m_doCaptureFX && !(m_prepFrames==1 && operationSalvageRecruiter(target)==getObject()))
       {
         Drawable *targetDraw = target->getDrawable();
 

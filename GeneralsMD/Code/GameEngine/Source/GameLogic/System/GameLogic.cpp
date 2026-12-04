@@ -4789,6 +4789,7 @@ Real operationSalvageCaptureRadius(const Object *target)
 		(std::max)(40.0f,target->getGeometryInfo().getBoundingCircleRadius()+10.0f) : 40.0f;
 }
 
+extern const Object *operationSalvageRecruiter(const Object *recruit);
 static void operationSalvageAlertEnemies(const Coord3D &position, const Player *commander)
 {
 	// The equipment reclamation creates a local noise event, not a global
@@ -4799,7 +4800,7 @@ static void operationSalvageAlertEnemies(const Coord3D &position, const Player *
 		const Player *owner = enemy->getControllingPlayer();
 		if (!owner || owner->getPlayerType() != PLAYER_COMPUTER || enemy->isEffectivelyDead() ||
 			enemy->isDestroyed() || enemy->isContained() || enemy->isDisabled() ||
-			enemy->isKindOf(KINDOF_IMMOBILE) ||
+			enemy->isKindOf(KINDOF_IMMOBILE) || operationSalvageRecruiter(enemy) ||
 			enemy->getName().startsWithNoCase("salvage_guard_sniper_") ||
 			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)) ||
 			commander->getRelationship(enemy->getTeam()) != ENEMIES)
@@ -4906,7 +4907,7 @@ static void operationSalvageHackedDriverTick()
             if(ai && !ai->isAttacking())ai->aiIdle(CMD_FROM_SCRIPT);
             continue;
         }
-        if(driver->isContained() || driver->isDisabled())
+        if(driver->isContained() || driver->isDisabled() || operationSalvageRecruiter(driver))
             continue;
         Object *lotus=TheGameLogic->findObjectByID((ObjectID)lotusID);
         if(frame<returnAt && lotus && !lotus->isEffectivelyDead() && !lotus->isDestroyed() &&
@@ -6166,7 +6167,7 @@ static void operationSalvageScoutTick()
 			continue;
 		Player *enemy = scout->getControllingPlayer();
 		AIUpdateInterface *ai = scout->getAI();
-		if (!enemy || enemy->getPlayerType() != PLAYER_COMPUTER || !ai || scout->isDisabledByType(DISABLED_UNMANNED))
+		if (!enemy || enemy->getPlayerType() != PLAYER_COMPUTER || !ai || scout->isDisabledByType(DISABLED_UNMANNED) || operationSalvageRecruiter(scout))
 			continue;
 
 		Object *seen = nullptr;

@@ -344,7 +344,9 @@ adjustments. Build succeeded; actual visual feel needs interactive testing.
   with the Defector cursor. Vehicle capture remains crew-only.
 - Jarmen's charge/trap setup is instant, retaining existing explosive fuses.
   Lotus's vehicle-disable preparation is 1.5 seconds. A hostile recruit stops fighting
-  while she recruits them, but other hostile fire still interrupts the action.
+  while she recruits them. The recruit then runs to Lotus with white team colour and
+  a green overhead flag, changing allegiance only upon arrival. Other hostile fire
+  still interrupts the action.
 - The ten-second revival is unchanged, with a progress bar but no text.
   Rescuer and casualty are detected during rescue plus their native stealth delay.
 - Captured oil derricks have shared capture bonuses and recurring income.

@@ -413,7 +413,7 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
             if(lotus && lotus->getName().startsWithNoCase("salvage_hero_lotus"))
             {
                 name=UnicodeString(L"Capture / Recruit");
-                descrip=UnicodeString(L"Capture an enemy building or recruit exposed enemy infantry. Right-click an eligible infantry unit to recruit it. The recruit stops fighting; other enemy fire interrupts recruitment.");
+                descrip=UnicodeString(L"Capture an enemy building or recruit exposed enemy infantry. Right-click an eligible infantry unit to recruit it. The recruit stops fighting and runs to Lotus under a green flag. They join her only on arrival. Other enemy fire interrupts recruitment.");
             }
         }
 #endif

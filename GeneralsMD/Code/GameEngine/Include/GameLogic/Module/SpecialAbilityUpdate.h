@@ -202,6 +202,7 @@ public:
     // Operation Salvage: abandon a pending capture, rather than allowing
     // the ability to complete after a hostile hit.
     void interruptSalvageCapture();
+    bool isSalvageRecruitTransit(ObjectID target) const;
 
 protected:
 	void onExit( Bool cleanup );

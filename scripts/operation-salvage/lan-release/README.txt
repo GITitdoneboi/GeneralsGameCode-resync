@@ -44,7 +44,8 @@ Use the same test ZIP and matching game version/data on every PC.
    countdown; the explosives retain their usual fuse.
    Revive a downed teammate with the existing 10-second action (progress bar,
    no numerical counter). Both heroes are exposed during the revive.
-   A targeted recruit stops fighting while being recruited. Other enemy damage
+   A targeted recruit stops fighting, turns white with a green flag and runs to Lotus.
+   They join her only on arrival; interruption restores hostile behaviour. Other enemy damage
    cancels reviving, capturing and Lotus recruitment; progress
    resets, and a player must give a fresh order.
    Garrison alerts, escorts, and base snipers make this a tougher test.

@@ -1489,8 +1489,10 @@ Bool Object::getAmmoPipShowingInfo(Int& numTotal, Int& numFull) const
 	where we already know that isAbleToAttack() == true. so you should always
 	call isAbleToAttack prior to calling this! (srj)
 */
+extern const Object *operationSalvageRecruiter(const Object *recruit);
 CanAttackResult Object::getAbleToAttackSpecificObject( AbleToAttackType t, const Object* target, CommandSourceType commandSource, WeaponSlotType specificSlot ) const
 {
+    if(operationSalvageRecruiter(this))return ATTACKRESULT_NOT_POSSIBLE;
 	// NO! BAD! WRONG!
 	// If we can't attack at all, then we cannot attack this
 	//if (!isAbleToAttack())
@@ -1504,6 +1506,7 @@ CanAttackResult Object::getAbleToAttackSpecificObject( AbleToAttackType t, const
 //Used for base defenses and otherwise stationary units to see if you can attack a position potentially out of range.
 CanAttackResult Object::getAbleToUseWeaponAgainstTarget( AbleToAttackType attackType, const Object *victim, const Coord3D *pos, CommandSourceType commandSource, WeaponSlotType specificSlot ) const
 {
+    if(operationSalvageRecruiter(this))return ATTACKRESULT_NOT_POSSIBLE;
 	return m_weaponSet.getAbleToUseWeaponAgainstTarget( attackType, this, victim, pos, commandSource, specificSlot );
 }
 
@@ -1519,6 +1522,7 @@ Bool Object::chooseBestWeaponForTarget(const Object* target, WeaponChoiceCriteri
 extern bool operationSalvageHeroDowned(const Object *hero);
 void Object::fireCurrentWeapon(Object *target)
 {
+    if(operationSalvageRecruiter(this))return;
 	//USE_PERF_TIMER(fireCurrentWeapon)
 
 	// victim may have already been destroyed or incapacitated.
@@ -1542,6 +1546,7 @@ void Object::fireCurrentWeapon(Object *target)
 //=============================================================================
 void Object::fireCurrentWeapon(const Coord3D* pos)
 {
+    if(operationSalvageRecruiter(this))return;
 	//USE_PERF_TIMER(fireCurrentWeapon)
 
 	if (pos == nullptr)
@@ -3311,6 +3316,7 @@ void Object::createVeterancyLevelFX(VeterancyLevel oldLevel, VeterancyLevel newL
  */
 Bool Object::isAbleToAttack() const
 {
+    if(operationSalvageRecruiter(this))return FALSE;
 
 	//******************************************************
 	//********* AUTOMATICALLY FALSE CONDITIONS *************
