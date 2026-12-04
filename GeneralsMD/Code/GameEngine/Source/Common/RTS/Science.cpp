@@ -51,7 +51,7 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageDriverSnipe", L"Driver Sniping", L"Snipe an enemy vehicle's driver to leave the vehicle available for capture. Rank 2.", 2,2,-1},
     {"SCIENCE_SalvageGarrisonSnipe", L"Garrison Sniping", L"Snipe enemy vehicle drivers from inside a garrisoned building. Requires Driver Sniping. Rank 3.", 2,3,5},
     {"SCIENCE_SalvageVehicleSnipe", L"Vehicle Sniping", L"Snipe enemy vehicle drivers while aboard an allied vehicle. Requires Driver Sniping. Rank 4.", 2,4,5},
-    {"SCIENCE_SalvageBuildingCapture", L"Building Capture", L"Capture enemy-owned buildings with Black Lotus. Neutral building capture and infantry recruitment are available from the start. Rank 3.", 1,3,-1},
+    {"SCIENCE_SalvageBuildingCapture", L"Building Capture", L"Capture enemy-owned buildings with Black Lotus. Neutral building capture and the manual tranquilliser attack are available from the start. Rank 3.", 1,3,-1},
     {"SCIENCE_SalvageStealthHeal", L"Stealth Healing", L"Recover 5% of maximum health per second while undetected and concealed. Rank 2.", 1,2,-1},
     {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Rank 4.", 1,4,-1}
 };

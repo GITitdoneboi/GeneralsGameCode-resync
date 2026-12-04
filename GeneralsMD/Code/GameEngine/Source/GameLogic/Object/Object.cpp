@@ -2255,6 +2255,10 @@ void Object::setDisabledUntil( DisabledType type, UnsignedInt frame )
 
 		m_disabledTillFrame[ type ] = frame;
 		m_disabledMask.set( type, frame > TheGameLogic->getFrame() );
+        if(type==DISABLED_EMP && operationSalvageOpeningEnabled() && isKindOf(KINDOF_INFANTRY) &&
+           !isKindOf(KINDOF_HERO) && !isEffectivelyDead() && m_drawable)
+            m_drawable->replaceModelConditionFlags(MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING),FALSE);
+
 
 		if( m_drawable )
 		{
@@ -2436,6 +2440,10 @@ Bool Object::clearDisabled( DisabledType type )
 
 	m_disabledTillFrame[ type ] = NEVER;
 	m_disabledMask.set( type, 0 );
+    if(type==DISABLED_EMP && operationSalvageOpeningEnabled() && isKindOf(KINDOF_INFANTRY) &&
+       !isKindOf(KINDOF_HERO) && !isEffectivelyDead() && !isDestroyed())
+        clearModelConditionState(MODELCONDITION_DYING);
+
 
 	DisabledMaskType exceptions;
 	exceptions.set(DISABLED_HELD);

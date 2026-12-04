@@ -409,7 +409,7 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
             name=UnicodeString(L"Pilot");
             descrip=UnicodeString(L"Recruit an unarmed pilot. Order the pilot into an unmanned or temporarily crewed friendly ground vehicle to permanently crew it. The pilot is consumed and does not occupy a passenger slot.");
         }
-        // The Salvage Lotus uses her native building capture power to recruit infantry.
+        // The Salvage Lotus uses the shared target command for building capture and tranquilizer.
         if(commandButton->getSpecialPowerTemplate() &&
            commandButton->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
         {
@@ -417,8 +417,8 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
             const Object *lotus=selected?selected->getObject():nullptr;
             if(lotus && lotus->getName().startsWithNoCase("salvage_hero_lotus"))
             {
-                name=UnicodeString(L"Capture / Recruit");
-                descrip=UnicodeString(L"Capture neutral buildings or recruit exposed enemy infantry from the start. Enemy-owned buildings require the Rank 3 Building Capture skill. Right-click eligible enemy infantry to recruit them; they stop fighting and run to Lotus, joining her on arrival. Enemy fire interrupts recruitment.");
+                name=UnicodeString(L"Capture / Tranquilliser");
+                descrip=UnicodeString(L"Right-click exposed enemy infantry to fire a manual tranquilliser shot: no damage, 15 seconds unconscious, four-second recharge. Capture neutral buildings from the start; enemy-owned buildings require Rank 3.");
             }
         }
 #endif

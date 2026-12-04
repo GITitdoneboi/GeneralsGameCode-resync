@@ -4208,9 +4208,11 @@ static void privateSalvageCrewProof()
        !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
     const unsigned frame=TheGameLogic->getFrame();
     if(frame!=180 && frame!=245 && frame!=300 && frame!=750 && frame!=850 &&
-       frame!=855 && frame!=860 && frame!=930 && frame!=950 && frame!=960 && frame!=1010 && frame!=1040 && frame!=1060 && frame!=1510 && frame!=1560)return;
-    static ObjectID tankID=INVALID_ID, buildingID=INVALID_ID, recruitID=INVALID_ID;
+       frame!=855 && frame!=860 && frame!=930 && frame!=950 && frame!=960 && frame!=1010 && frame!=1040 && frame!=1060 && frame!=1100 && frame!=1530 && frame!=1560)return;
+    static ObjectID tankID=INVALID_ID, buildingID=INVALID_ID, tranqID=INVALID_ID;
     static unsigned oilBefore=0;
+    static Real tranqHealth=0;
+    static Player *tranqOwner=nullptr;
     static Coord3D reboardStart={};
     Object *heroes[3]={};int count=0;
     Object *tank=TheGameLogic->findObjectByID(tankID),*building=TheGameLogic->findObjectByID(buildingID);
@@ -4288,7 +4290,7 @@ static void privateSalvageCrewProof()
         buildingID=building->getID();
         Coord3D pos=*building->getPosition();pos.x+=18;
         for(int i=0;i<count;++i){heroes[i]->setPosition(&pos);heroes[i]->getAI()->aiEnter(building,CMD_FROM_SCRIPT);}
-        if(lotus && troop)checkpointTrace(TheActionManager->canCaptureBuilding(lotus,troop,CMD_FROM_SCRIPT)?"SALVAGE_LOTUS_RECRUIT_TARGET_PASS":"SALVAGE_LOTUS_RECRUIT_TARGET_REJECTED");
+
     }else if(frame==1010){
         bool pass=building && building->getContain() && building->getContain()->getContainCount()==count;
         for(int i=0;i<count;++i)pass=pass && heroes[i]->getContainedBy()==building;
@@ -4330,17 +4332,34 @@ static void privateSalvageCrewProof()
         if(lotus && troop && tank){
             Coord3D pos=*tank->getPosition();pos.x+=15;lotus->setPosition(&pos);
             pos.x+=25;troop->setPosition(&pos);troop->getAI()->aiIdle(CMD_FROM_SCRIPT);
-            troop->setDisabledUntil(DISABLED_PARALYZED,frame+450);
-            recruitID=troop->getID();
+            tranqID=troop->getID();
+            tranqHealth=troop->getBodyModule()->getHealth();
+            tranqOwner=troop->getControllingPlayer();
+            // Test only: isolate target from unrelated combat.
+            troop->getBodyModule()->setIndestructible(TRUE);
             auto *power=lotus->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
-            if(power && TheActionManager->canCaptureBuilding(lotus,troop,CMD_FROM_SCRIPT))
+            if(power && TheActionManager->canCaptureBuilding(lotus,troop,CMD_FROM_SCRIPT) &&
+               !TheActionManager->canCaptureBuilding(lotus,troop,CMD_FROM_AI))
                 lotus->doSpecialPowerAtObject(power->getSpecialPowerTemplate(),troop,0);
-            else checkpointTrace("SALVAGE_LOTUS_RECRUIT_FAIL target");
+            else checkpointTrace("SALVAGE_LOTUS_TRANQ_FAIL target");
+            for(Int rank=1;rank<=TheRankInfoStore->getRankLevelCount();++rank){
+                char line[120];snprintf(line,sizeof(line),"SALVAGE_XP_RANK rank=%d threshold=%d",rank,TheRankInfoStore->getRankInfo(rank)->m_skillPointsNeeded);checkpointTrace(line);
+            }
         }
-    }else if(frame==1510){
-        Object *recruited=TheGameLogic->findObjectByID(recruitID);
-        checkpointTrace(lotus && recruited && recruited->getControllingPlayer()==lotus->getControllingPlayer()?
-            "SALVAGE_LOTUS_RECRUIT_PASS":"SALVAGE_LOTUS_RECRUIT_FAIL ownership");
+    }else if(frame==1100){
+        Object *target=TheGameLogic->findObjectByID(tranqID);
+        auto *power=lotus?lotus->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING):nullptr;
+        checkpointTrace(target && target->getControllingPlayer()==tranqOwner &&
+            target->getBodyModule()->getHealth()==tranqHealth && target->isDisabledByType(DISABLED_EMP) &&
+            power && !power->isReady() && !TheActionManager->canCaptureBuilding(lotus,target,CMD_FROM_SCRIPT)?
+            "SALVAGE_LOTUS_TRANQ_HIT_PASS":"SALVAGE_LOTUS_TRANQ_FAIL hit_or_cooldown");
+    }else if(frame==1530){
+        Object *target=TheGameLogic->findObjectByID(tranqID);
+        auto *power=lotus?lotus->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING):nullptr;
+        checkpointTrace(target && target->getControllingPlayer()==tranqOwner &&
+            !target->isDisabledByType(DISABLED_EMP) && power && power->isReady()?
+            "SALVAGE_LOTUS_TRANQ_PASS":"SALVAGE_LOTUS_TRANQ_FAIL recovery");
+        if(target)target->getBodyModule()->setIndestructible(FALSE);
     }else if(frame==1560){
         for(int i=0;i<count;++i){
             DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;

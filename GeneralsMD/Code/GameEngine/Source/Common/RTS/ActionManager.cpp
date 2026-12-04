@@ -1053,13 +1053,14 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 		return FALSE;
 	}
 
-	// Lotus can recruit exposed hostile infantry through her native capture ability.
-	const bool recruit = isOwnerBlackLotus && operationSalvageParticipant(obj->getControllingPlayer()) &&
+	// Manual tranquilizer uses the native target-command route, never auto attacks.
+	const bool tranquilize = commandSource != CMD_FROM_AI && isOwnerBlackLotus && operationSalvageParticipant(obj->getControllingPlayer()) &&
 		obj->getName().startsWithNoCase("salvage_hero_lotus") &&
 		objectToCapture->isKindOf(KINDOF_INFANTRY) && !objectToCapture->isKindOf(KINDOF_HERO) &&
 		!objectToCapture->isContained() && !objectToCapture->isDestroyed() &&
+        !objectToCapture->isDisabled() && objectToCapture->getAI() && !obj->isDisabled() && !obj->isContained() &&
 		obj->getRelationship(objectToCapture) == ENEMIES;
-	if( !objectToCapture->isKindOf( KINDOF_STRUCTURE ) && !recruit )
+	if( !objectToCapture->isKindOf( KINDOF_STRUCTURE ) && !tranquilize )
 	{
 		return FALSE;
 	}
@@ -1077,7 +1078,7 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 
 	Relationship r = obj->getRelationship(objectToCapture);
 
-    // Salvage Lotus can recruit infantry and capture neutral structures at rank one.
+    // Salvage Lotus can tranquilize infantry and capture neutral structures at rank one.
     // Enemy-owned structures require her rank-three building-capture perk.
     extern bool operationSalvageSkillUnlocked(const Object *,Int);
     if (isOwnerBlackLotus && obj->getName().startsWithNoCase("salvage_hero_lotus") &&

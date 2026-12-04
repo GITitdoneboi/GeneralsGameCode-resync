@@ -194,7 +194,7 @@ disable. Ordinary game modes keep their original target restrictions.
 In USA 5, a completed ground-vehicle hack instead ejects its enemy driver
 as hostile infantry and leaves the intact vehicle neutral and unmanned.
 The driver retaliates against Lotus for five seconds, then walks back to
-reclaim the vehicle if still vacant. Killing or recruiting the driver prevents
+reclaim the vehicle if still vacant. Killing the driver prevents
 reclaim; players capture the vehicle by boarding with real infantry. If no
 legal exit is available, the ordinary temporary disable is retained.
 
@@ -339,14 +339,13 @@ adjustments. Build succeeded; actual visual feel needs interactive testing.
   unmanned or neutral vehicle. Additional allied passengers can board within
   capacity; an empty captured vehicle is unmanned. Native containment is
   serialized for recovery.
-- Lotus has no direct weapon. Her Capture / Recruit power accepts exposed hostile
-  non-hero infantry, and the default action on eligible enemy troops is recruitment
-  with the Defector cursor. Vehicle capture remains crew-only.
+- Lotus uses manual tranquilliser shots on exposed non-hero enemy infantry
+  through the existing Capture / Tranquilliser command. Infantry collapse
+  with the native EMP disable effect for 15 seconds without damage or conversion.
+  The four-second recharge is shared with the capture command; no automatic fire.
+  Vehicle capture remains crew-only.
 - Jarmen's charge/trap setup is instant, retaining existing explosive fuses.
-  Lotus's vehicle-disable preparation is 1.5 seconds. A hostile recruit stops fighting
-  while she recruits them. The recruit then runs to Lotus with white team colour and
-  a green overhead flag, changing allegiance only upon arrival. Other hostile fire
-  still interrupts the action.
+  Lotus's vehicle-disable preparation is 1.5 seconds.
 - The ten-second revival is unchanged, with a progress bar but no text.
   Rescue does not force either hero to become detected; ordinary detection and interruption by hostile hits still apply.
 - Captured oil derricks have shared capture bonuses and recurring income.

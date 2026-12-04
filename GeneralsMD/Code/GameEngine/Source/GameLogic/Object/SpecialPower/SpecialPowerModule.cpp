@@ -370,6 +370,15 @@ Real SpecialPowerModule::getPercentReady() const
 		}
 	}
 
+    if(getObject() && getObject()->getName().startsWithNoCase("salvage_hero_lotus") &&
+       modData->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
+    {
+        const UnsignedInt now=TheGameLogic->getFrame();
+        const UnsignedInt duration=4*LOGICFRAMES_PER_SECOND;
+        return readyFrame<=now?1.0f:readyFrame-now>=duration?0.0f:
+            1.0f-Real(readyFrame-now)/Real(duration);
+    }
+
 	// calculate the percent
 	Real percent = 1.0f - ((readyFrame - TheGameLogic->getFrame()) /
 												 (Real)modData->m_specialPowerTemplate->getReloadTime());
