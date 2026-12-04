@@ -596,6 +596,22 @@ void ControlBar::populateBuildTooltipLayout( const CommandButton *commandButton,
 
 			Player* playerToDisplay = getCurrentlyViewedPlayer();
 
+#if RTS_ZEROHOUR
+            extern Int operationSalvageSkillRole(const Player *);
+            if(operationSalvageSkillRole(playerToDisplay)>=0)
+            {
+                name.set(L"Hero Experience (XP)");
+                Int lower=playerToDisplay->getSkillPointsLevelDown(),upper=playerToDisplay->getSkillPointsLevelUp();
+                if(upper==INT_MAX || upper<=lower)
+                    descrip.format(L"Rank %d - maximum rank\n%d promotion points available.",
+                        playerToDisplay->getRankLevel(),playerToDisplay->getSciencePurchasePoints());
+                else
+                    descrip.format(L"Rank %d - %d / %d XP toward next rank\n%d promotion points available.",
+                        playerToDisplay->getRankLevel(),playerToDisplay->getSkillPoints()-lower,upper-lower,
+                        playerToDisplay->getSciencePurchasePoints());
+            }
+            else
+#endif
 			if( playerToDisplay && playerToDisplay->getEnergy() )
 			{
 				Energy *energy = playerToDisplay->getEnergy();

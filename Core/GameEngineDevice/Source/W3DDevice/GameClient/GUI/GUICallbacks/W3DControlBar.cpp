@@ -108,8 +108,49 @@ Real logN(Real value, Real logBase)
 	* etc, but I don't want to spend time on this since it's not a task right now and I'm
 	* sure it will be in the future.  This is just down and dirty to see SOMETHING  (CD) */
 //-------------------------------------------------------------------------------------------------
+#if RTS_ZEROHOUR
+extern Int operationSalvageSkillRole(const Player *);
+static bool drawSalvageXP(GameWindow *window)
+{
+    Player *player=TheControlBar?TheControlBar->getCurrentlyViewedPlayer():nullptr;
+    if(operationSalvageSkillRole(player)<0)return false;
+    ICoord2D pos,size;
+    window->winGetScreenPosition(&pos.x,&pos.y);
+    window->winGetSize(&size.x,&size.y);
+    if(size.x<=2 || size.y<=2)return true;
+    const Int lower=player->getSkillPointsLevelDown(), upper=player->getSkillPointsLevelUp();
+    const Int xp=player->getSkillPoints();
+    const bool maxRank=upper==INT_MAX || upper<=lower ||
+        (TheGameLogic && player->getRankLevel()>=TheGameLogic->getRankLevelLimit());
+    const double progress=maxRank?1.0:((std::max)(0.0,(std::min)(1.0,
+        double(xp-lower)/double(upper-lower))));
+    // Use a gold XP bar in the existing power-meter rectangle, not the power
+    // scaling or consumption marker. This is UI only; power simulation is untouched.
+    Color border=GameMakeColor(155,138,96,255);
+    Color bg=GameMakeColor(19,22,22,255);
+    Color fill=GameMakeColor(220,165,62,255);
+    TheDisplay->drawFillRect(pos.x,pos.y,size.x,size.y,bg);
+    const Int w=size.x-2,h=size.y-2;
+    if(w>=h)
+    {
+        Int length=Int(w*progress);
+        if(length>0)TheDisplay->drawFillRect(pos.x+1,pos.y+1,length,h,fill);
+    }
+    else
+    {
+        Int length=Int(h*progress);
+        if(length>0)TheDisplay->drawFillRect(pos.x+1,pos.y+size.y-1-length,w,length,fill);
+    }
+    TheDisplay->drawOpenRect(pos.x,pos.y,size.x,size.y,1,border);
+    return true;
+}
+#endif
 void W3DPowerDraw( GameWindow *window, WinInstanceData *instData )
 {
+#if RTS_ZEROHOUR
+    if(drawSalvageXP(window))return;
+#endif
+
 	//static const Image *endBarYellow = TheMappedImageCollection->findImageByName("PowerBarYellowEndR");
 	//static const Image *beginBarYellow = TheMappedImageCollection->findImageByName("PowerBarYellowEndL");
 	static const Image *centerBarYellow = TheMappedImageCollection->findImageByName("PowerPointY");
@@ -269,6 +310,10 @@ void W3DPowerDraw( GameWindow *window, WinInstanceData *instData )
 
 void W3DPowerDrawA( GameWindow *window, WinInstanceData *instData )
 {
+#if RTS_ZEROHOUR
+    if(drawSalvageXP(window))return;
+#endif
+
 	static const Image *endBarYellow = TheMappedImageCollection->findImageByName("PowerBarYellowEndR");
 	static const Image *beginBarYellow = TheMappedImageCollection->findImageByName("PowerBarYellowEndL");
 	static const Image *centerBarYellow = TheMappedImageCollection->findImageByName("PowerBarYellow");

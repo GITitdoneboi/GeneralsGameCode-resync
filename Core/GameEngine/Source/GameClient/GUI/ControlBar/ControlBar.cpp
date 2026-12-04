@@ -215,13 +215,33 @@ void ControlBar::populatePurchaseScience( Player* player )
 
 #if !RTS_GENERALS
     const Int salvageRole=operationSalvageSkillRole(player);
+    // The stock panel uses rank groups 1, 3, 5. Salvage unlocks at 1, 2/3, 4.
+    // Match the localized static labels instead of their shared, unnamed window ID.
+    if(m_contextParent[CP_PURCHASE_SCIENCE])
+    {
+        const UnicodeString stock[]={TheGameText->fetch("GUI:Rank1Required"),
+            TheGameText->fetch("GUI:Rank3Required"),TheGameText->fetch("GUI:Rank8Required")};
+        const UnicodeString custom[]={UnicodeString(L"RANK 1"),UnicodeString(L"RANK 2 / 3"),
+            UnicodeString(L"RANK 4")};
+        for(GameWindow *w=m_contextParent[CP_PURCHASE_SCIENCE]->winGetChild();w;w=w->winGetNext())
+        {
+            if(!(w->winGetStyle() & GWS_STATIC_TEXT))continue;
+            const UnicodeString value=GadgetStaticTextGetText(w);
+            for(Int label=0;label<3;++label)
+                if(value.compare(stock[label])==0 || value.compare(custom[label])==0)
+                {
+                    GadgetStaticTextSetText(w,salvageRole>=0?custom[label]:stock[label]);
+                    break;
+                }
+        }
+    }
     if(salvageRole>=0)
     {
         const Int first=salvageRole==0?2:salvageRole==1?8:5;
         const Int skills[]={0,1,first,first+1,first+2};
         GameWindow *slots[]={m_sciencePurchaseWindowsRank1[0],m_sciencePurchaseWindowsRank1[1],
             m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0]};
-        const char *labels[]={"Repair","Fire Rate","Building Charge","Vehicle Charge","Aircraft",
+        const char *labels[]={"Repair","Fire Rate","Bldg Charge","Veh Charge","Aircraft",
             "Driver Snipe","Garrison Snipe","Vehicle Snipe","Vehicle Hack","Stealth Heal","Aircraft Hack"};
         for(Int i=0;i<5;++i)
         {
