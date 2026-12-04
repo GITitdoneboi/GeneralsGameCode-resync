@@ -376,6 +376,7 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 	m_stealthOpacity = 1.0f;
 	m_effectiveStealthOpacity = 1.0f;
 	m_terrainDecalType = TERRAIN_DECAL_NONE;
+	m_salvageRecruitDecal = FALSE;
 
   m_fadeMode = FADING_NONE;
 	m_timeElapsedFade = 0;
@@ -831,6 +832,7 @@ void Drawable::setTerrainDecal(TerrainDecalType type)
 		return;
 
 	m_terrainDecalType=type;
+	m_salvageRecruitDecal=FALSE; // native decal changes invalidate the local override
 
 	DrawModule** dm = getDrawModules();
 
@@ -1193,11 +1195,11 @@ void Drawable::updateDrawable(Real timeScale)
 			{
 				m_decalOpacity = 1.0f;
 				m_decalOpacityFadeRate = 0.0f;
-				(*dm)->setTerrainDecalOpacity(m_decalOpacity);
+				if(!m_salvageRecruitDecal)(*dm)->setTerrainDecalOpacity(m_decalOpacity);
 			}
 			else if (m_decalOpacityFadeRate != 0)
 			{
-				(*dm)->setTerrainDecalOpacity(m_decalOpacity);
+				if(!m_salvageRecruitDecal)(*dm)->setTerrainDecalOpacity(m_decalOpacity);
 			}
 
 		}
@@ -2627,11 +2629,36 @@ void Drawable::draw()
 {
     // Cosmetic house colour only. The soldier remains an actual enemy until arrival.
     // Reapply the true colour on the first draw after a completed/cancelled recruitment.
+    Bool showRecruitDecal=FALSE;
     if(operationSalvageActive() && getObject() && getObject()->isKindOf(KINDOF_INFANTRY))
     {
         const Object *obj=getObject();
-        setIndicatorColor(operationSalvageRecruiter(obj) ? GameMakeColor(255,255,255,255) :
+        const Object *lotus=operationSalvageRecruiter(obj);
+        setIndicatorColor(lotus ? GameMakeColor(255,255,255,255) :
             (TheGlobalData->m_timeOfDay==TIME_OF_DAY_NIGHT ? obj->getNightIndicatorColor() : obj->getIndicatorColor()));
+        const Player *viewer=rts::getObservedOrLocalPlayer();
+        showRecruitDecal=lotus && viewer && TheGameLogic->getDrawIconUI() &&
+            (viewer==lotus->getControllingPlayer() || viewer->getRelationship(lotus->getTeam())==ALLIES) &&
+            obj->getShroudedStatus(viewer->getPlayerIndex())==OBJECTSHROUD_CLEAR;
+    }
+    // Override the first draw module only, just as native horde decals do.
+    // Preserve the authoritative/native decal type and fade state (including
+    // actual Fanaticism upgrades) so cancellation restores it exactly.
+    if(showRecruitDecal || m_salvageRecruitDecal)
+    {
+        DrawModule **dm=getDrawModules();
+        if(*dm && showRecruitDecal!=m_salvageRecruitDecal)
+        {
+            (*dm)->setTerrainDecal(showRecruitDecal ? TERRAIN_DECAL_HORDE_WITH_FANATICISM_UPGRADE : m_terrainDecalType);
+            if(showRecruitDecal)
+            {
+                (*dm)->setTerrainDecalSize(24.0f,24.0f);
+                (*dm)->setTerrainDecalOpacity(1.0f);
+            }
+            else if(m_terrainDecalType!=TERRAIN_DECAL_NONE)
+                (*dm)->setTerrainDecalOpacity(m_decalOpacity);
+            m_salvageRecruitDecal=showRecruitDecal;
+        }
     }
 	// Visual only: keep actual teams, ownership and gameplay colours intact.
 	// W3DModelDraw::replaceIndicatorColor is a no-op when the colour is unchanged.
@@ -2838,29 +2865,6 @@ void Drawable::drawIconUI()
 
 		//Icons that can be drawn on dead things
         drawHealthBar( healthBarRegion );
-        // Small green flag on a white-team-coloured recruit, visible to the
-        // recruiting team only and never through fog. No simulation changes.
-        if(const Object *lotus=operationSalvageRecruiter(obj))
-        {
-            const Player *viewer=rts::getObservedOrLocalPlayer();
-            if(viewer && (viewer==lotus->getControllingPlayer() || viewer->getRelationship(lotus->getTeam())==ALLIES) &&
-               obj->getShroudedStatus(viewer->getPlayerIndex())==OBJECTSHROUD_CLEAR)
-            {
-                Coord3D pos=*obj->getPosition();
-                pos.z+=max(24.0f,obj->getGeometryInfo().getMaxHeightAbovePosition()+12.0f);
-                ICoord2D screen;
-                if(TheTacticalView->worldToScreen(&pos,&screen))
-                {
-                    const Int x=screen.x,y=screen.y-22;
-                    const Color dark=GameMakeColor(12,24,12,230);
-                    const Color green=GameMakeColor(65,255,90,255);
-                    TheDisplay->drawFillRect(x-7,y-9,14,18,dark);
-                    TheDisplay->drawFillRect(x-5,y-7,2,14,GameMakeColor(240,240,240,255));
-                    TheDisplay->drawFillRect(x-3,y-7,10,7,green);
-                    TheDisplay->drawFillRect(x-3,y,7,2,green);
-                }
-            }
-        }
         // Display the same timer above Jarmen or the container he occupies.
         // Never reveal his location to enemies; no state changes are made by UI.
         if(!obj->isEffectivelyDead() && !obj->getContainedBy())
@@ -4178,6 +4182,12 @@ void Drawable::replaceModelConditionStateInDrawable()
 	// modules, because the terrain decal is applied to the first draw module only, and the new first
 	// draw module may be different than before.
 	const TerrainDecalType terrainDecalType = getTerrainDecalType();
+	if (m_salvageRecruitDecal)
+	{
+		m_salvageRecruitDecal=FALSE;
+		DrawModule **dm=getDrawModules();
+		if(*dm)(*dm)->setTerrainDecal(TERRAIN_DECAL_NONE);
+	}
 	setTerrainDecal(TERRAIN_DECAL_NONE);
 
 	for (DrawModule** dm = getDrawModules(); *dm; ++dm)

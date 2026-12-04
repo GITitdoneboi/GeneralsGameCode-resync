@@ -682,6 +682,7 @@ private:
 																//   1    = full effect
 
 	TerrainDecalType m_terrainDecalType; ///<current decal in use by m_terrainDecal
+	Bool m_salvageRecruitDecal; ///<transient local recruitment decal override, never serialized
 
 	Real m_explicitOpacity;			///< opacity level. 1.0f == Solid/Opaque.
 	Real m_stealthOpacity;			///< <<minimum>> opacity due to stealth. pulse is between opaque and this
