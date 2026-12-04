@@ -1429,6 +1429,40 @@ static void appendStateDiagnostic(std::string &report,int slot,int referenceSlot
     }
     report+="\n";
 }
+// Record the selected donor versus the actual restored state on a failed load.
+// This is local diagnostics only: never change state or accept a bad checksum.
+static void privateLogReloadDifference(FILE *log,const PrivateStateDiagnostic &expected)
+{
+    try{
+        PrivateStateDiagnostic actual;actual.collect();
+        const char *names[]={"objects","players","partition","AI"};
+        for(int i=0;i<4;++i)
+            fprintf(log,"PRIVATE_LAN_RESTORE_COMPONENT name=%s expected=%08X actual=%08X match=%d\n",
+                names[i],expected.parts[i],actual.parts[i],(int)(expected.parts[i]==actual.parts[i]));
+        size_t a=0,b=0;unsigned changes=0;
+        while(a+1<expected.objects.size() || b+1<actual.objects.size()){
+            const bool hasExpected=a+1<expected.objects.size(),hasActual=b+1<actual.objects.size();
+            const bool takeExpected=hasExpected && (!hasActual || expected.objects[a]<=actual.objects[b]);
+            const bool takeActual=hasActual && (!hasExpected || actual.objects[b]<=expected.objects[a]);
+            const UnsignedInt id=takeExpected?expected.objects[a]:actual.objects[b];
+            const UnsignedInt before=takeExpected?expected.objects[a+1]:0;
+            const UnsignedInt after=takeActual?actual.objects[b+1]:0;
+            if(!takeExpected || !takeActual || before!=after){
+                if(changes<64){
+                    const Object *obj=TheGameLogic->findObjectByID((ObjectID)id);
+                    fprintf(log,"PRIVATE_LAN_RESTORE_OBJECT id=%u template=%s expected_present=%d actual_present=%d expected=%08X actual=%08X\n",
+                        id,obj?obj->getTemplate()->getName().str():"missing",(int)takeExpected,(int)takeActual,before,after);
+                }
+                ++changes;
+            }
+            if(takeExpected)a+=2;
+            if(takeActual)b+=2;
+        }
+        fprintf(log,"PRIVATE_LAN_RESTORE_OBJECT_CHANGES total=%u logged=%u\n",changes,changes>64?64:changes);
+    }catch(...){fprintf(log,"PRIVATE_LAN_RESTORE_DIAGNOSTIC_FAILED\n");}
+    fflush(log);
+}
+
 static void showPrivateDiagnostic(FILE *log,const std::string &report)
 {
     fprintf(log,"PRIVATE_LAN_DIAGNOSTIC_BEGIN\n%sPRIVATE_LAN_DIAGNOSTIC_END\n",report.c_str());fflush(log);
@@ -2396,6 +2430,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
         {
             fprintf(log,"PRIVATE_LAN_HOST_RELOAD_FAILED code=%d network=%d roster=%d frame=%u expected_frame=%u crc=%08X expected_crc=%08X rng=%08X expected_rng=%08X next_object=%u expected_object=%u\n",
                 (int)loaded,(int)sameNetwork,(int)sameRoster,restoredFrame,frame,restoredCRC,crc,restoredRNG,rng,(unsigned)restoredCounter,(unsigned)authoritativeObjectIDCounter);
+            if(loaded==SC_OK)privateLogReloadDifference(log,states[authority.donor]);
             if(loaded==SC_OK && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0))
                 checkpointCRC("host-reload-failed");
             fflush(log);
