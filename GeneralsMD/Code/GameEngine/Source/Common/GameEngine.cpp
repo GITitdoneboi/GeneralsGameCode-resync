@@ -140,6 +140,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameNetwork/GameSpy/GameResultsThread.h"
 
 #include "Common/version.h"
+#include <zlib.h>
 
 
 //-------------------------------------------------------------------------------------------------
@@ -1124,7 +1125,7 @@ static bool privateRecoveryPumpWait=false;
 static int privateLastKickedSlot=-1;
 static UnsignedInt privateLastKickFrame=0;
 const UnsignedInt RECOVERY_MAGIC = 0x5253594e; // RSYN
-const UnsignedInt RECOVERY_PROTOCOL = 9;
+const UnsignedInt RECOVERY_PROTOCOL = 10;
 const UnsignedInt RECOVERY_LIMIT = 64u * 1024u * 1024u;
 struct ResyncSocket
 {
@@ -1607,6 +1608,21 @@ static void privateLogAuthority(FILE *log,const PrivateAuthority &authority,int 
     fprintf(log,"PRIVATE_LAN_AUTHORITY donor=%d votes=%d total=%d outlier=%d two_player_fallback=%d\n",
         authority.donor,authority.agreeing,humans,authority.outlier,(int)authority.twoPlayerFallback);fflush(log);
 }
+static bool privateReadSnapshot(const AsciiString &path,UnsignedInt frame,UnsignedInt crc,UnsignedInt rng,std::vector<unsigned char> &data,UnsignedInt *header)
+{
+    FILE *file=fopen(path.str(),"rb");
+    if(!file)return false;
+    if(fseek(file,0,SEEK_END)){fclose(file);return false;}
+    long size=ftell(file);
+    if(size<=0 || (unsigned long)size>RECOVERY_LIMIT || fseek(file,0,SEEK_SET)){fclose(file);return false;}
+    data.resize((size_t)size);
+    bool ok=fread(data.data(),1,data.size(),file)==data.size();fclose(file);
+    if(!ok)return false;
+    CRC check;check.computeCRC(data.data(),(Int)data.size());
+    const UnsignedInt values[7]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,crc,rng,(UnsignedInt)data.size(),check.get()};
+    memcpy(header,values,sizeof(values));
+    return true;
+}
 static bool privateCreateSnapshot(FILE *log,const char *name,UnsignedInt frame,UnsignedInt crc,UnsignedInt rng,
                                   UnsignedInt counter,AsciiString &path,std::vector<unsigned char> &data,UnsignedInt *header)
 {
@@ -1640,35 +1656,63 @@ static bool privateCreateSnapshot(FILE *log,const char *name,UnsignedInt frame,U
         }
         fflush(log);
     }
+    const DWORD saveStarted=GetTickCount();
     const SaveResult saved=TheGameState->saveGame(name,UnicodeString(L"Live peer checkpoint"),SAVE_FILE_TYPE_NORMAL);
+    fprintf(log,"PRIVATE_LAN_STAGE_TIMING stage=save elapsed_ms=%lu\n",(unsigned long)(GetTickCount()-saveStarted));fflush(log);
     const UnsignedInt savedCRC=TheGameLogic->getCRC(CRC_RECALC),savedRNG=GetGameLogicRandomSeedCRC();
     fprintf(log,"PRIVATE_LAN_SAVE_RESULT code=%d frame=%u crc=%08X rng=%08X\n",(int)saved.saveCode,TheGameLogic->getFrame(),savedCRC,savedRNG);fflush(log);
     if(saved.saveCode!=SC_OK || TheGameLogic->getFrame()!=frame || savedCRC!=crc || savedRNG!=rng ||
        (UnsignedInt)TheGameLogic->getObjectIDCounter()!=counter)return false;
     path=TheGameState->getSaveGamePathForRead(saved.filename);
-    FILE *file=fopen(path.str(),"rb");
-    if(!file)return false;
-    if(fseek(file,0,SEEK_END)){fclose(file);return false;}
-    long size=ftell(file);
-    if(size<=0 || (unsigned long)size>RECOVERY_LIMIT || fseek(file,0,SEEK_SET)){fclose(file);return false;}
-    data.resize((size_t)size);
-    bool ok=fread(data.data(),1,data.size(),file)==data.size();fclose(file);
-    if(!ok)return false;
-    CRC check;check.computeCRC(data.data(),(Int)data.size());
-    const UnsignedInt values[7]={RECOVERY_MAGIC,RECOVERY_PROTOCOL,frame,crc,rng,(UnsignedInt)data.size(),check.get()};
-    memcpy(header,values,sizeof(values));
-    return true;
+    return privateReadSnapshot(path,frame,crc,rng,data,header);
 }
-static bool privateSnapshotWire(SOCKET sock,ResyncAuth &auth,UnsignedInt domain,UnsignedInt *header,
+static bool privateSnapshotWire(FILE *log,SOCKET sock,ResyncAuth &auth,UnsignedInt domain,UnsignedInt *header,
                                std::vector<unsigned char> &data,UnsignedInt frame,UnsignedInt crc,UnsignedInt rng,bool sending)
 {
-    if(!resyncWords(sock,header,7,sending) || header[0]!=RECOVERY_MAGIC || header[1]!=RECOVERY_PROTOCOL ||
-        header[2]!=frame || header[3]!=crc || header[4]!=rng || !header[5] || header[5]>RECOVERY_LIMIT)return false;
-    if(!sending)data.resize(header[5]);
-    if(data.size()!=header[5] || !resyncTransfer(sock,data.data(),data.size(),sending,true) ||
-       !auth.tag(sock,domain,header,7,data.data(),data.size(),sending))return false;
+    // Wire envelope authenticates both the transmitted bytes and the original
+    // snapshot size/CRC. Never allocate or inflate beyond RECOVERY_LIMIT.
+    // On incompressible input or codec failure, send the original bytes.
+    UnsignedInt words[9]={};
+    std::vector<unsigned char> compressed;
+    unsigned char *payload=nullptr;
+    DWORD codecMs=0;
+    if(sending){
+        if(data.empty() || data.size()>RECOVERY_LIMIT || data.size()!=header[5]) return false;
+        memcpy(words,header,7*sizeof(UnsignedInt));
+        words[7]=0;words[8]=header[5];payload=data.data();
+        const DWORD started=GetTickCount();
+        compressed.resize(data.size());
+        uLongf size=(uLongf)compressed.size();
+        if(compress2(compressed.data(),&size,data.data(),(uLong)data.size(),Z_BEST_SPEED)==Z_OK && size>0 && size<data.size()){
+            words[7]=1;words[8]=(UnsignedInt)size;payload=compressed.data();
+        }
+        codecMs=GetTickCount()-started;
+    }
+    if(!resyncWords(sock,words,9,sending) || words[0]!=RECOVERY_MAGIC || words[1]!=RECOVERY_PROTOCOL ||
+       words[2]!=frame || words[3]!=crc || words[4]!=rng || !words[5] || words[5]>RECOVERY_LIMIT ||
+       words[7]>1 || !words[8] || words[8]>words[5] ||
+       (words[7]==0 && words[8]!=words[5]) || (words[7]==1 && words[8]>=words[5]))return false;
+    if(!sending){
+        memcpy(header,words,7*sizeof(UnsignedInt));
+        if(words[7]){compressed.resize(words[8]);payload=compressed.data();}
+        else{data.resize(words[5]);payload=data.data();}
+    }
+    const DWORD transferStart=GetTickCount();
+    if(!resyncTransfer(sock,payload,words[8],sending,true) ||
+       !auth.tag(sock,domain,words,9,payload,words[8],sending))return false;
+    const DWORD transferMs=GetTickCount()-transferStart;
+    if(!sending && words[7]){
+        const DWORD started=GetTickCount();
+        data.resize(words[5]);
+        uLongf size=(uLongf)data.size();
+        if(uncompress(data.data(),&size,payload,(uLong)words[8])!=Z_OK || size!=words[5])return false;
+        codecMs=GetTickCount()-started;
+    }
     CRC check;check.computeCRC(data.data(),(Int)data.size());
-    return check.get()==header[6];
+    const bool valid=check.get()==words[6];
+    fprintf(log,"PRIVATE_LAN_TRANSFER_TIMING direction=%s raw_bytes=%u wire_bytes=%u codec=%u codec_ms=%lu transfer_ms=%lu valid=%d\n",
+        sending?"send":"receive",words[5],words[8],words[7],(unsigned long)codecMs,(unsigned long)transferMs,(int)valid);fflush(log);
+    return valid;
 }
 static bool privateWriteReceivedSnapshot(const std::vector<unsigned char> &data,AsciiString &path)
 {
@@ -2047,11 +2091,24 @@ struct PrivateOriginalSnapshot
     bool available=false;
 };
 static bool privatePreserveOriginal(FILE *log,const PrivateLanRecoveryConfig &cfg,
-                                    UnsignedInt frame,const UnsignedInt *table,PrivateOriginalSnapshot &original)
+                                    UnsignedInt frame,const UnsignedInt *table,PrivateOriginalSnapshot &original,const std::string &archivePath)
 {
     const UnsignedInt *vote=privateVote(table,cfg.localSlot);
-    original.available=privateCreateSnapshot(log,cfg.host?"resync-host.sav":"resync-donor.sav",
-        frame,vote[0],vote[1],vote[2],original.path,original.data,original.header);
+    const char *name=cfg.host?"resync-host.sav":"resync-donor.sav";
+    // The incident archive serialized this same frozen state before any
+    // peer mutated it. Keep the archive intact and use its copy as the backup.
+    // The tint regression injects a snapshot-specific fixture, so it still
+    // exercises the normal saver.
+    if(!archivePath.empty() && !GetEnvironmentVariableA("GENERALS_RESYNC_TEST_TINT_RESTORE",nullptr,0)){
+        const DWORD started=GetTickCount();
+        original.path=TheGameState->getSaveGamePathForRead(AsciiString(name));
+        if(CopyFileA(archivePath.c_str(),original.path.str(),FALSE))
+            original.available=privateReadSnapshot(original.path,frame,vote[0],vote[1],original.data,original.header);
+        fprintf(log,"PRIVATE_LAN_STAGE_TIMING stage=archive_reuse elapsed_ms=%lu available=%d\n",
+            (unsigned long)(GetTickCount()-started),(int)original.available);fflush(log);
+    }
+    if(!original.available)
+        original.available=privateCreateSnapshot(log,name,frame,vote[0],vote[1],vote[2],original.path,original.data,original.header);
     const bool stable=TheGameLogic->getFrame()==frame && TheGameLogic->getCRC(CRC_RECALC)==vote[0] &&
         GetGameLogicRandomSeedCRC()==vote[1] && (UnsignedInt)TheGameLogic->getObjectIDCounter()==vote[2] &&
         privateCheckRoster(table[3]);
@@ -2122,7 +2179,9 @@ static PrivateRestoreState privateRestoreCandidate(FILE *log,const PrivateLanRec
     bool firstNormalizeEligible=false;
     for(int attempt=0;attempt<2;++attempt){
         SaveCode loaded;
+        const DWORD loadStarted=GetTickCount();
         {Scope scope;loaded=TheGameState->loadGame(info);}
+        fprintf(log,"PRIVATE_LAN_STAGE_TIMING stage=load round=%d attempt=%d elapsed_ms=%lu\n",round,attempt+1,(unsigned long)(GetTickCount()-loadStarted));fflush(log);
         // Test-only fixture: reproduce a real, identical post-load object CRC
         // change, without altering the donor snapshot or random seed.
         char normalizeTest[16]={};
@@ -2449,7 +2508,7 @@ static int privateChooseTieAuthority(const UnsignedInt *table)
 
 // Host accepts and authenticates every human participant before serializing once.
 static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
-                                UnsignedInt frame, UnsignedInt crc, UnsignedInt rng)
+                                UnsignedInt frame, UnsignedInt crc, UnsignedInt rng,const std::string &archivePath)
 {
     ResyncSocket listener, peers[MAX_SLOTS];
     ResyncAuth auth[MAX_SLOTS];
@@ -2613,7 +2672,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
         if(peers[n].value!=INVALID_SOCKET && !privateSetRestoreTimeout(peers[n].value))return false;
 
     PrivateOriginalSnapshot original;
-    if(!privatePreserveOriginal(log,cfg,frame,table,original))return false;
+    if(!privatePreserveOriginal(log,cfg,frame,table,original,archivePath))return false;
     UnsignedInt available=original.available?(1u<<cfg.localSlot):0;
     for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET){
         bool backup=false;
@@ -2639,14 +2698,14 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
         const UnsignedInt domain=privateCandidateDomain(round);
         if(donor!=cfg.localSlot){
             if(peers[donor].value==INVALID_SOCKET ||
-               !privateSnapshotWire(peers[donor].value,auth[donor],domain,receivedHeader,received,frame,vote[0],vote[1],false) ||
+               !privateSnapshotWire(log,peers[donor].value,auth[donor],domain,receivedHeader,received,frame,vote[0],vote[1],false) ||
                !privateWriteReceivedSnapshot(received,path))return false;
             header=receivedHeader;data=&received;
             fprintf(log,"LIVE_DONOR_SNAPSHOT_RECEIVED slot=%d bytes=%u payload_crc=%08X round=%d\n",
                 donor,header[5],header[6],round);fflush(log);
         }
         for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET){
-            if(!privateSnapshotWire(peers[n].value,auth[n],domain+1,header,*data,frame,vote[0],vote[1],true))return false;
+            if(!privateSnapshotWire(log,peers[n].value,auth[n],domain+1,header,*data,frame,vote[0],vote[1],true))return false;
             fprintf(log,"LIVE_SNAPSHOT_SENT slot=%d bytes=%u payload_crc=%08X round=%d\n",n,header[5],header[6],round);fflush(log);
         }
         PrivateRestoreState local=privateRestoreCandidate(log,cfg,path,frame,roster,vote,round,&states[donor]);
@@ -2734,7 +2793,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     return true;
 }
 
-static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt frame, UnsignedInt crc, UnsignedInt rng)
+static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt frame, UnsignedInt crc, UnsignedInt rng,const std::string &archivePath={})
 {
     const bool host = strcmp(role,"host") == 0;
     if (!host && strcmp(role,"client") != 0) return false;
@@ -2760,7 +2819,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         ~PrivatePumpScope(){privateRecoveryPumpWait=false;}
     } pumpScope(privateMode);
     ResyncWinsock winsock;
-    if(privateMode && host) return winsock.ready && privateHostRecovery(log,cfg,frame,crc,rng);
+    if(privateMode && host) return winsock.ready && privateHostRecovery(log,cfg,frame,crc,rng,archivePath);
     ResyncSocket peer;
     if(privateMode)recoveryProgress(RecoveryStage::Connecting);
     if (!winsock.ready || !resyncConnect(peer,host,(unsigned short)port,privateMode?&cfg:nullptr))
@@ -2893,7 +2952,7 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
         }
         if(!privateSetRestoreTimeout(peer.value))return false;
         PrivateOriginalSnapshot original;
-        if(!privatePreserveOriginal(log,cfg,frame,table,original) ||
+        if(!privatePreserveOriginal(log,cfg,frame,table,original,archivePath) ||
            !privateBackupAvailabilityWire(peer.value,auth,frame,cfg.localSlot,original.available,true))return false;
         UnsignedInt available=0;
         if(!privateBackupMaskWire(peer.value,auth,frame,survivorMask,available,false) ||
@@ -2909,14 +2968,14 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
             privateCandidateAnnouncement(log,table,round,donor,authority.donor);
             recoveryProgress(RecoveryStage::Transfer);
             if(donor==cfg.localSlot){
-                if(!original.available || !privateSnapshotWire(peer.value,auth,domain,original.header,original.data,frame,vote[0],vote[1],true))return false;
+                if(!original.available || !privateSnapshotWire(log,peer.value,auth,domain,original.header,original.data,frame,vote[0],vote[1],true))return false;
                 fprintf(log,"LIVE_DONOR_SNAPSHOT_SENT slot=%d bytes=%u payload_crc=%08X round=%d\n",
                     cfg.localSlot,original.header[5],original.header[6],round);fflush(log);
             }
             UnsignedInt header[7]={};
             std::vector<unsigned char> data;
             AsciiString path;
-            if(!privateSnapshotWire(peer.value,auth,domain+1,header,data,frame,vote[0],vote[1],false) ||
+            if(!privateSnapshotWire(log,peer.value,auth,domain+1,header,data,frame,vote[0],vote[1],false) ||
                !privateWriteReceivedSnapshot(data,path))return false;
             fprintf(log,"LIVE_SNAPSHOT_RECEIVED bytes=%u payload_crc=%08X round=%d\n",header[5],header[6],round);fflush(log);
             PrivateRestoreState local=privateRestoreCandidate(log,cfg,path,frame,table[3],vote,round,nullptr);
@@ -5370,13 +5429,13 @@ static std::string privateCreateIncidentDirectory(FILE *log,const PrivateLanReco
     }
     return {};
 }
-static void privateArchiveMismatch(FILE *log,const std::string &dir,const PrivateLanRecoveryConfig &cfg,
+static std::string privateArchiveMismatch(FILE *log,const std::string &dir,const PrivateLanRecoveryConfig &cfg,
                                   UnsignedInt frame,UnsignedInt crc,UnsignedInt rng,UnsignedInt counter)
 {
-    if(dir.empty()){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=directory-or-disk-space\n");return;}
+    if(dir.empty()){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=directory-or-disk-space\n");return {};}
     const std::string reportPath=dir+"\\state.txt";
     FILE *report=fopen(reportPath.c_str(),"wb");
-    if(!report){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=report\n");return;}
+    if(!report){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=report\n");return {};}
     fprintf(report,"format=1\nframe=%u\nslot=%d\nhumans=%d\ncrc=%08X\nrng=%08X\nnext_object_id=%u\n",
         frame,cfg.localSlot+1,cfg.humanCount,crc,rng,counter);
     writePrivateCRCTrace(report);
@@ -5406,7 +5465,7 @@ static void privateArchiveMismatch(FILE *log,const std::string &dir,const Privat
     // then move the unique file out of the visible save list.
     const std::string name="incident-"+dir.substr(dir.find_last_of('\\')+1)+".sav";
     const AsciiString temp=TheGameState->getSaveGamePathForRead(AsciiString(name.c_str()));
-    if(GetFileAttributesA(temp.str())!=INVALID_FILE_ATTRIBUTES){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=temp-exists\n");return;}
+    if(GetFileAttributesA(temp.str())!=INVALID_FILE_ATTRIBUTES){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=temp-exists\n");return {};}
     SaveGameInfo original=*TheGameState->getSaveGameInfo();
     bool saved=false;
     try{
@@ -5421,8 +5480,9 @@ static void privateArchiveMismatch(FILE *log,const std::string &dir,const Privat
        info.nFileSizeLow>0 && info.nFileSizeLow<=RECOVERY_LIMIT &&
        MoveFileExA(temp.str(),dest.c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_WRITE_THROUGH)){
         fprintf(log,"PRIVATE_LAN_ARCHIVE_SNAPSHOT_SAVED frame=%u slot=%d bytes=%lu\n",frame,cfg.localSlot+1,(unsigned long)info.nFileSizeLow);
+        fflush(log);return dest;
     }else{DeleteFileA(temp.str());fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=snapshot-write\n");}
-    fflush(log);
+    fflush(log);return {};
 }
 static void privateFinishIncidentArchive(const std::string &dir,const char *logPath,long offset,const char *logName)
 {
@@ -5505,13 +5565,16 @@ static void runPrivateLanRecovery()
             } snapshotScope;
             const UnsignedInt crc=TheGameLogic->getCRC(CRC_RECALC),rng=GetGameLogicRandomSeedCRC();
             const UnsignedInt counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
+            std::string archivePath;
             try{
                 incidentDir=privateCreateIncidentDirectory(log,cfg,frame);
-                privateArchiveMismatch(log,incidentDir,cfg,frame,crc,rng,counter);
+                const DWORD archiveStarted=GetTickCount();
+                archivePath=privateArchiveMismatch(log,incidentDir,cfg,frame,crc,rng,counter);
+                fprintf(log,"PRIVATE_LAN_STAGE_TIMING stage=archive elapsed_ms=%lu\n",(unsigned long)(GetTickCount()-archiveStarted));fflush(log);
             }catch(...){fprintf(log,"PRIVATE_LAN_ARCHIVE_FAILED reason=exception\n");}
             if(TheGameLogic->getFrame()==frame && TheGameLogic->getCRC(CRC_RECALC)==crc &&
                GetGameLogicRandomSeedCRC()==rng && (UnsignedInt)TheGameLogic->getObjectIDCounter()==counter)
-                pass=checkpointPeerRecovery(log,cfg.host?"host":"client",frame,crc,rng);
+                pass=checkpointPeerRecovery(log,cfg.host?"host":"client",frame,crc,rng,archivePath);
             else fprintf(log,"PRIVATE_LAN_ARCHIVE_STATE_CHANGED failing safely\n");
         }
         catch(...) { pass=false; }
