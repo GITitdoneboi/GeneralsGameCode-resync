@@ -2826,6 +2826,49 @@ void Drawable::drawIconUI()
 		if ( ! obj )
 			return;
 
+        // Persistent faction identity markers, including heroes inside shared transports.
+        // Purely client-side, and only visible to the owning team.
+        if (TheMappedImageCollection && !obj->getContainedBy())
+        {
+            const Player *viewer = rts::getObservedOrLocalPlayer();
+            const Image *markers[3] = {};
+            auto addHeroMarker = [&](const Object *hero)
+            {
+                if (!hero || !viewer || !operationSalvageParticipant(hero->getControllingPlayer()) ||
+                    (viewer != hero->getControllingPlayer() && viewer->getRelationship(hero->getTeam()) != ALLIES))
+                    return;
+                if (hero->getName().startsWithNoCase("salvage_hero_lotus"))
+                    markers[0] = TheMappedImageCollection->findImageByName("Commander-CHA");
+                else if (hero->getName().startsWithNoCase("salvage_hero_kell"))
+                    markers[1] = TheMappedImageCollection->findImageByName("Commander-GLA");
+                else if (hero->getName().startsWithNoCase("salvage_hero_burton"))
+                    markers[2] = TheMappedImageCollection->findImageByName("Commander-USA");
+            };
+            addHeroMarker(obj);
+            if (const ContainModuleInterface *contain = obj->getContain())
+                if (const ContainedItemsList *items = contain->getContainedItemsList())
+                    for (const Object *rider : *items) addHeroMarker(rider);
+            Int count = 0;
+            for (const Image *marker : markers) if (marker) ++count;
+            if (count)
+            {
+                Coord3D pos = *obj->getPosition();
+                pos.z += max(24.0f, obj->getGeometryInfo().getMaxHeightAbovePosition()+12.0f);
+                ICoord2D screen;
+                if (TheTacticalView->worldToScreen(&pos, &screen))
+                {
+                    const Int y = healthBarRegion ? min(screen.y-65, healthBarRegion->lo.y-36) : screen.y-65;
+                    Int x = screen.x-count*22/2;
+                    for (const Image *marker : markers)
+                        if (marker)
+                        {
+                            TheDisplay->drawImage(marker, x, y, x+20, y+20);
+                            x += 22;
+                        }
+                }
+            }
+        }
+
 		// A rescuable hero gets a dedicated, persistent medical marker instead
 		// of the normal health/status icons. Only the owning team sees it.
 		if (operationSalvageHeroDowned(obj))
