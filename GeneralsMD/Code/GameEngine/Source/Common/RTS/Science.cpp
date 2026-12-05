@@ -56,9 +56,9 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Rank 4.", 1,4,-1},
     {"SCIENCE_SalvageVehicleHack", L"Vehicle Hacking", L"Hack ground vehicles to eject enemy drivers and leave them available for infantry boarding. Rank 2.", 1,2,-1},
     {"SCIENCE_SalvageSniperFrenzy", L"Sniper Frenzy", L"Each consecutive infantry sniper shot increases firing speed by 10%, up to double speed. Resets when no eligible infantry remain in range. Rank 3.", 2,3,-1},
-    {"SCIENCE_SalvageIncendiary", L"Incendiary Ammunition", L"Activate for 10 seconds: rifle damage +50% and targets burn for 3 seconds. Recharge 120 seconds. Rank 3.",0,3,-1},
-    {"SCIENCE_SalvageEMP", L"EMP Bolts", L"Activate for 10 seconds: target ground vehicles with the crossbow, eject drivers and disable for 20 seconds. Recharge 120 seconds. Rank 3.",1,3,-1},
-    {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Activate for 10 seconds: rifle hits ground vehicles for about 25% maximum health. Recharge 120 seconds. Rank 3.",2,3,-1}
+    {"SCIENCE_SalvageIncendiary", L"Incendiary Ammunition", L"Activate for 10 seconds: rifle damage +50% and targets burn for 3 seconds. Recharge 120 seconds. Rank 4.",0,4,-1},
+    {"SCIENCE_SalvageEMP", L"EMP Bolts", L"Activate for 10 seconds: target ground vehicles with the crossbow, eject drivers and disable for 20 seconds. Recharge 120 seconds. Rank 4.",1,4,-1},
+    {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Activate for 10 seconds: rifle hits ground vehicles for about 25% maximum health. Recharge 120 seconds. Rank 4.",2,4,-1}
 };
 ScienceType salvageSkillIds[ARRAY_SIZE(salvageSkills)];
 }
