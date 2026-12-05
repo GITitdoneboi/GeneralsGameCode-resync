@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$GameDirectory,[string]$ProfileRoot,[switch]$PrepareOnly,[switch]$Windowed,[switch]$NoShortcut)
+param([string]$GameDirectory,[string]$ProfileRoot,[switch]$PrepareOnly,[switch]$Windowed,[switch]$NoShortcut,[switch]$Classic,[switch]$SafeMenu)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Find-ZeroHour.ps1')
 $manifest=Get-Content (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
@@ -10,6 +10,7 @@ foreach($file in $manifest.files.PSObject.Properties){
 if(!$ProfileRoot){
  $ProfileRoot=Join-Path $env:LOCALAPPDATA ('OperationSalvageLAN\'+$manifest.sourceRevision.Substring(0,9))
 }
+if($SafeMenu){$ProfileRoot += '-safe-menu'}
 New-Item -ItemType Directory -Force -Path $ProfileRoot|Out-Null
 $remember=Join-Path $ProfileRoot 'game-directory.txt'
 if(!$GameDirectory -and (Test-Path $remember)){
@@ -55,8 +56,12 @@ if(Test-Path -LiteralPath $bowSource){
 # Title art is installed only inside the isolated preview profile.
 $textureFolder=Join-Path $profile 'Textures'
 New-Item -ItemType Directory -Force $textureFolder|Out-Null
+if(!$SafeMenu){
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageTitle.tga') -Destination (Join-Path $textureFolder 'SalvageTitle.tga') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageLogo.tga') -Destination (Join-Path $textureFolder 'SalvageLogo.tga') -Force
+}else{
+ foreach($name in 'SalvageTitle.tga','SalvageLogo.tga'){ $art=Join-Path $textureFolder $name; if(Test-Path $art){Move-Item $art ($art+'.disabled') -Force} }
+}
 # Use the supplied theme only in this build's isolated profile.
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageMenuTheme.mp3') -Destination (Join-Path $profile 'SalvageMenuTheme.mp3') -Force
 $options=Join-Path $profile 'Options.ini'
@@ -68,7 +73,7 @@ if(!($lines -match '^\s*SalvageHudDefaultsVersion\s*=\s*2\s*$')){
   @('RenderFpsFontSize = 0','SystemTimeFontSize = 0','GameTimeFontSize = 0','NetworkLatencyFontSize = 0','PlayerInfoListFontSize = 0','SalvageHudDefaultsVersion = 2')
 }
 # Keep the display choice local to each player's isolated options profile.
-$useWindowed=$Windowed -or [bool]($lines -match '^\s*SalvageDisplayMode\s*=\s*Windowed\s*$')
+$useWindowed=$Classic -or $Windowed -or [bool]($lines -match '^\s*SalvageDisplayMode\s*=\s*Windowed\s*$')
 Add-Type -AssemblyName System.Windows.Forms
 $screen=[Windows.Forms.Screen]::PrimaryScreen
 if(!$useWindowed){
@@ -89,6 +94,7 @@ if(!$useWindowed){
  $res="Resolution = $w $h"
  $displayMode='Windowed'
 }
+if($SafeMenu){$res='Resolution = 1024 768'}
 $lines=@($lines|Where-Object {$_ -notmatch '^\s*(Resolution|SalvageDisplayMode)\s*='})+@($res,"SalvageDisplayMode = $displayMode")
 $lines|Set-Content -LiteralPath $options -Encoding ASCII
 if(!$NoShortcut){
@@ -109,6 +115,7 @@ if($PrepareOnly){return}
 # Never enable synthetic QA behavior in a friend's launch.
 Get-ChildItem Env:|Where-Object {$_.Name -like 'GENERALS_RESYNC_TEST_*' -or $_.Name -like 'GENERALS_SALVAGE_*' -or $_.Name -like 'GENERALS_RESYNC_PRIVATE_*'}|ForEach-Object {Remove-Item "Env:$($_.Name)"}
 $env:GENERALS_GFX='vulkan'
+if($Classic -or $SafeMenu){$env:GENERALS_POST='0';$env:GENERALS_SHADOWS='0'}
 $env:GENERALS_SALVAGE_LAN_PREVIEW='1'
 $env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
 # The windowed graphics device avoids exclusive fullscreen mode changes.
@@ -117,7 +124,7 @@ $env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
 if(!$useWindowed){$env:GENERALS_SALVAGE_BORDERLESS='1'}
 $mode='-win'
 $exe=Join-Path $PSScriptRoot 'generalszh-salvage-lan.exe'
-$arguments="$mode -nologo -noshellmap -useCwd"
+$arguments=if($SafeMenu){"$mode -nologo -useCwd"}else{"$mode -nologo -noshellmap -useCwd"}
 # Keep the launcher alive while the match runs. An unverified partial restore
 # must never continue, but a clean new process can safely return to the menu.
 do {

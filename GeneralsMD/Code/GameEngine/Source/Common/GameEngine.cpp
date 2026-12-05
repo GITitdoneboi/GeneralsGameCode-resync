@@ -3295,9 +3295,17 @@ bool queuePrivateLanDiagnostics()
     privateDiagnosticsRequested=true;
     return true;
 }
+bool canPrivateLanCheckpointExport()
+{
+    PrivateLanRecoveryConfig cfg;
+    return privateDiagnosticsMatch() && privateLanConfig(cfg) && cfg.host && cfg.localSlot==0 &&
+        !privateCheckpointExportRequested && !TheNetwork->sawCRCMismatch() && TheGameState &&
+        !GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr,0) &&
+        !GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr,0);
+}
 bool queuePrivateLanCheckpointExport()
 {
-    if(!privateDiagnosticsMatch())return false;
+    if(!canPrivateLanCheckpointExport())return false;
     privateCheckpointExportRequested=true;
     return true;
 }
@@ -3475,7 +3483,10 @@ static void privateExportCheckpointAtBoundary()
             rng=GetGameLogicRandomSeedCRC(),counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
         job.automatic=automatic;
         const unsigned mask=privateRosterMask(cfg);
-        if(automatic && !privateLanGetCheckpointBinding(mask,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities))return;
+        if(!privateLanGetCheckpointBinding(mask,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities)){
+            if(!automatic && TheInGameUI)TheInGameUI->message(UnicodeString(L"Cannot save: original match binding unavailable."));
+            return;
+        }
         const std::string prefix=automatic?std::string("private-autosave-")+job.matchId:"private-match-checkpoint";
         const std::string file=privateTimestampedName(prefix.c_str(),frame,".sav");
         AsciiString name(file.c_str());

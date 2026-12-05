@@ -170,6 +170,8 @@ static void surrenderQuitMenu()
 
 // The host sends a frame-synchronized restart request instead of surrender.
 extern bool canSalvageRestart();
+extern bool canPrivateLanCheckpointExport();
+extern bool queuePrivateLanCheckpointExport();
 static bool salvageRestartMenuEnabled()
 {
     return TheGameLogic->isInLanGame() && operationSalvageOpeningEnabled();
@@ -349,7 +351,7 @@ void ToggleQuitMenu()
 		TheMouse->setCursor( Mouse::ARROW );
 
 		TheControlBar->hidePurchaseScience();
-		if ( TheGameLogic->isInMultiplayerGame()  || TheGameLogic->isInReplayGame() )
+		if ( (TheGameLogic->isInMultiplayerGame() && !salvageRestartMenuEnabled()) || TheGameLogic->isInReplayGame() )
 		{
 			// we don't want to show the save load button.
 			if(!noSaveLoadQuitMenuLayout)
@@ -435,7 +437,11 @@ void ToggleQuitMenu()
             if(resume)GadgetButtonSetText(resume,UnicodeString(L"RESUME"));
             GadgetButtonSetText(buttonOptionsWin,UnicodeString(L"SETTINGS"));
             GadgetButtonSetText(buttonExitWin,UnicodeString(L"LEAVE MISSION"));
-            if(buttonSaveLoadWin){buttonSaveLoadWin->winEnable(FALSE);buttonSaveLoadWin->winHide(TRUE);}
+            if(buttonSaveLoadWin){
+                GadgetButtonSetText(buttonSaveLoadWin,UnicodeString(L"SAVE GAME"));
+                buttonSaveLoadWin->winHide(FALSE);
+                buttonSaveLoadWin->winEnable(TheInGameUI->getInputEnabled() && canPrivateLanCheckpointExport());
+            }
             applySalvageMenuTheme(buttonOptionsWin->winGetParent(),true);
         }
 		if (quitConfirmationWindow)
@@ -484,6 +490,13 @@ WindowMsgHandledType QuitMenuSystem( GameWindow *window, UnsignedInt msg,
 
       if( controlID == buttonSaveLoad )
       {
+        if(salvageRestartMenuEnabled()){
+            if(queuePrivateLanCheckpointExport()){
+                destroyQuitMenu();
+                TheInGameUI->message(UnicodeString(L"Saving multiplayer checkpoint..."));
+            }else TheInGameUI->message(UnicodeString(L"Save unavailable during recovery or for guests."));
+            return MSG_HANDLED;
+        }
 
 				//
         // these commented lines (12-11-2002) will allow access to load only when were
