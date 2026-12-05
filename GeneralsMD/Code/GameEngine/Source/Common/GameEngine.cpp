@@ -5344,6 +5344,8 @@ static void privateArchiveMismatch(FILE *log,const std::string &dir,const Privat
             privateWriteObjectCRCFields(report,TheGameLogic->findObjectByID((ObjectID)d.objects[i]));
         }
     }catch(...){fprintf(report,"object_diagnostics=failed\n");}
+    extern void privateWriteTransformTrace(FILE *);
+    privateWriteTransformTrace(report);
     fprintf(report,"recent_commands=%s\n",privateDumpRecentCommands((dir+"\\recent-commands.bin").c_str())?"saved":"unavailable");
     fclose(report);
     // Save through the normal engine API, preserve the prior save metadata,

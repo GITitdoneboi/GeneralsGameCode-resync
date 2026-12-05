@@ -547,6 +547,7 @@ static Object * placeObjectAtPosition(Int slotNum, AsciiString objectTemplateNam
 // For this isolated solo preview, positions are authored independently of the
 // campaign's waypoints and resolved to open terrain using native placement rules.
 extern bool operationSalvageCampaignPreview();
+thread_local unsigned privateTransformTraceSource=0, privateTransformTraceModule=0;
 struct SalvagePreviewPoint { AsciiString name; Coord3D pos; };
 static std::vector<SalvagePreviewPoint> salvagePreviewPoints;
 
@@ -587,7 +588,7 @@ static Real salvageRoadAlignedAngle(const Coord3D &p,Real fallback)
         if(len<400.0f)continue;
         const Real f=(std::max)(0.0f,(std::min)(1.0f,((p.x-a.x)*dx+(p.y-a.y)*dy)/len));
         const Real ex=p.x-a.x-f*dx,ey=p.y-a.y-f*dy,d=ex*ex+ey*ey;
-        if(d<best){best=d;angle=(Real)std::atan2(dy,dx);}
+        if(d<best){best=d;angle=(Real)WWMath::Atan2(dy,dx);}
     }
     // Rectangular structures share a grid, including diagonal roads.
     const Real step=0.7853981634f;
@@ -597,7 +598,7 @@ static Real salvageRoadAlignedAngle(const Coord3D &p,Real fallback)
 }
 static Coord3D salvageAlignedOffset(const Coord3D &p,Real x,Real y,Real angle)
 {
-    const Real c=(Real)std::cos(angle),sn=(Real)std::sin(angle);
+    const Real c=(Real)Cos(angle),sn=(Real)Sin(angle);
     Coord3D out=p;out.x+=c*x-sn*y;out.y+=sn*x+c*y;return out;
 }
 
@@ -948,8 +949,8 @@ static bool salvageRecoverTravel(Object *unit,const Coord3D *goal=nullptr)
         // A dozer that moves away and then drives back into the same
         // obstruction has not made net progress toward the actual plot.
         if((!goal && salvageRoadDistance(pos,state.bestPos)>100.0f*100.0f) ||
-           (goal && std::sqrt(salvageRoadDistance(state.bestPos,*goal))-
-           std::sqrt(salvageRoadDistance(pos,*goal))>25.0f))
+           (goal && Sqrt(salvageRoadDistance(state.bestPos,*goal))-
+           Sqrt(salvageRoadDistance(pos,*goal))>25.0f))
         {state.bestPos=pos;state.attempts=0;}
     }
     if(frame-state.lastProgress<8*LOGICFRAMES_PER_SECOND)return false;
@@ -992,7 +993,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 		MapObject *next=m->getNext();
 		if(!m->getFlag(FLAG_ROAD_POINT1)||!next||!next->getFlag(FLAG_ROAD_POINT2))continue;
 		const Coord3D &a=*m->getLocation(),&b=*next->getLocation();
-		const Real length=(Real)std::sqrt(salvageRoadDistance(a,b));
+		const Real length=(Real)Sqrt(salvageRoadDistance(a,b));
 		if(length<20)continue;
 		const Int steps=(Int)(length/75.0f)+1;
 		Int previous=-1;
@@ -5198,7 +5199,7 @@ bool operationSalvageEjectHackedDriver(Object *lotus,Object *vehicle)
     Coord3D exit=center;
     const Coord3D *hacker=lotus->getPosition();
     const Real dx=hacker->x-center.x,dy=hacker->y-center.y;
-    const Real length=(Real)std::sqrt(dx*dx+dy*dy);
+    const Real length=(Real)Sqrt(dx*dx+dy*dy);
     const Real distance=vehicle->getGeometryInfo().getBoundingCircleRadius()+18.0f;
     exit.x+=length>0.1f ? dx*distance/length : distance;
     exit.y+=length>0.1f ? dy*distance/length : 0.0f;
@@ -5299,7 +5300,7 @@ static void operationSalvageHackedDriverTick()
         }
         if(ai->isAttacking() || ai->getGoalObject() || !ai->isMoving())
         {
-            const Real length=(Real)std::sqrt(d2);
+            const Real length=(Real)Sqrt(d2);
             Coord3D destination=*center;
             destination.x+=dx*(radius-5.0f)/length;
             destination.y+=dy*(radius-5.0f)/length;
@@ -6194,7 +6195,7 @@ static bool salvageOilOrder(Object *ranger,Object *oil)
     const auto *plan=power->getSpecialPowerTemplate();
     // Check a reachable approach, then explore if shroud prevents capture.
     const Coord3D center=*oil->getPosition(),pos=*ranger->getPosition();
-    const Real dx=pos.x-center.x,dy=pos.y-center.y,len=(Real)std::sqrt(dx*dx+dy*dy);
+    const Real dx=pos.x-center.x,dy=pos.y-center.y,len=(Real)Sqrt(dx*dx+dy*dy);
     Coord3D approach=center;
     const Real radius=oil->getGeometryInfo().getBoundingCircleRadius()+24.0f;
     approach.x+=len>0.1f?dx*radius/len:radius;
@@ -6778,7 +6779,7 @@ static void operationSalvageEngagementTick()
 			Real d = dx*dx + dy*dy;
             if(target->isKindOf(KINDOF_STRUCTURE))
             {
-                const Real edge=(std::max)(0.0f,(Real)std::sqrt(d)-target->getGeometryInfo().getBoundingCircleRadius());
+                const Real edge=(std::max)(0.0f,(Real)Sqrt(d)-target->getGeometryInfo().getBoundingCircleRadius());
                 d=edge*edge;
             }
             // Do not run the expensive native attack/weapon/path tests for
@@ -6864,7 +6865,7 @@ static void operationSalvageBurtonDefenseTick()
                 if(FILE *f=fopen(path.str(),"a"))
                 {
                     fprintf(f,"%u\t%u\t%u\t%s\t%.1f\t%d\n",TheGameLogic->getFrame(),(unsigned)building->getID(),
-                        (unsigned)best->getID(),best->getTemplate()->getName().str(),(double)std::sqrt(bestDistance),(int)bestAttacker);
+                        (unsigned)best->getID(),best->getTemplate()->getName().str(),(double)Sqrt(bestDistance),(int)bestAttacker);
                     fclose(f);
                 }
             }
@@ -6960,9 +6961,9 @@ static void operationSalvageReinforcementTick()
 			{
 				Real front=1.0e20f;
 				for(const auto &point:points)front=(std::min)(front,salvageRoadDistance(insertion,point));
-				forwardPenalty=0.45f*(Real)std::sqrt(front);
+				forwardPenalty=0.45f*(Real)Sqrt(front);
 			}
-			const Real score=(Real)std::sqrt(nearest)+350.0f*assigned[route]+forwardPenalty;
+			const Real score=(Real)Sqrt(nearest)+350.0f*assigned[route]+forwardPenalty;
 			if(score>=bestScore || !TheAI->pathfinder()->clientSafeQuickDoesPathExist(
 				ai->getLocomotorSet(),unit->getPosition(),&points[closest]))continue;
 			bestScore=score;bestRoute=route;bestNode=closest;
@@ -7105,7 +7106,7 @@ static void operationSalvageScoutTick()
 			Real d = dx*dx + dy*dy;
             if(target->isKindOf(KINDOF_STRUCTURE))
             {
-                const Real edge=(std::max)(0.0f,(Real)std::sqrt(d)-target->getGeometryInfo().getBoundingCircleRadius());
+                const Real edge=(std::max)(0.0f,(Real)Sqrt(d)-target->getGeometryInfo().getBoundingCircleRadius());
                 d=edge*edge;
             }
 			if (d < distance || (d == distance && seen && target->getID() < seen->getID()))
@@ -7344,6 +7345,8 @@ void GameLogic::update()
 				USE_PERF_TIMER(GameLogic_update_normal)
 
 				m_curUpdateModule = u;
+                privateTransformTraceSource=(unsigned)u->friend_getObject()->getID();
+                privateTransformTraceModule=(unsigned)u->getModuleNameKey();
 
 				#ifdef DEBUG_LOGGING
 					UpdateSleepTime sleep = u->update();
@@ -7353,6 +7356,7 @@ void GameLogic::update()
 				#endif
 
 				m_curUpdateModule = nullptr;
+                privateTransformTraceSource=privateTransformTraceModule=0;
 			}
 		}
 	}
@@ -7393,6 +7397,8 @@ void GameLogic::update()
 
 				//DEBUG_LOG(("calling update %08lx (%d %d)...",update,update->friend_getNextCallFrame(),update->friend_getNextCallPhase()));
 				m_curUpdateModule = u;
+                privateTransformTraceSource=(unsigned)u->friend_getObject()->getID();
+                privateTransformTraceModule=(unsigned)u->getModuleNameKey();
 
 				sleepLen = u->update();
 				DEBUG_ASSERTCRASH(sleepLen > 0, ("you may not return 0 from update"));
@@ -7400,6 +7406,7 @@ void GameLogic::update()
 					sleepLen = UPDATE_SLEEP_NONE;
 
 				m_curUpdateModule = nullptr;
+                privateTransformTraceSource=privateTransformTraceModule=0;
 
 			}
 

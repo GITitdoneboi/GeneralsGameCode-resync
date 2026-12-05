@@ -50,6 +50,7 @@
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/CollideModule.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/Weapon.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/PolygonTrigger.h"
 
@@ -381,7 +382,24 @@ void AIGuardInnerState::xfer( Xfer *xfer )
 // ------------------------------------------------------------------------------------------------
 void AIGuardInnerState::loadPostProcess()
 {
-	onEnter();
+    // Reconstruct the transient attack/enter state without resetting the
+    // shot budget loaded from the snapshot (onEnter normally starts a new attack).
+    Object *owner=getMachineOwner();
+    Int savedShots[WEAPONSLOT_COUNT]={};
+    Bool hadWeapon[WEAPONSLOT_COUNT]={};
+    for(Int i=0;i<WEAPONSLOT_COUNT;++i)
+    {
+        if(Weapon *weapon=owner->getWeaponInWeaponSlot((WeaponSlotType)i))
+        {
+            hadWeapon[i]=true;
+            savedShots[i]=weapon->getMaxShotCount();
+        }
+    }
+    onEnter();
+    for(Int i=0;i<WEAPONSLOT_COUNT;++i)
+        if(hadWeapon[i])
+            if(Weapon *weapon=owner->getWeaponInWeaponSlot((WeaponSlotType)i))
+                weapon->setMaxShotCount(savedShots[i]);
 }
 
 // ------------------------------------------------------------------------------------------------

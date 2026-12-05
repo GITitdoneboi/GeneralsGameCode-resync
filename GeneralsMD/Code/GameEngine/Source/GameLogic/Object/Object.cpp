@@ -109,6 +109,7 @@
 #include "GameLogic/Module/PowerPlantUpdate.h"
 
 #include "Common/CRCDebug.h"
+#include <xmmintrin.h>
 #include "Common/MiscAudio.h"
 #include "Common/AudioEventInfo.h"
 #include "Common/DynamicAudioEventInfo.h"
@@ -1850,9 +1851,72 @@ void Object::reactToTurretChange( WhichTurretType turret, Real oldRotation, Real
 
 //-------------------------------------------------------------------------------------------------
 //DECLARE_PERF_TIMER(Object_reactToTransformChange)
+// Private LAN diagnostic: record exact transform mutations, before the CRC sampler
+// notices them. This data is never serialized into simulation state or checksums.
+static constexpr unsigned privateTransformTraceCapacity = 8192;
+struct PrivateTransformTraceEntry
+{
+    unsigned frame, object, source, module, before, after, angle, fp;
+};
+static PrivateTransformTraceEntry privateTransformTrace[privateTransformTraceCapacity];
+static unsigned privateTransformTraceNext = 0, privateTransformTraceCount = 0;
+static unsigned privateTransformTraceFrame = 0;
+extern thread_local unsigned privateTransformTraceSource, privateTransformTraceModule;
+static unsigned privateTransformHash(const Matrix3D *matrix)
+{
+    unsigned hash=2166136261u;
+    const auto *bytes=reinterpret_cast<const unsigned char *>(matrix);
+    for(size_t i=0;i<sizeof(Matrix3D);++i) hash=(hash^bytes[i])*16777619u;
+    return hash;
+}
+static void privateRecordTransform(const Object *object,const Matrix3D *before)
+{
+    if(!TheGameLogic || !TheGameLogic->isInLanGame() || !object->getTemplate()) return;
+    // Focus on mobile objects; static structures are covered by the object CRC report.
+    if(!object->isKindOf(KINDOF_INFANTRY) && !object->isKindOf(KINDOF_VEHICLE) &&
+       !object->isKindOf(KINDOF_PROJECTILE) && !object->isKindOf(KINDOF_AIRCRAFT)) return;
+    const unsigned frame=TheGameLogic->getFrame();
+    if(frame<privateTransformTraceFrame) privateTransformTraceNext=privateTransformTraceCount=0;
+    privateTransformTraceFrame=frame;
+    const unsigned oldHash=privateTransformHash(before), newHash=privateTransformHash(object->getTransformMatrix());
+    if(oldHash==newHash) return;
+    unsigned angle=0;
+    const Real orientation=object->getOrientation();
+    memcpy(&angle,&orientation,sizeof(angle));
+    auto &entry=privateTransformTrace[privateTransformTraceNext];
+    entry={frame,(unsigned)object->getID(),privateTransformTraceSource,privateTransformTraceModule,
+           oldHash,newHash,angle,_mm_getcsr()};
+    privateTransformTraceNext=(privateTransformTraceNext+1)%privateTransformTraceCapacity;
+    if(privateTransformTraceCount<privateTransformTraceCapacity) ++privateTransformTraceCount;
+}
+void privateWriteTransformTrace(FILE *report)
+{
+    fprintf(report,"transform_trace_begin count=%u capacity=%u columns=frame,object,source,module,before,after,angle,MXCSR\n",privateTransformTraceCount,privateTransformTraceCapacity);
+    const unsigned start=(privateTransformTraceNext+privateTransformTraceCapacity-privateTransformTraceCount)%privateTransformTraceCapacity;
+    for(unsigned i=0;i<privateTransformTraceCount;++i)
+    {
+        const auto &e=privateTransformTrace[(start+i)%privateTransformTraceCapacity];
+        fprintf(report,"tf %u %u %u %08X %08X %08X %08X %08X\n",
+                e.frame,e.object,e.source,e.module,e.before,e.after,e.angle,e.fp);
+    }
+    // Resolve module names only while writing the report, not during simulation.
+    std::vector<unsigned> keys;
+    for(unsigned i=0;i<privateTransformTraceCount;++i)
+    {
+        const unsigned key=privateTransformTrace[(start+i)%privateTransformTraceCapacity].module;
+        if(key && std::find(keys.begin(),keys.end(),key)==keys.end())
+        {
+            keys.push_back(key);
+            fprintf(report,"tf_module %08X %s\n",key,KEYNAME((NameKeyType)key).str());
+        }
+    }
+    fprintf(report,"transform_trace_end\n");
+}
+
 void Object::reactToTransformChange(const Matrix3D* oldMtx, const Coord3D* oldPos, Real oldAngle)
 {
 	//USE_PERF_TIMER(Object_reactToTransformChange)
+    privateRecordTransform(this,oldMtx);
 	if(_isnan(getPosition()->x) || _isnan(getPosition()->y) || _isnan(getPosition()->z)) {
 		DEBUG_CRASH(("Object pos is nan."));
 		TheGameLogic->destroyObject(this);
@@ -4089,11 +4153,11 @@ void Object::crc( Xfer *xfer )
 	// This is evil - we cast the const Matrix3D * to a Matrix3D * because the XferCRC class must use
 	// the same interface as the XferLoad class for save game restore.  This only works because
 	// XferCRC does not modify its data.
-	    if(trace && getTemplate()->getName().compareNoCase("AmericaVehicleHumvee")==0)
+	    if(trace && (isKindOf(KINDOF_INFANTRY) || isKindOf(KINDOF_VEHICLE) || isKindOf(KINDOF_PROJECTILE) || isKindOf(KINDOF_AIRCRAFT)))
     {
         const Coord3D *pos=getPosition();
         const Coord3D *vel=getPhysics()?getPhysics()->getVelocity():nullptr;
-        fprintf(trace," humvee_frame=%u owner=%d pos=%.9g,%.9g,%.9g angle=%.9g velocity=%.9g,%.9g,%.9g ai=%d contained=%d passengers=%d matrix_bytes=",
+        fprintf(trace," transform_frame=%u owner=%d pos=%.9g,%.9g,%.9g angle=%.9g velocity=%.9g,%.9g,%.9g ai=%d contained=%d passengers=%d matrix_bytes=",
             (unsigned)TheGameLogic->getFrame(),getControllingPlayer()?getControllingPlayer()->getPlayerIndex():-1,
             pos->x,pos->y,pos->z,getOrientation(),vel?vel->x:0.0f,vel?vel->y:0.0f,vel?vel->z:0.0f,
             getAI()?(int)getAI()->getCurrentStateID():-1,(int)isContained(),getContain()?(int)getContain()->getContainCount():0);
