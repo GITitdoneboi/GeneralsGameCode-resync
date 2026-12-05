@@ -1367,21 +1367,35 @@ static void operationSalvagePopulateCampaignPreview()
 	Coord3D start={extent.lo.x+w*startX,extent.lo.y+h*(hard?0.12f:0.22f),0};
 	Coord3D end={extent.lo.x+w*enemyX,extent.lo.y+h*(hard?0.80f:0.76f),0};
 
+    // USA05 west-coast jetty: native DockCommercial at (417.7,1341.8)
+    // and TechOilRefinery at (586.8,1342.6). Start on the landward
+    // apron between them, not on the dock or inside the refinery.
+    // Keep the original corridor origin for existing patrol/base layout.
+    const bool pierStart=map.endsWithNoCase("MD_USA05.map");
+    Coord3D heroStart=pierStart?Coord3D{495.0f,1342.0f,0}:start;
+
 	// Keep the three heroes close enough to cooperate immediately.
 	static const char *heroTypes[]={"AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","Demo_GLAInfantryJarmenKell"};
 	static const char *heroNames[]={"salvage_hero_burton","salvage_hero_lotus","salvage_hero_kell"};
 	Object *burton=nullptr; // first actual hero is the native terrain connectivity anchor.
-	Coord3D pos=start;
+	Coord3D pos=heroStart;
 	for(Int hero=0;hero<3;++hero)
 	{
 		if(!heroOwners[hero])continue;
-		pos=start;
-		if(burton){if(hero==1)pos.x+=hard?35:75;else if(hard)pos.y+=35;else pos.x-=75;}
+		pos=heroStart;
+        // Spread along the shoreline to keep all heroes on the paved apron.
+        // The existing legal-spot and connectivity checks handle obstructions.
+        if(pierStart)
+        {
+            if(hero==1)pos.y+=25.0f;
+            else if(hero==2)pos.y-=25.0f;
+        }
+		else if(burton){if(hero==1)pos.x+=hard?35:75;else if(hard)pos.y+=35;else pos.x-=75;}
 		Object *unit=salvagePreviewSpawn(heroTypes[hero],heroNames[hero],heroOwners[hero],pos,burton);
-		if(unit && !burton){burton=unit;start=*unit->getPosition();}
+		if(unit && !burton){burton=unit;if(!pierStart)heroStart=start=*unit->getPosition();}
 	}
 	if(!burton)return;
-	salvagePreviewRemember("InitialCameraPosition",start);
+	salvagePreviewRemember("InitialCameraPosition",*burton->getPosition());
 
 	Real mainAngle=hard?salvageRoadAlignedAngle(end,0.0f):0.0f;
     Object *hq=salvagePreviewSpawn("AmericaCommandCenter","salvage_enemy_hq",enemy,end,burton,hard?&mainAngle:nullptr);
