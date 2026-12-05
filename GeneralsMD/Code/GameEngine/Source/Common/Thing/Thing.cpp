@@ -255,6 +255,11 @@ void Thing::setOrientation( Real angle )
 //=============================================================================
 void Thing::setTransformMatrix( const Matrix3D *mx )
 {
+    restoreTransformMatrix(mx, mx->Get_Z_Rotation());
+}
+
+void Thing::restoreTransformMatrix(const Matrix3D *mx, Real orientation)
+{
 	//USE_PERF_TIMER(ThingMatrixStuff)
 	Real oldAngle = m_cachedAngle;
 	Coord3D oldPos = m_cachedPos;
@@ -264,7 +269,7 @@ void Thing::setTransformMatrix( const Matrix3D *mx )
 	m_cachedPos.x = m_transform.Get_X_Translation();
 	m_cachedPos.y = m_transform.Get_Y_Translation();
 	m_cachedPos.z = m_transform.Get_Z_Translation();
-	m_cachedAngle = m_transform.Get_Z_Rotation();
+	m_cachedAngle = orientation;
 	m_cacheFlags = 0;
 
 	reactToTransformChange(&oldMtx, &oldPos, oldAngle);

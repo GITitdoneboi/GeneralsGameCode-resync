@@ -142,6 +142,8 @@ public:
 	void transformPoint( const Coord3D *in, Coord3D *out );								///< transform this point using the m_transform matrix of this thing
 
 protected:
+    // Save/load must restore the exact simulation heading as well as the matrix.
+    void restoreTransformMatrix(const Matrix3D *mx, Real orientation);
 
 	// Virtual method since objects can be on bridges and need to calculate height above terrain differently.
 	virtual Real calculateHeightAboveTerrain() const;		// Calculates the actual height above terrain.  Doesn't use cache.

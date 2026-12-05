@@ -4165,6 +4165,12 @@ void Object::crc( Xfer *xfer )
         for(size_t k=0;k<sizeof(Matrix3D);++k)fprintf(trace,"%02X",(unsigned)bytes[k]);
     }
 	xfer->xferUser((Matrix3D *)getTransformMatrix(),	sizeof(Matrix3D)); field("matrix");
+#if !RETAIL_COMPATIBLE_CRC
+    // The locomotor consumes this value directly; the matrix alone cannot
+    // attest the exact heading (atan2(sin(a),cos(a)) is not bitwise a).
+    Real orientation = getOrientation();
+    xfer->xferReal(&orientation); field("orientation");
+#endif
 #ifdef DEBUG_CRC
 	if (doLogging)
 	{
@@ -4298,35 +4304,51 @@ void privateWriteObjectCRCFields(FILE *report, Object *object)
 void Object::xfer( Xfer *xfer )
 {
 
-	// version
+	// Version 10 preserves the exact cached simulation heading.
+#if RETAIL_COMPATIBLE_CRC
 	const XferVersion currentVersion = 9;
+#else
+	const XferVersion currentVersion = 10;
+#endif
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	// object ID
 	ObjectID id = getID();
 	xfer->xferObjectID( &id );
-	setID( id );
+	if (xfer->getXferMode() == XFER_LOAD) setID( id );
 
 	DEBUG_LOG(("Xfer Object %s id=%d",getTemplate()->getName().str(),id));
 
 	if (version >= 7)
 	{
 		Matrix3D mtx = *getTransformMatrix();
+        Real orientation = getOrientation();
 		xfer->xferMatrix3D(&mtx);
-		setTransformMatrix(&mtx);
+        if (version >= 10) xfer->xferReal(&orientation);
+        // Serialization must never recalculate a live object's cached angle,
+        // invalidate caches, or notify containment/partition/render modules.
+        if (xfer->getXferMode() == XFER_LOAD)
+        {
+            if (version >= 10)
+            {
+                if (!std::isfinite(orientation)) throw SC_INVALID_DATA;
+                restoreTransformMatrix(&mtx, orientation);
+            }
+            else setTransformMatrix(&mtx);
+        }
 	}
 	else
 	{
 		// object position
 		Coord3D pos = *getPosition();
 		xfer->xferCoord3D( &pos );
-		setPosition( &pos );
+		if (xfer->getXferMode() == XFER_LOAD) setPosition( &pos );
 
 		// orientation
 		Real orientation = getOrientation();
 		xfer->xferReal( &orientation );
-		setOrientation( orientation );
+		if (xfer->getXferMode() == XFER_LOAD) setOrientation( orientation );
 	}
 
 	// team

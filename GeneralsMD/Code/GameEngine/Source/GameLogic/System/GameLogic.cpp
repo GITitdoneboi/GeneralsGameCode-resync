@@ -547,6 +547,27 @@ static Object * placeObjectAtPosition(Int slotNum, AsciiString objectTemplateNam
 // For this isolated solo preview, positions are authored independently of the
 // campaign's waypoints and resolved to open terrain using native placement rules.
 extern bool operationSalvageCampaignPreview();
+
+// USA05 has no original mission-end scripts in the co-op terrain. Once
+// the native victory checker marks the human alliance as victorious,
+// execute the same end-of-game flow as a normal multiplayer victory.
+void operationSalvageTriggerVictory()
+{
+    if(!operationSalvageOpeningEnabled() || !operationSalvageCampaignPreview() ||
+       !TheGameLogic->isInLanGame() || TheGameLogic->getFrame()<=10 ||
+       TheScriptEngine->isGameEnding())return;
+    for(Int i=0;i<ThePlayerList->getPlayerCount();++i)
+    {
+        Player *player=ThePlayerList->getNthPlayer(i);
+        if(operationSalvageParticipant(player) && TheVictoryConditions->hasAchievedVictory(player))
+        {
+            ScriptAction *victory=newInstance(ScriptAction)(ScriptAction::VICTORY);
+            TheScriptActions->executeAction(victory);
+            deleteInstance(victory);
+            return;
+        }
+    }
+}
 thread_local unsigned privateTransformTraceSource=0, privateTransformTraceModule=0;
 struct SalvagePreviewPoint { AsciiString name; Coord3D pos; };
 static std::vector<SalvagePreviewPoint> salvagePreviewPoints;
@@ -7475,6 +7496,7 @@ void GameLogic::update()
         }
     }
 	TheVictoryConditions->UPDATE();
+    operationSalvageTriggerVictory();
 
 	{
 		//Handle disabled statii (and re-enable objects once frame matches)

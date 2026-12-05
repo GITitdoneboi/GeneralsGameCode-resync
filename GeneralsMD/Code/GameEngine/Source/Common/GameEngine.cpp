@@ -6225,6 +6225,32 @@ static void runCheckpointRoundTripProbe()
                 SetEnvironmentVariableA("GENERALS_RESYNC_TEST_RECOVERY_ACTIVE",nullptr);
                 if(loaded==SC_OK && originalNetwork==TheNetwork){
                     fprintf(result,"LOAD_ONLY_PASS frame=%u crc=%08X rng=%08X\n",TheGameLogic->getFrame(),checkpointCRC("after-live-load"),GetGameLogicRandomSeedCRC());
+                    // Load-only victory audit: inspect the frozen world without
+                    // changing the live match or running another simulation tick.
+                    for(Int i=0;i<ThePlayerList->getPlayerCount();++i){
+                        Player *p=ThePlayerList->getNthPlayer(i);
+                        if(!p || !p->isPlayableSide())continue;
+                        fprintf(result,"VICTORY_AUDIT player=%d type=%d dead=%d objects=%d victory=%d ending=%d\n",
+                            i,(int)p->getPlayerType(),(int)p->isPlayerDead(),(int)p->hasAnyObjects(),
+                            (int)TheVictoryConditions->hasAchievedVictory(p),(int)TheScriptEngine->isGameEnding());
+                    }
+                    Region3D extent;TheTerrainLogic->getExtent(&extent);
+                    fprintf(result,"VICTORY_MAP extent=%.1f,%.1f,%.1f,%.1f\n",extent.lo.x,extent.lo.y,extent.hi.x,extent.hi.y);
+                    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject()){
+                        const Player *p=o->getControllingPlayer();
+                        if(!p || !p->isPlayableSide() || p->getPlayerType()!=PLAYER_COMPUTER ||
+                           o->isEffectivelyDead() || o->isDestroyed())continue;
+                        fprintf(result,"VICTORY_AI_OBJECT id=%u player=%d type=%s structure=%d infantry=%d vehicle=%d aircraft=%d projectile=%d inert=%d mine=%d unatt=%d drone=%d\n",
+                            (unsigned)o->getID(),p->getPlayerIndex(),o->getTemplate()->getName().str(),
+                            (int)o->isKindOf(KINDOF_STRUCTURE),(int)o->isKindOf(KINDOF_INFANTRY),(int)o->isKindOf(KINDOF_VEHICLE),
+                            (int)o->isKindOf(KINDOF_AIRCRAFT),(int)o->isKindOf(KINDOF_PROJECTILE),(int)o->isKindOf(KINDOF_INERT),
+                            (int)o->isKindOf(KINDOF_MINE),(int)o->isKindOf(KINDOF_UNATTACKABLE),(int)o->isKindOf(KINDOF_DRONE));
+                        const Coord3D *pos=o->getPosition();
+                        const Object *container=o->getContainedBy();
+                        fprintf(result,"VICTORY_AI_LOCATION id=%u x=%.1f y=%.1f z=%.1f container=%s container_id=%u name=%s\n",
+                            (unsigned)o->getID(),pos->x,pos->y,pos->z,
+                            container?container->getTemplate()->getName().str():"none",container?(unsigned)container->getID():0,o->getName().str());
+                    }
                     UnsignedInt parts[4]={}; std::vector<UnsignedInt> objects;
                     privateLanDescribeState(parts,objects);
                     char dir[1024]={};
@@ -6234,6 +6260,75 @@ static void runCheckpointRoundTripProbe()
                         if(f){fprintf(f,"object_crc=%08X\nplayer_crc=%08X\npartition_crc=%08X\nai_crc=%08X\n",parts[0],parts[1],parts[2],parts[3]);
                             for(size_t i=0;i+1<objects.size();i+=2)fprintf(f,"object_id=%u crc=%08X\n",objects[i],objects[i+1]);
                             fclose(f);}
+                    }
+                    if(GetEnvironmentVariableA("GENERALS_SALVAGE_VICTORY_TEST",nullptr,0)){
+                        // Only a disposable load-only test world is modified.
+                        extern void operationSalvageTriggerVictory();
+                        TheVictoryConditions->UPDATE();operationSalvageTriggerVictory();
+                        const bool premature=TheScriptEngine->isGameEnding();
+                        unsigned destroyed=0;
+                        for(Object *o=TheGameLogic->getFirstObject();o;){
+                            Object *next=o->getNextObject();
+                            const Player *p=o->getControllingPlayer();
+                            if(p && p->isPlayableSide() && p->getPlayerType()==PLAYER_COMPUTER &&
+                               !o->isEffectivelyDead() && !o->isDestroyed()){
+                                TheGameLogic->destroyObject(o);++destroyed;
+                            }
+                            o=next;
+                        }
+                        TheVictoryConditions->UPDATE();operationSalvageTriggerVictory();
+                        bool victorious=false;
+                        for(Int i=0;i<ThePlayerList->getPlayerCount();++i){
+                            Player *p=ThePlayerList->getNthPlayer(i);
+                            if(operationSalvageParticipant(p) && TheVictoryConditions->hasAchievedVictory(p))victorious=true;
+                        }
+                        fprintf(result,"SALVAGE_VICTORY_QA %s premature=%d final_enemy_objects=%u victorious=%d ending=%d\n",
+                            !premature && destroyed && victorious && TheScriptEngine->isGameEnding()?"PASS":"FAIL",
+                            (int)premature,destroyed,(int)victorious,(int)TheScriptEngine->isGameEnding());
+                    }
+                    if(GetEnvironmentVariableA("GENERALS_SALVAGE_SAVE_ANGLE_TEST",nullptr,0)){
+                        // Isolated regression: construct a heading whose matrix round-trip is
+                        // not exact, then use the real host checkpoint serialization path.
+                        Object *probe=nullptr;
+                        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject()){
+                            if(o->isContained() && o->isKindOf(KINDOF_INFANTRY) && !o->isEffectivelyDead()){
+                                probe=o;break;
+                            }
+                        }
+                        if(probe){
+                            const Real original=probe->getOrientation();
+                            bool roundTripDiff=false;
+                            for(unsigned i=1;i<=512;++i){
+                                probe->setOrientation(original+(Real)i*0.000013f);
+                                const Real angle=probe->getOrientation(),derived=probe->getTransformMatrix()->Get_Z_Rotation();
+                                if(memcmp(&angle,&derived,sizeof(angle))!=0){roundTripDiff=true;break;}
+                            }
+                            const unsigned id=(unsigned)probe->getID();
+                            const Real angle=probe->getOrientation();
+                            const Matrix3D matrix=*probe->getTransformMatrix();
+                            const unsigned crc=TheGameLogic->getCRC(CRC_RECALC),rng=GetGameLogicRandomSeedCRC();
+                            const unsigned counter=(unsigned)TheGameLogic->getObjectIDCounter();
+                            std::vector<unsigned char> bytes;
+                            SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");
+                            const AsciiString name("orientation-regression.sav");
+                            const bool captured=TheGameState->capturePrivateCheckpoint(name,bytes,RECOVERY_LIMIT);
+                            SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);
+                            const Real after=probe->getOrientation();
+                            bool unchanged=memcmp(&angle,&after,sizeof(angle))==0 &&
+                                memcmp(&matrix,probe->getTransformMatrix(),sizeof(matrix))==0 &&
+                                crc==TheGameLogic->getCRC(CRC_RECALC) && rng==GetGameLogicRandomSeedCRC() &&
+                                counter==(unsigned)TheGameLogic->getObjectIDCounter();
+                            unsigned bits=0,afterBits=0;
+                            memcpy(&bits,&angle,sizeof(bits));memcpy(&afterBits,&after,sizeof(afterBits));
+                            bool written=false;
+                            if(captured){
+                                FILE *out=fopen(TheGameState->getFilePathInSaveDirectory(name).str(),"wb");
+                                if(out){written=fwrite(bytes.data(),1,bytes.size(),out)==bytes.size();written=fclose(out)==0 && written;}
+                            }
+                            fprintf(result,"SAVE_ANGLE_QA %s id=%u original=%08X after=%08X crc=%08X rng=%08X roundtrip_diff=%d unchanged=%d captured=%d\n",
+                                roundTripDiff && unchanged && written?"PASS":"FAIL",id,bits,afterBits,crc,rng,
+                                (int)roundTripDiff,(int)unchanged,(int)written);
+                        }else fprintf(result,"SAVE_ANGLE_QA FAIL no_contained_infantry\n");
                     }
                     if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_LOAD_RESAVE",nullptr,0)){
                         SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");
