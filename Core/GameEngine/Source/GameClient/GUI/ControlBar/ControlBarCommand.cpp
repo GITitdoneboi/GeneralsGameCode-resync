@@ -320,7 +320,7 @@ void ControlBar::populateCommand( Object *obj )
                 button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
                 button->m_science.push_back(operationSalvageSkillId(15));
                 if (TheMappedImageCollection)
-                    button->setButtonImage(TheMappedImageCollection->findImageByName("SSTowMissiles"));
+                    button->setButtonImage(TheMappedImageCollection->findImageByName("SASentryUpgr"));
                 button->friend_addToList(&m_commandButtons);
                 kellAmmoButton=button;
             }
