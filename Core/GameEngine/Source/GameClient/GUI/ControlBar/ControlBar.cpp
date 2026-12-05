@@ -262,7 +262,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // Each skill references a specific installed cameo, rather than
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
-                    "SSRepair","SSAutoLoader","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
+                    "SSRepair","SSGattling","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
                     "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SNSupplyTruck","SSPlaneLaserMissiles","SSBLDisable","SSSniperAttack","SNFirestorm","SSBLDisable","SASentryUpgr"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
