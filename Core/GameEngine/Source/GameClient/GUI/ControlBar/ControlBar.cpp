@@ -263,7 +263,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
                     "SSRepair","SSGattling","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
-                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SNSupplyTruck","SSPlaneLaserMissiles","SSBLDisable","SSSniperAttack","SNFirestorm","SSBLDisable","SASentryUpgr"
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SNSupplyTruck","SSPlaneLaserMissiles","SSBLDisable","SSSniperAttack","SNFirestorm","SSDetonateDemo","SASentryUpgr"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
                 if(!icon && TheMappedImageCollection)
