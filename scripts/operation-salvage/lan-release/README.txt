@@ -53,8 +53,8 @@ No divergent save files, unrelated files, or credentials are requested or sent.
    countdown; timed demolition has a 10-second fuse.
    Revive a downed teammate with the existing 10-second action (progress bar,
    no numerical counter). Reviving no longer reveals either hero; normal enemy detection still applies.
-   A tranquilised enemy collapses, neutral and unharmed, with EMP effects for 15 seconds.
-   The four-second dart recharge has a visible bar above Lotus. Right-click a fallen soldier separately to approach and recruit them in three seconds for 25 XP. If left alone they wake on their original team. Enemy damage
+   A tranquilised enemy collapses, neutral and unharmed, with EMP effects for 30 seconds.
+   The one-second dart recharge has a visible bar above Lotus. Right-click a fallen soldier separately to approach and recruit them in two seconds for 25 XP. If left alone they wake on their original team. Enemy damage
    cancels reviving and capturing; progress
    resets, and a player must give a fresh order.
    Garrison alerts, escorts, and base snipers make this a tougher test.

@@ -1914,6 +1914,7 @@ Weapon& Weapon::operator=(const Weapon& that)
 		this->m_maxShotCount = NO_MAX_SHOTS_LIMIT;
 		this->m_curBarrel = 0;
 		this->m_lastFireFrame = 0;
+        this->m_salvageFrenzyShots=0;
 		this->m_suspendFXFrame = that.getSuspendFXFrame();
 		this->m_numShotsForCurBarrel = m_template->getShotsPerBarrel();
 		this->m_projectileStreamID = INVALID_ID;
@@ -1950,6 +1951,27 @@ WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *sourc
             return SALVAGE_HERO_CREW_BONUS;
     }
     return 0;
+}
+
+static bool salvageFrenzyEnabled(const Object *source, const Weapon *weapon)
+{
+    return source && source->getName().startsWithNoCase("salvage_hero_kell") &&
+        operationSalvageOpeningEnabled() && operationSalvageParticipant(source->getControllingPlayer()) &&
+        operationSalvageSkillUnlocked(source,12) && weapon->getDamageType()==DAMAGE_SNIPER &&
+        !source->isEffectivelyDead() && !source->isDestroyed() &&
+        (!source->getContainedBy() || source->getContainedBy()->isKindOf(KINDOF_STRUCTURE));
+}
+
+void Weapon::updateSalvageSniperFrenzy(const Object *source)
+{
+    if(!m_salvageFrenzyShots)return;
+    if(salvageFrenzyEnabled(source,this))
+        for(const Object *target=TheGameLogic->getFirstObject();target;target=target->getNextObject())
+            if(target->isKindOf(KINDOF_INFANTRY) && !target->isDestroyed() && !target->isEffectivelyDead() &&
+               !target->isContained() && source->getRelationship(target)==ENEMIES &&
+               target->getShroudedStatus(source->getControllingPlayer()->getPlayerIndex())==OBJECTSHROUD_CLEAR &&
+               isWithinAttackRange(source,target))return;
+    m_salvageFrenzyShots=0;
 }
 
 void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraBonusFlags, WeaponBonus& bonus) const
@@ -2798,6 +2820,9 @@ Bool Weapon::privateFireWeapon(
 			m_template->fireWeaponTemplate(sourceObj, m_wslot, m_curBarrel, victimObj, victimPos, bonus, isProjectileDetonation, ignoreRanges, this, projectileID, inflictDamage );
 		}
 
+        const bool frenzyShot=salvageFrenzyEnabled(sourceObj,this) && victimObj &&
+            victimObj->isKindOf(KINDOF_INFANTRY) && sourceObj->getRelationship(victimObj)==ENEMIES;
+        if(frenzyShot && m_salvageFrenzyShots<10)++m_salvageFrenzyShots;
 		m_lastFireFrame = now;
 		--m_ammoInClip;
 		--m_maxShotCount;
@@ -2851,8 +2876,13 @@ Bool Weapon::privateFireWeapon(
 			}
 
 		}
+        if(frenzyShot && m_whenWeCanFireAgain>now && m_status!=OUT_OF_AMMO)
+        {
+            const UnsignedInt delay=m_whenWeCanFireAgain-now;
+            const UnsignedInt rate=100+10*m_salvageFrenzyShots;
+            m_whenWeCanFireAgain=now+(delay*100+rate-1)/rate;
+        }
 	}
-
 	return reloaded;
 }
 
@@ -3345,6 +3375,8 @@ void Weapon::transferNextShotStatsFrom( const Weapon &weapon )
 // ------------------------------------------------------------------------------------------------
 void Weapon::crc( Xfer *xfer )
 {
+    if(m_template->getDamageType()==DAMAGE_SNIPER && operationSalvageOpeningEnabled())
+        xfer->xferUnsignedInt(&m_salvageFrenzyShots);
 #ifdef DEBUG_CRC
 	AsciiString logString;
 	AsciiString tmp;
@@ -3550,7 +3582,7 @@ void Weapon::crc( Xfer *xfer )
 void Weapon::xfer( Xfer *xfer )
 {
 	// version
-	const XferVersion currentVersion = 3;
+	const XferVersion currentVersion = 4;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
@@ -3586,6 +3618,9 @@ void Weapon::xfer( Xfer *xfer )
 
 	// last fire frame
 	xfer->xferUnsignedInt( &m_lastFireFrame );
+
+    if(version>=4)xfer->xferUnsignedInt(&m_salvageFrenzyShots);
+    else m_salvageFrenzyShots=0;
 
 	// suspendFXFrame, this affects client only
 	if ( version >= 3 )

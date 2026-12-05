@@ -342,7 +342,7 @@ adjustments. Build succeeded; actual visual feel needs interactive testing.
 - Lotus uses manual tranquilliser shots on exposed non-hero enemy infantry
   through the existing Capture / Tranquilliser command. Infantry collapse
   with the native EMP disable effect, neutral ownership and no damage for 15 seconds.
-  A visible four-second recharge bar appears above Lotus; the dart is manual only. Right-click a collapsed soldier separately to approach and recruit them over three seconds for 25 XP. Unrecruited soldiers recover their original allegiance.
+  A visible one-second recharge bar appears above Lotus; the dart is manual only. Right-click a collapsed soldier separately to approach and recruit them over two seconds for 25 XP. Unrecruited soldiers recover their original allegiance.
   Vehicle capture remains crew-only.
 - Jarmen's charge/trap setup is instant; timed demolition charges use a ten-second fuse.
   Lotus's vehicle-disable preparation is 1.5 seconds.

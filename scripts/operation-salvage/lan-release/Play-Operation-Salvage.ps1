@@ -56,6 +56,7 @@ if(Test-Path -LiteralPath $bowSource){
 $textureFolder=Join-Path $profile 'Textures'
 New-Item -ItemType Directory -Force $textureFolder|Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageTitle.tga') -Destination (Join-Path $textureFolder 'SalvageTitle.tga') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageLogo.tga') -Destination (Join-Path $textureFolder 'SalvageLogo.tga') -Force
 # Use the supplied theme only in this build's isolated profile.
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SalvageMenuTheme.mp3') -Destination (Join-Path $profile 'SalvageMenuTheme.mp3') -Force
 $options=Join-Path $profile 'Options.ini'

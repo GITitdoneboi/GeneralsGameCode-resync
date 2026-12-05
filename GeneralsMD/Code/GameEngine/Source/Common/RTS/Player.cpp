@@ -4016,6 +4016,13 @@ bool operationSalvageCanSelect(const Object *obj, const Player *player)
 	return !reservation || reservation == player;
 }
 
+bool operationSalvageCanSetRallyPoint(const Object *obj, const Player *player)
+{
+    if (!obj || !player || obj->isDestroyed() || obj->isEffectivelyDead()) return false;
+    if (operationSalvageActive() && (salvageEligible(obj, player) || operationSalvagePassengerContainer(obj, player))) return true;
+    return obj->getControllingPlayer() == player;
+}
+
 bool operationSalvageCanIssue(const Object *obj, const Player *player)
 {
 	if (!obj || !player)
@@ -4046,7 +4053,7 @@ bool operationSalvageCanExitPassenger(const Object *container, const Object *pas
     return operationSalvagePassengerContainer(container,player) && passenger &&
         passenger->getContainedBy()==container &&
         (passenger->getControllingPlayer()==player ||
-         (container->getContain()->isGarrisonable() &&
+         ((container->getContain()->isGarrisonable() || container->isKindOf(KINDOF_VEHICLE)) &&
           operationSalvageParticipant(passenger->getControllingPlayer()) &&
           player->getRelationship(passenger->getControllingPlayer()->getDefaultTeam())==ALLIES &&
           passenger->getControllingPlayer()->getRelationship(player->getDefaultTeam())==ALLIES)) &&
@@ -4333,7 +4340,7 @@ void Player::crc( Xfer *xfer )
             // Two players can have identical spending totals but different skills.
             // Check the actual unlock set in addition to the native XP/points.
             UnsignedInt skills=0;
-            for(Int i=0;i<12;++i)
+            for(Int i=0;i<13;++i)
                 if(hasScience(operationSalvageSkillId(i)))skills|=1u<<i;
             xfer->xferUnsignedInt(&skills);
         }

@@ -155,7 +155,7 @@ static void advancePosition(GameWindow *window, const Image *image, UnsignedInt 
 }
 
 // Title artwork is read only from the isolated Salvage profile.
-// The artwork already contains its title and is displayed without mirroring.
+// The background and transparent menu header are independent textures.
 static bool salvageTitleActive()
 {
 	if(!std::getenv("GENERALS_SALVAGE_LAN_PREVIEW") || !TheGlobalData || !TheFileSystem)return false;
@@ -182,6 +182,28 @@ static void W3DSalvageBackdropDraw(GameWindow *window, WinInstanceData *instData
 	// Subtle dark menu panel. Keep the three portraits unobscured.
 	const Int x=w*66/100;
 	TheDisplay->drawFillRect(x-12,0,w-x+12,h,GameMakeColor(15,17,16,136));
+	AsciiString headerPath;
+	headerPath.format(USER_TGA_DIR_PATH, TheGlobalData->getPath_UserData().str());
+	headerPath.concat("SalvageLogo.tga");
+	if(TheFileSystem->doesFileExist(headerPath.str()))
+	{
+		const Image *header=TheMappedImageCollection->findImageByName("OperationSalvageLogo");
+		if(!header)
+		{
+			Image *created=newInstance(Image);
+			created->setName("OperationSalvageLogo");
+			created->setFilename("SalvageLogo.tga");
+			created->setTextureWidth(1024);created->setTextureHeight(512);
+			ICoord2D size={1024,512};created->setImageSize(&size);
+			Region2D uv;uv.lo.x=0;uv.lo.y=0;uv.hi.x=1;uv.hi.y=1;
+			created->setUV(&uv);TheMappedImageCollection->addImage(created);header=created;
+		}
+		const Int hw=(std::min)(w*29/100,h*38/100);
+		const Int hh=hw*3/5;
+		const Int hx=(x+w-hw)/2;
+		const Int hy=(h*270/1000-hh)/2;
+		TheDisplay->drawImage(header,hx,hy,hx+hw,hy+hh,0xFFFFFFFF,Display::DRAW_IMAGE_ALPHA);
+	}
 	TheDisplay->drawLine(x,h*270/1000,w*96/100,h*270/1000,2,GameMakeColor(196,150,91,230));
 }
 static void W3DSalvageButtonDraw(GameWindow *window, WinInstanceData *instData)

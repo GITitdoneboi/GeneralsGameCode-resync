@@ -1425,14 +1425,21 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
               }
           }
       }
+      // Successful nonlethal takedowns award the normal target-based XP and rank points.
+      // Award before neutralizing the target; no kill credit or cash bounty.
+      if(Player *owner=object->getControllingPlayer())
+          owner->addSkillPointsForKill(object,tranqTarget);
+      ExperienceTracker *xp=object->getExperienceTracker();
+      if(xp && xp->isAcceptingExperiencePoints() && tranqTarget->getExperienceTracker())
+          xp->addExperiencePoints(tranqTarget->getExperienceTracker()->getExperienceValue(object));
       tranqTarget->getAI()->aiIdle(CMD_FROM_SCRIPT);
       tranqTarget->setTemporaryTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
       // The second native disabled flag is an authoritative, serialized marker.
       // It remains until the EMP expires or a separate recruit order completes.
       tranqTarget->setDisabled(DISABLED_SCRIPT_DISABLED);
-      tranqTarget->setDisabledUntil(DISABLED_EMP,TheGameLogic->getFrame()+15*LOGICFRAMES_PER_SECOND);
-      power->setReadyFrame(TheGameLogic->getFrame()+4*LOGICFRAMES_PER_SECOND);
-      if(StealthUpdate *stealth=object->getStealth())stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND);
+      tranqTarget->setDisabledUntil(DISABLED_EMP,TheGameLogic->getFrame()+30*LOGICFRAMES_PER_SECOND);
+      power->setReadyFrame(TheGameLogic->getFrame()+LOGICFRAMES_PER_SECOND);
+      // Tranquilizer shots preserve Lotus stealth.
       return;
   }
 

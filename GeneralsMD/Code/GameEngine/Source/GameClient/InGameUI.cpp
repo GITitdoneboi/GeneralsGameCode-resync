@@ -4860,7 +4860,7 @@ Bool InGameUI::canSelectedObjectsDoAction( ActionType action, const Object *obje
 					success = false;
 					break;
 				}
-				success = (obj->isKindOf(KINDOF_AUTO_RALLYPOINT) && obj->isLocallyCommandable());
+				success = (obj->isKindOf(KINDOF_AUTO_RALLYPOINT) && operationSalvageCanSetRallyPoint(obj, ThePlayerList->getLocalPlayer()));
 				break;
 			}
 		}

@@ -692,6 +692,7 @@ public:
 	const WeaponTemplate* getTemplate() const { return m_template; }
 	WeaponSlotType getWeaponSlot() const { return m_wslot; }
 	AsciiString getName() const { return m_template->getName(); }
+	void updateSalvageSniperFrenzy(const Object *source);
 	UnsignedInt getLastShotFrame() const { return m_lastFireFrame; }						///< frame a shot was last fired on
 	// If we are "reloading", then m_ammoInClip is a lie.  It will say full.
 	UnsignedInt getRemainingAmmo() const { return (getStatus() == RELOADING_CLIP) ? 0 : m_ammoInClip; }
@@ -802,6 +803,7 @@ private:
 	UnsignedInt								m_whenPreAttackFinished;		///< the frame the pre attack will complete.
 	UnsignedInt								m_whenLastReloadStarted;		///< the frame the current reload/between-shots began. (only valid if status is RELOADING_CLIP or BETWEEN_FIRING_SHOTS)
 	UnsignedInt								m_lastFireFrame;						///< frame a shot was last fired on
+	UnsignedInt m_salvageFrenzyShots = 0;
 	UnsignedInt								m_suspendFXFrame;						///< The fireFX can be suspended for any delay, in frames, then they will execute as normal
 	ObjectID									m_projectileStreamID;				///< the object that is tracking our stream if we have one.  It can't go away without us.
 	Int												m_maxShotCount;							///< used for limiting consecutive firing

@@ -130,9 +130,9 @@ static void doMoveTo( Object *obj, const Coord3D *pos )
 
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
-static void doSetRallyPoint( Object *obj, const Coord3D& pos )
+static void doSetRallyPoint( Object *obj, const Coord3D& pos, Player *issuer )
 {
-	Bool isLocalPlayer = obj->isLocallyControlled();
+	Bool isLocalPlayer = issuer == ThePlayerList->getLocalPlayer();
 
 	//
 	// we must be able to find a path from the object to the point they have chosen, cause setting
@@ -163,7 +163,7 @@ static void doSetRallyPoint( Object *obj, const Coord3D& pos )
 			// play the no can do sound
 			static AudioEventRTS rallyNotSet("UnableToSetRallyPoint");
 			rallyNotSet.setPosition(&pos);
-			rallyNotSet.setPlayerIndex(obj->getControllingPlayer()->getPlayerIndex());
+			rallyNotSet.setPlayerIndex(issuer->getPlayerIndex());
 			TheAudio->addAudioEvent(&rallyNotSet);
 
 		}
@@ -185,7 +185,7 @@ static void doSetRallyPoint( Object *obj, const Coord3D& pos )
 		// play a sound for setting the rally point
 		static AudioEventRTS rallyPointSet("RallyPointSet");
 		rallyPointSet.setPosition(&pos);
-		rallyPointSet.setPlayerIndex(obj->getControllingPlayer()->getPlayerIndex());
+		rallyPointSet.setPlayerIndex(issuer->getPlayerIndex());
 		TheAudio->addAudioEvent(&rallyPointSet);
 
 		// mark the UI as dirty so that we re-evaluate the selection and show the rally point
@@ -201,6 +201,7 @@ static void doSetRallyPoint( Object *obj, const Coord3D& pos )
 	{
 		// set the rally point
 		exitInterface->setRallyPoint( &pos );
+		if (obj->getDrawable() && obj->getDrawable()->isSelected()) TheControlBar->markUIDirty();
 
 	}
 
@@ -987,7 +988,7 @@ bool GameLogic::onSetRallyPoint(MAYBE_UNUSED GameMessage *msg)
 	// TheSuperHackers @fix stephanmeesters 11/03/2026 Validate the owner of the source object
 	Player *msgPlayer = getMessagePlayer(msg);
 #if RTS_ZEROHOUR
-	if (!operationSalvageCanIssue(obj,msgPlayer))
+	if (!operationSalvageCanSetRallyPoint(obj,msgPlayer))
 #else
 	if ( obj->getControllingPlayer() != msgPlayer )
 #endif
@@ -1000,7 +1001,7 @@ bool GameLogic::onSetRallyPoint(MAYBE_UNUSED GameMessage *msg)
 	}
 #endif
 
-	doSetRallyPoint( obj, dest );
+	doSetRallyPoint( obj, dest, getMessagePlayer(msg) );
 
 	return true;
 }

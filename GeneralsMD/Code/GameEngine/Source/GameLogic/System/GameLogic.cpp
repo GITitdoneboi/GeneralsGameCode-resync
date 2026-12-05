@@ -5138,9 +5138,9 @@ static void operationSalvageRecruitTick()
         if(StealthUpdate *stealth=lotus->getStealth())stealth->markAsDetected(2*LOGICFRAMES_PER_SECOND);
         if(!deadline)
         {
-            // Never extend the 15-second incapacitation window.
-            if(target->getDisabledUntil(DISABLED_EMP)>frame+3*LOGICFRAMES_PER_SECOND)
-                target->setDisabledUntil(DISABLED_PARALYZED,frame+3*LOGICFRAMES_PER_SECOND+1);
+            // Never extend the incapacitation window.
+            if(target->getDisabledUntil(DISABLED_EMP)>frame+2*LOGICFRAMES_PER_SECOND)
+                target->setDisabledUntil(DISABLED_PARALYZED,frame+2*LOGICFRAMES_PER_SECOND+1);
             continue;
         }
         if(deadline-1>frame || target->getDisabledUntil(DISABLED_EMP)<=frame)continue;
@@ -7249,6 +7249,12 @@ void GameLogic::update()
 	operationSalvageReviveTick();
 	operationSalvageRecruitTick();
 	operationSalvageHealingTick();
+    if(operationSalvageOpeningEnabled())
+        for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
+            if(hero->getName().startsWithNoCase("salvage_hero_kell"))
+                for(Int slot=0;slot<WEAPONSLOT_COUNT;++slot)
+                    if(Weapon *weapon=hero->getWeaponInWeaponSlot((WeaponSlotType)slot))
+                        weapon->updateSalvageSniperFrenzy(hero);
 	operationSalvageHackedDriverTick();
 	operationSalvageCaptureTick();
     operationSalvagePerfRecord(6,salvageStamp);salvageStamp=operationSalvagePerfStamp();

@@ -4307,11 +4307,11 @@ static void privateSalvagePassengerExitProof()
     else if(frame==65 && slot==0)select(tank);
     else if(frame==90 && slot==1)select(tank);
     else if(frame==110){
-        checkpointTrace(operationSalvageCanIssue(tank,owner)&&!operationSalvageCanIssue(tank,guest)&&operationSalvageHasOwnPassenger(tank,guest)&&!operationSalvageCanExitPassenger(tank,hero[0],guest)?"SALVAGE_PASSENGER_RESERVATION_PASS":"SALVAGE_PASSENGER_FAIL reservation");
+        checkpointTrace(operationSalvageCanIssue(tank,owner)&&!operationSalvageCanIssue(tank,guest)&&operationSalvageHasOwnPassenger(tank,guest)&&operationSalvageCanExitPassenger(tank,hero[0],guest)?"SALVAGE_PASSENGER_RESERVATION_PASS":"SALVAGE_PASSENGER_FAIL reservation");
         if(slot==1){leave(hero[0]);leave(hero[1]);}
     }else if(frame==160){
-        checkpointTrace(hero[0]->getContainedBy()==tank && !hero[1]->isContained()?"SALVAGE_PASSENGER_GUEST_EXIT_PASS":"SALVAGE_PASSENGER_FAIL guest_exit");
-        if(slot==0)leave(hero[0]);
+        checkpointTrace(!hero[0]->isContained() && !hero[1]->isContained()?"SALVAGE_PASSENGER_GUEST_EXIT_PASS":"SALVAGE_PASSENGER_FAIL guest_exit");
+        if(slot==0 && hero[0]->getContainedBy()==tank)leave(hero[0]);
     }else if(frame==200){
         checkpointTrace(!hero[0]->isContained()&&!hero[1]->isContained()&&tank->getContain()->getContainCount()==0?"SALVAGE_PASSENGER_OWNER_EXIT_PASS":"SALVAGE_PASSENGER_FAIL owner_exit");
         Real best=1.0e20f;
