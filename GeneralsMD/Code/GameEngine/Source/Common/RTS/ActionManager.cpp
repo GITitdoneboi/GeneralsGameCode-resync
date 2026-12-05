@@ -1126,7 +1126,7 @@ Bool ActionManager::canDisableVehicleViaHacking( const Object *obj, const Object
 {
     extern bool operationSalvageSkillUnlocked(const Object *,Int);
     if(obj && objectToHack && obj->getName().startsWithNoCase("salvage_hero_lotus") &&
-       objectToHack->isKindOf(KINDOF_AIRCRAFT) && !operationSalvageSkillUnlocked(obj,10))return false;
+       !operationSalvageSkillUnlocked(obj,objectToHack->isKindOf(KINDOF_AIRCRAFT)?10:11))return false;
 
 	// sanity
 	if( obj == nullptr || objectToHack == nullptr )

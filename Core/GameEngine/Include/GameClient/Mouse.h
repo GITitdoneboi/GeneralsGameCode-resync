@@ -242,6 +242,7 @@ public:
 		PLACE_CHARGE_INVALID,
 		HACK,
 		PARTICLE_UPLINK_CANNON,
+        SALVAGE_TRANQ,
 
 
 		// ***** dont forget to update CursorININames[] *****

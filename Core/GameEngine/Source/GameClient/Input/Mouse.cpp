@@ -573,6 +573,7 @@ void Mouse::parseIni()
 {
 	INI ini;
 	ini.loadFileDirectory( "Data\\INI\\Mouse", INI_LOAD_OVERWRITE, nullptr );
+    m_cursorInfo[SALVAGE_TRANQ] = m_cursorInfo[SNIPE_VEHICLE];
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1321,7 +1322,7 @@ Int Mouse::getCursorIndex(const AsciiString& name)
 		"StabAttackInvalid",
 		"PlaceChargeInvalid",
 		"Hack",
-		"ParticleUplinkCannon",
+		"ParticleUplinkCannon", "SalvageTranq",
 
 	};
 

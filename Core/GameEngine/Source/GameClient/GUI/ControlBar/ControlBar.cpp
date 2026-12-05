@@ -238,12 +238,12 @@ void ControlBar::populatePurchaseScience( Player* player )
     if(salvageRole>=0)
     {
         const Int first=salvageRole==0?2:salvageRole==1?8:5;
-        const Int skills[]={0,salvageRole==1?9:1,salvageRole==1?1:first,salvageRole==1?8:first+1,first+2};
+        const Int skills[]={0,salvageRole==1?9:1,salvageRole==1?1:first,salvageRole==1?8:first+1,first+2,11};
         GameWindow *slots[]={m_sciencePurchaseWindowsRank1[0],m_sciencePurchaseWindowsRank1[1],
-            m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0]};
+            m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0],m_sciencePurchaseWindowsRank3[2]};
         const char *labels[]={"Repair","Fire Rate","Bldg Charge","Veh Charge","Aircraft",
-            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack"};
-        for(Int i=0;i<5;++i)
+            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack"};
+        for(Int i=0;i<(salvageRole==1?6:5);++i)
         {
             GameWindow *win=slots[i];
             if(!win)continue;
@@ -261,7 +261,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
                     "SSRepair","SSAutoLoader","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
-                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SAAmbulance","SSPlaneLaserMissiles"
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SAAmbulance","SSPlaneLaserMissiles","SSBLDisable"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
                 if(!icon && TheMappedImageCollection)
@@ -1928,7 +1928,7 @@ void ControlBar::evaluateContextUI()
 		#if RTS_ZEROHOUR
         // A passenger may inspect their own occupied container even when an
         // ally holds the exclusive command reservation. Show exit controls only.
-        if (selectedDrawables->size()==1 && operationSalvageHasOwnPassenger(obj,ThePlayerList->getLocalPlayer()))
+        if (selectedDrawables->size()==1 && operationSalvageHasExitablePassenger(obj,ThePlayerList->getLocalPlayer()))
         {
             switchToContext(CB_CONTEXT_STRUCTURE_INVENTORY,draw);
             return;
@@ -2051,7 +2051,11 @@ void ControlBar::evaluateContextUI()
 
 				// we cannot select objects that are controlled by our enemies
 				relationship = localPlayer->getRelationship( obj->getTeam() );
-				if( obj->isLocallyCommandable() == TRUE || relationship == NEUTRAL )
+				if( obj->isLocallyCommandable() == TRUE || relationship == NEUTRAL
+#if RTS_ZEROHOUR
+                    || operationSalvageHasExitablePassenger(obj,localPlayer)
+#endif
+                    )
 					switchToContext( CB_CONTEXT_STRUCTURE_INVENTORY, drawToEvaluateFor );
 
 			}

@@ -56,7 +56,7 @@ Evidence: build/resume-lobby-tests/20261203-161611-Export-f73ca6d3
 - Fresh scenario starts slot 0 with Burton, slot 1 with Lotus, slot 2 with
   Jarmen, with no standard starting buildings or dozers.
 - Three eligible human commanders use one serialized treasury, initially
-  zero; destroying hostile units pays 50% of their purchase cost to the shared treasury through the native bounty path. Structures retain the stock 20% bounty.
+  zero; destroying hostile units pays 33% of their purchase cost to the shared treasury through the native bounty path. Structures retain the stock 20% bounty.
   Paid production/construction cancellation can still refund.
 - Ordinary income is suppressed, including collection, sales and script
   cash. Shared wallet balance and bounty rates enter the simulation CRC.

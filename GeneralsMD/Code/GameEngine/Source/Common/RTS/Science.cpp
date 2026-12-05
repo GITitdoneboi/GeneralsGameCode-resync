@@ -53,7 +53,8 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageVehicleSnipe", L"Vehicle Sniping", L"Snipe enemy vehicle drivers while aboard an allied vehicle. Requires Driver Sniping. Rank 4.", 2,4,5},
     {"SCIENCE_SalvageBuildingCapture", L"Building Capture", L"Capture enemy-owned buildings with Black Lotus. Neutral building capture and the manual tranquilliser attack are available from the start. Rank 3.", 1,3,-1},
     {"SCIENCE_SalvageStealthHeal", L"Stealth Healing", L"Recover 5% of maximum health per second while undetected and concealed. Rank 1.", 1,1,-1},
-    {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Rank 4.", 1,4,-1}
+    {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Rank 4.", 1,4,-1},
+    {"SCIENCE_SalvageVehicleHack", L"Vehicle Hacking", L"Hack ground vehicles to eject enemy drivers and leave them available for infantry boarding. Rank 2.", 1,2,-1}
 };
 ScienceType salvageSkillIds[ARRAY_SIZE(salvageSkills)];
 }

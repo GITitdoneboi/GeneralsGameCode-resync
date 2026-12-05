@@ -4990,8 +4990,8 @@ bool operationSalvageCaptureTarget(const Object *target)
 		// Only neutral tech buildings that ordinary infantry can capture;
 		// never scenery, occupied garrisons, or structures under construction.
 		const ContainModuleInterface *contain = target->getContain();
-        const bool radar=operationSalvageHardPreview() && target->getName().compareNoCase("salvage_radar_station")==0;
-		return (radar || target->isKindOf(KINDOF_CAPTURABLE)) &&
+        if(target->getName().compareNoCase("salvage_radar_station")==0)return false;
+		return target->isKindOf(KINDOF_CAPTURABLE) &&
 			!target->isKindOf(KINDOF_IMMUNE_TO_CAPTURE) &&
 			!target->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
 			!target->testStatus(OBJECT_STATUS_SOLD) &&

@@ -53,6 +53,7 @@
 #include "Common/GameLOD.h"
 
 #include "GameClient/InGameUI.h"
+#include "GameClient/Keyboard.h"
 #include "GameClient/CommandXlat.h"
 #include "GameClient/DebugDisplay.h"
 #include "GameClient/Drawable.h"
@@ -2668,6 +2669,17 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 {
 	GameMessage::Type t = msg->getType();
 	GameMessageDisposition disp = KEEP_MESSAGE;
+#if RTS_ZEROHOUR
+    // Salvage: keep waypoint mode tied to the physical Alt modifier. Stock
+    // meta events can be skipped by focus changes or modifier combinations.
+    if (TheKeyboard && TheInGameUI && operationSalvageParticipant(ThePlayerList->getLocalPlayer()))
+    {
+        const Bool alt = TheKeyboard->isKeyHeld(KEY_LALT) || TheKeyboard->isKeyHeld(KEY_RALT);
+        const Bool ctrl = TheKeyboard->isKeyHeld(KEY_LCTRL) || TheKeyboard->isKeyHeld(KEY_RCTRL);
+        const Bool shift = TheKeyboard->isKeyHeld(KEY_LSHIFT) || TheKeyboard->isKeyHeld(KEY_RSHIFT);
+        TheInGameUI->setWaypointMode(alt && !ctrl && !shift);
+    }
+#endif
 	// We want to always be able to get to the options menu even during no input times and a clear game data message should always go through
 	if (t != GameMessage::MSG_META_OPTIONS && t != GameMessage::MSG_CLEAR_GAME_DATA &&
 			!TheInGameUI->getInputEnabled() && !isSystemMessage(msg))
@@ -4100,7 +4112,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 		//-----------------------------------------------------------------------------
 		case GameMessage::MSG_MOUSE_RIGHT_DOUBLE_CLICK:
 		{
-			if( TheGlobalData->m_useAlternateMouse && TheGlobalData->m_doubleClickAttackMove )
+			if( TheGlobalData->m_useAlternateMouse && TheGlobalData->m_doubleClickAttackMove && !TheInGameUI->isInWaypointMode() )
 			{
 				// create the message and append arguments for a guard location
 				Coord3D pos;
@@ -4175,7 +4187,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 		//-----------------------------------------------------------------------------
 		case GameMessage::MSG_MOUSE_LEFT_DOUBLE_CLICK:
 		{
-			if( !TheGlobalData->m_useAlternateMouse && TheGlobalData->m_doubleClickAttackMove )
+			if( !TheGlobalData->m_useAlternateMouse && TheGlobalData->m_doubleClickAttackMove && !TheInGameUI->isInWaypointMode() )
 			{
 				// create the message and append arguments for a guard location
 				Coord3D pos;

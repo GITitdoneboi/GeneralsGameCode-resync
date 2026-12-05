@@ -284,6 +284,7 @@ enum TerrainDecalType CPP_11(: Int)
 #endif
 	TERRAIN_DECAL_SHADOW_TEXTURE,	//use the shadow texture as the terrain decal.
 
+	
 	TERRAIN_DECAL_MAX
 };
 
@@ -682,6 +683,7 @@ private:
 																//   1    = full effect
 
 	TerrainDecalType m_terrainDecalType; ///<current decal in use by m_terrainDecal
+	UnsignedInt m_salvageToxinNextFrame;
 	Bool m_salvageRecruitDecal; ///<transient local recruitment decal override, never serialized
 
 	Real m_explicitOpacity;			///< opacity level. 1.0f == Solid/Opaque.

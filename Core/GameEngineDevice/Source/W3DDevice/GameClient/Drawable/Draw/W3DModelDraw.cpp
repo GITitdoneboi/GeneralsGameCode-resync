@@ -2042,6 +2042,81 @@ void W3DModelDraw::adjustTransformMtx(Matrix3D& mtx) const
 //-------------------------------------------------------------------------------------------------
 void W3DModelDraw::doDrawModule(const Matrix3D* transformMtx)
 {
+	#if RTS_ZEROHOUR
+	// Only the isolated Salvage preview uses this original cosmetic prop.
+	static const bool salvagePreview = getenv("GENERALS_SALVAGE_LAN_PREVIEW") != nullptr;
+	const Object* salvageLotus = getDrawable()->getObject();
+	if (salvagePreview && m_renderObject && salvageLotus &&
+		(salvageLotus->getName().startsWithNoCase("salvage_hero_lotus") ||
+		 (m_curState && m_curState->m_modelName.startsWithNoCase("NIHERO"))))
+	{
+		RenderObjClass* bow = m_renderObject->Get_Sub_Object_By_Name("SLV_CROSSBOW");
+		if (!bow)
+		{
+			// The object name is assigned after initial drawable/model construction.
+			// Attach here, after normal model and animation initialization.
+			const int hand = m_renderObject->Get_Bone_Index("NIHERO R HAND");
+			static bool attemptedLoad = false;
+			static bool reported = false;
+			bool loaded = W3DDisplay::m_assetManager->Render_Obj_Exists("SLV_CROSSBOW");
+			if (!loaded && !attemptedLoad)
+			{
+				attemptedLoad = true;
+				W3DDisplay::m_assetManager->Load_3D_Assets("SLV_CROSSBOW.w3d");
+				loaded = W3DDisplay::m_assetManager->Render_Obj_Exists("SLV_CROSSBOW");
+			}
+			if (loaded && hand > 0)
+			{
+				RenderObjClass* prop = W3DDisplay::m_assetManager->Create_Render_Obj("SLV_CROSSBOW", 1.0f, 0);
+				if (prop)
+				{
+					prop->Set_Collision_Type(0);
+					m_renderObject->Add_Sub_Object_To_Bone(prop, hand);
+					prop->Release_Ref();
+					bow = m_renderObject->Get_Sub_Object_By_Name("SLV_CROSSBOW");
+				}
+			}
+			if (!reported)
+			{
+				reported = true;
+				const std::string path = std::string(TheGlobalData->getPath_UserData().str()) + "salvage-crossbow-diagnostic.txt";
+				if (FILE* log = fopen(path.c_str(), "wt"))
+				{
+					fprintf(log, "model=%s object=%s hand=%d loaded=%d attached=%d\n",
+						m_renderObject->Get_Name(), salvageLotus->getName().str(), hand, int(loaded), int(bow != nullptr));
+					for (int i=0; i < m_renderObject->Get_Num_Bones(); ++i)
+						fprintf(log, "bone %d %s\n", i, m_renderObject->Get_Bone_Name(i));
+					for (int i=0; i < m_renderObject->Get_Num_Sub_Objects(); ++i)
+					{
+						RenderObjClass* part = m_renderObject->Get_Sub_Object(i);
+						if (part) { fprintf(log, "part %s\n", part->Get_Name()); part->Release_Ref(); }
+					}
+					fclose(log);
+				}
+			}
+		}
+		if (bow)
+		{
+			const ModelConditionFlags& flags = getDrawable()->getModelConditionFlags();
+			const Bool hacking = salvageLotus->testStatus(OBJECT_STATUS_IS_USING_ABILITY) ||
+				flags.test(MODELCONDITION_UNPACKING) || flags.test(MODELCONDITION_PACKING) ||
+				flags.test(MODELCONDITION_DEPLOYED);
+			bow->Set_Hidden(hacking);
+			bow->Release_Ref();
+			const char* equipment[] = {"CASE", "CASELID"};
+			for (const char* name : equipment)
+			{
+				RenderObjClass* part = m_renderObject->Get_Sub_Object_By_Name(name);
+				if (part)
+				{
+					part->Set_Hidden(!hacking);
+					part->Release_Ref();
+				}
+			}
+		}
+	}
+#endif
+
 	// update whether or not we should be animating.
 	setPauseAnimation( !getDrawable()->getShouldAnimate(getW3DModelDrawModuleData()->m_animationsRequirePower) );
 
@@ -3037,6 +3112,7 @@ void W3DModelDraw::setModelState(const ModelConditionInfo* newState)
 //		hideAllMuzzleFlashes(newState, m_renderObject);//moved to above
 		rebuildWeaponRecoilInfo(newState);
 		doHideShowSubObjs(&newState->m_hideShowVec);
+
 
 #if defined(RTS_DEBUG)	//art wants to see buildings without flags as a test.
 		if (TheGlobalData->m_hideGarrisonFlags && draw->isKindOf(KINDOF_STRUCTURE))

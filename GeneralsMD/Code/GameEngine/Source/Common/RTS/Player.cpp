@@ -2477,13 +2477,12 @@ void Player::doBountyForKill(const Object* killer, const Object* victim)
 		return;
 
 	Int costToBuild = victim->getTemplate()->calcCostToBuild(victim->getControllingPlayer());
-    const Real bountyRate=operationSalvageParticipant(this) && !victim->isKindOf(KINDOF_STRUCTURE)
-        ?0.5f:m_cashBountyPercent;
+    const bool salvageUnit=operationSalvageParticipant(this) && !victim->isKindOf(KINDOF_STRUCTURE);
 #if RETAIL_COMPATIBLE_CRC
-	Int bounty = REAL_TO_INT_CEIL(costToBuild * bountyRate);
+	Int bounty = salvageUnit ? Int((Int64(costToBuild)*33+99)/100) : REAL_TO_INT_CEIL(costToBuild * m_cashBountyPercent);
 #else
 	// TheSuperHackers @bugfix Stubbjax 20/02/2026 Subtract epsilon to ensure bounty is rounded up correctly.
-	Int bounty = WWMath::Ceil((costToBuild * bountyRate) - WWMATH_EPSILON);
+	Int bounty = salvageUnit ? Int((Int64(costToBuild)*33+99)/100) : WWMath::Ceil((costToBuild * m_cashBountyPercent) - WWMATH_EPSILON);
 #endif
 
 	if( bounty )
@@ -3299,16 +3298,23 @@ bool operationSalvageRadarRequired(const Player *player)
 
 Bool Player::hasRadar() const
 {
-    // Ownership of the unique, living objective is the shared radar source.
-    // Derive it from synchronized objects, including after checkpoint recovery,
-    // rather than from a local timer or the usual faction radar producers.
+    // A living allied infantry garrison activates the shared radar, not ownership.
     if(operationSalvageRadarRequired(this))
     {
         for(const Object *station=TheGameLogic->getFirstObject();station;station=station->getNextObject())
             if(station->getName().compareNoCase("salvage_radar_station")==0)
-                return !station->isDestroyed() && !station->isEffectivelyDead() &&
-                    !station->testStatus(OBJECT_STATUS_SOLD) &&
-                    operationSalvageParticipant(station->getControllingPlayer());
+            {
+                if(station->isDestroyed() || station->isEffectivelyDead() ||
+                   station->testStatus(OBJECT_STATUS_SOLD) || !station->getContain())return FALSE;
+                const ContainedItemsList *items=station->getContain()->getContainedItemsList();
+                if(!items)return FALSE;
+                for(const Object *occupant:*items)
+                    if(occupant && occupant->getContainedBy()==station &&
+                       occupant->isKindOf(KINDOF_INFANTRY) && !occupant->isDestroyed() &&
+                       !occupant->isEffectivelyDead() && operationSalvageParticipant(occupant->getControllingPlayer()) &&
+                       occupant->getControllingPlayer()->isPlayerActive())return TRUE;
+                return FALSE;
+            }
         return FALSE;
     }
 	if( m_radarDisabled  && (m_disableProofRadarCount == 0) )
@@ -4038,11 +4044,26 @@ bool operationSalvagePassengerContainer(const Object *container, const Player *p
 bool operationSalvageCanExitPassenger(const Object *container, const Object *passenger, const Player *player)
 {
     return operationSalvagePassengerContainer(container,player) && passenger &&
-        passenger->getControllingPlayer()==player && passenger->getContainedBy()==container &&
+        passenger->getContainedBy()==container &&
+        (passenger->getControllingPlayer()==player ||
+         (container->getContain()->isGarrisonable() &&
+          operationSalvageParticipant(passenger->getControllingPlayer()) &&
+          player->getRelationship(passenger->getControllingPlayer()->getDefaultTeam())==ALLIES &&
+          passenger->getControllingPlayer()->getRelationship(player->getDefaultTeam())==ALLIES)) &&
         !passenger->isDestroyed() && !passenger->isEffectivelyDead();
 }
 
 bool operationSalvageHasOwnPassenger(const Object *container, const Player *player)
+{
+    if (!operationSalvagePassengerContainer(container,player)) return false;
+    const ContainedItemsList *items=container->getContain()->getContainedItemsList();
+    if (!items) return false;
+    for (const Object *passenger : *items)
+        if (operationSalvageCanExitPassenger(container,passenger,player) && passenger->getControllingPlayer()==player) return true;
+    return false;
+}
+
+bool operationSalvageHasExitablePassenger(const Object *container, const Player *player)
 {
     if (!operationSalvagePassengerContainer(container,player)) return false;
     const ContainedItemsList *items=container->getContain()->getContainedItemsList();
@@ -4057,7 +4078,7 @@ bool operationSalvageHasOwnPassenger(const Object *container, const Player *play
 bool operationSalvageCanPassengerAttack(const Object *container, const Object *passenger,
                                          const Object *target, const Player *player)
 {
-    return operationSalvageCanExitPassenger(container,passenger,player) &&
+    return operationSalvageCanExitPassenger(container,passenger,player) && passenger->getControllingPlayer()==player &&
         target && !target->isEffectivelyDead() && !target->isDestroyed() &&
         passenger->getRelationship(target)==ENEMIES && passenger->getAI() &&
         container->getContain()->isPassengerAllowedToFire(passenger->getID()) &&
@@ -4312,7 +4333,7 @@ void Player::crc( Xfer *xfer )
             // Two players can have identical spending totals but different skills.
             // Check the actual unlock set in addition to the native XP/points.
             UnsignedInt skills=0;
-            for(Int i=0;i<11;++i)
+            for(Int i=0;i<12;++i)
                 if(hasScience(operationSalvageSkillId(i)))skills|=1u<<i;
             xfer->xferUnsignedInt(&skills);
         }

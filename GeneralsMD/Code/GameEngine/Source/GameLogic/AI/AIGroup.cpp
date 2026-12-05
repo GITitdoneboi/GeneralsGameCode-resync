@@ -2167,7 +2167,7 @@ static bool salvageForwardPassengerAttack(const Object *container,const Object *
     const Player *commander=operationSalvageReservation(container);
     if (!commander) commander=container->getControllingPlayer();
     if (!operationSalvagePassengerContainer(container,commander)) return true;
-    return operationSalvageCanExitPassenger(container,passenger,commander);
+    return operationSalvageCanExitPassenger(container,passenger,commander) && passenger->getControllingPlayer()==commander;
 }
 
 /**

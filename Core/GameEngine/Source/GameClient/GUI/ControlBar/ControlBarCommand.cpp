@@ -1051,7 +1051,7 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
     if (operationSalvagePassengerContainer(obj,localPlayer))
     {
         if (command->getCommandType()==GUI_COMMAND_EVACUATE)
-            return operationSalvageHasOwnPassenger(obj,localPlayer) ? COMMAND_AVAILABLE : COMMAND_RESTRICTED;
+            return operationSalvageHasExitablePassenger(obj,localPlayer) ? COMMAND_AVAILABLE : COMMAND_RESTRICTED;
         if (command->getCommandType()==GUI_COMMAND_EXIT_CONTAINER)
         {
             for (Int i=0;i<MAX_COMMANDS_PER_SET;++i)
@@ -1063,6 +1063,9 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
         if (!obj->isLocallyCommandable()) return COMMAND_RESTRICTED;
     }
     const SpecialPowerTemplate *salvagePower=command->getSpecialPowerTemplate();
+    if(obj->getName().startsWithNoCase("salvage_hero_lotus") && salvagePower &&
+       salvagePower->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK &&
+       !operationSalvageSkillUnlocked(obj,11) && !operationSalvageSkillUnlocked(obj,10))return COMMAND_RESTRICTED;
     if(obj->getName().startsWithNoCase("salvage_hero_burton") && salvagePower &&
        (salvagePower->getSpecialPowerType()==SPECIAL_TIMED_CHARGES || salvagePower->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES) &&
        !operationSalvageSkillUnlocked(obj,2))return COMMAND_RESTRICTED;

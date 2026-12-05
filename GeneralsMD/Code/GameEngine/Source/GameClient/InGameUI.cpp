@@ -2704,7 +2704,7 @@ void InGameUI::createMouseoverHint( const GameMessage *msg )
 			UnicodeString displayName = thingTemplate->getDisplayName();
             if(obj->getName().compareNoCase("salvage_radar_station")==0)
             {
-                str.set(ThePlayerList->getLocalPlayer()->hasRadar() ? L"Radar Station - Online" : L"Radar Station - Capture to enable minimap");
+                str.set(ThePlayerList->getLocalPlayer()->hasRadar() ? L"Radar Station - Online" : L"Radar Station - Garrison to enable minimap");
                 displayName=str;
             }
 			if( str.isEmpty() )
@@ -2906,7 +2906,7 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
                 for(const Object *rider:*items)
                 {
                     if(!rider || (operationSalvageParticipant(local) &&
-                        !operationSalvageCanExitPassenger(source,rider,local)))continue;
+                        (!operationSalvageCanExitPassenger(source,rider,local) || rider->getControllingPlayer()!=local)))continue;
                     const auto riderState=salvageSnipeCursorState(rider,target);
                     if(riderState==SALVAGE_SNIPE_NONE ||
                        rider->getAbleToUseWeaponAgainstTarget(ATTACK_NEW_TARGET,target,target->getPosition(),CMD_FROM_PLAYER)!=ATTACKRESULT_POSSIBLE)
@@ -3083,7 +3083,7 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 					case GameMessage::MSG_HACK_HINT:
                         if(srcObj && obj && srcObj->getName().startsWithNoCase("salvage_hero_lotus") &&
                            obj->isKindOf(KINDOF_INFANTRY) && TheActionManager->canCaptureBuilding(srcObj,obj,CMD_FROM_PLAYER))
-                            setMouseCursor(Mouse::SNIPE_VEHICLE);
+                            setMouseCursor(Mouse::SALVAGE_TRANQ);
                         else
                             setMouseCursor( Mouse::HACK );
 						break;
@@ -3165,7 +3165,7 @@ void InGameUI::createCommandHint( const GameMessage *msg )
                            m_pendingGUICommand->getSpecialPowerTemplate() &&
                            m_pendingGUICommand->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
                         {
-                            setMouseCursor(Mouse::SNIPE_VEHICLE);
+                            setMouseCursor(Mouse::SALVAGE_TRANQ);
                             break;
                         }
 						Int index = TheMouse->getCursorIndex(cursorName);

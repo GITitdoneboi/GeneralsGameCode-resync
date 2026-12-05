@@ -11382,6 +11382,10 @@ class ResyncPathGrid
     size_t m_cursor = 0;
     bool m_loading = false;
     Int m_savedCellCount = 0;
+    ObjectID m_savedQueue[PATHFIND_QUEUE_LEN];
+    Int m_savedHead=0, m_savedTail=0;
+    ObjectID m_savedIgnore=INVALID_ID;
+    Bool m_savedTunneling=false;
 public:
     void clear() { m_words.clear(); m_cursor = 0; m_loading = false; }
     UnsignedInt word(UnsignedInt v)
@@ -11524,6 +11528,9 @@ public:
         {
             m_words.resize(n);
             m_savedCellCount = p.m_cumulativeCellsAllocated;
+            memcpy(m_savedQueue,p.m_queuedPathfindRequests,sizeof(m_savedQueue));
+            m_savedHead=p.m_queuePRHead; m_savedTail=p.m_queuePRTail;
+            m_savedIgnore=p.m_ignoreObstacleID; m_savedTunneling=p.m_isTunneling;
             m_loading = true;
         }
         x->xferUser(m_words.data(), n * sizeof(UnsignedInt));
@@ -11540,6 +11547,9 @@ public:
             // Post-load object/partition reconstruction may run path searches.
             // Restore the exact saved per-frame search budget after reconstruction.
             p.m_cumulativeCellsAllocated = m_savedCellCount;
+            memcpy(p.m_queuedPathfindRequests,m_savedQueue,sizeof(m_savedQueue));
+            p.m_queuePRHead=m_savedHead; p.m_queuePRTail=m_savedTail;
+            p.m_ignoreObstacleID=m_savedIgnore; p.m_isTunneling=m_savedTunneling;
         }
         catch (...) { clear(); throw; }
         clear();

@@ -47,7 +47,7 @@ No divergent save files, unrelated files, or credentials are requested or sent.
    and queue units using the shared treasury.
    All heroes move 10% faster on foot; Black Lotus retains her prior 20% bonus (32% total). Right-click exposed enemy infantry to fire a manual tranquilliser shot,
    or use Capture / Tranquilliser. The attack cursor indicates a valid ready target.
-   Her vehicle hack ejects the driver, who retaliates for five seconds before trying to reclaim the vacant vehicle.
+   Her Rank 2 Vehicle Hacking skill ejects the driver, who retaliates for five seconds before trying to reclaim the vacant vehicle.
    Her vehicle-disable hack takes 1.5 seconds
    to activate. Jarmen can place timed or remote charges and booby traps without a setup
    countdown; timed demolition has a 10-second fuse.
@@ -59,13 +59,13 @@ No divergent save files, unrelated files, or credentials are requested or sent.
    resets, and a player must give a fresh order.
    Garrison alerts, escorts, and base snipers make this a tougher test.
    Your minimap starts offline. Locate the guarded Radar Station in the northwest,
-   clear its USA detachment and right-click the station with any hero.
+   clear its USA detachment and garrison it with allied infantry or a hero.
    All players gain radar together; defending the station keeps it online.
-   Losing or destroying it switches radar off. Other radar producers do
+   Vacating or destroying it switches radar off. Other radar producers do
    not bypass the objective.
    Burton automatically switches to his rifle in a garrison and returns fire
    against visible enemies in its extended range.
-   Destroying hostile units pays 50% of their purchase price into the shared
+   Destroying hostile units pays 33% of their purchase price into the shared
    treasury. Destroyed structures retain the 20% reward; capture/disable alone pays nothing.
    His charges plant immediately; timed demolition uses a 10-second fuse.
    Qualifying enemy vehicles survive the blast at 10% health or less with

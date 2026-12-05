@@ -45,6 +45,13 @@ foreach($f in 'INIZH.big','MapsZH.big','W3DZH.big','WindowZH.big','TerrainZH.big
 $GameDirectory|Set-Content -LiteralPath $remember -Encoding UTF8
 $profile=Join-Path $ProfileRoot 'UserData'
 New-Item -ItemType Directory -Force -Path $profile|Out-Null
+# Install the optional original cosmetic weapon in the W3D search directory.
+$bowSource=Join-Path $PSScriptRoot 'SLV_CROSSBOW.w3d'
+if(Test-Path -LiteralPath $bowSource){
+ $w3d=Join-Path $profile 'W3D'
+ New-Item -ItemType Directory -Force -Path $w3d|Out-Null
+ Copy-Item -LiteralPath $bowSource -Destination $w3d -Force
+}
 # Title art is installed only inside the isolated preview profile.
 $textureFolder=Join-Path $profile 'Textures'
 New-Item -ItemType Directory -Force $textureFolder|Out-Null

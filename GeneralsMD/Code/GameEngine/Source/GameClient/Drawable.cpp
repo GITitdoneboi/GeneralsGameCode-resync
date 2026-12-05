@@ -379,6 +379,7 @@ Drawable::Drawable( const ThingTemplate *thingTemplate, DrawableStatusBits statu
 	m_effectiveStealthOpacity = 1.0f;
 	m_terrainDecalType = TERRAIN_DECAL_NONE;
 	m_salvageRecruitDecal = FALSE;
+	 m_salvageToxinNextFrame = 0;
 
   m_fadeMode = FADING_NONE;
 	m_timeElapsedFade = 0;
@@ -2640,7 +2641,25 @@ void Drawable::draw()
     if(operationSalvageTranquilized(obj))
         replaceModelConditionFlags(MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING),FALSE);
 
-    // No custom recruitment ground decal. Preserve native upgrade decals.
+    // Native animated toxin puddle; cosmetic only, renewed while incapacitated.
+    if (salvageActive && operationSalvageTranquilized(obj) && TheParticleSystemManager)
+    {
+        const UnsignedInt now = TheGameLogic->getFrame();
+        if (m_salvageToxinNextFrame == 0 || now >= m_salvageToxinNextFrame)
+        {
+            const ParticleSystemTemplate *tmpl = TheParticleSystemManager->findTemplate("ToxinPuddle");
+            if (tmpl)
+                if (ParticleSystem *sys = TheParticleSystemManager->createParticleSystem(tmpl))
+                {
+                    Coord3D pos = *obj->getPosition();
+                    pos.z += 0.5f;
+                    sys->setPosition(&pos);
+                    sys->setSizeMultiplier(0.35f);
+                }
+            m_salvageToxinNextFrame = now + 50;
+        }
+    }
+    else m_salvageToxinNextFrame = 0;
     if(salvageActive && obj && obj->isKindOf(KINDOF_INFANTRY) && !shared)
         setIndicatorColor(operationSalvageTranquilized(obj) ? GameMakeColor(255,255,255,255) :
             (TheGlobalData->m_timeOfDay==TIME_OF_DAY_NIGHT ? obj->getNightIndicatorColor() : obj->getIndicatorColor()));

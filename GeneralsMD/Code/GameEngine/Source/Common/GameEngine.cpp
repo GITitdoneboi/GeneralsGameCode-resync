@@ -1316,12 +1316,19 @@ static bool resyncConnect(ResyncSocket &peer, bool host, unsigned short port,
                 int connected=connect(peer.value,reinterpret_cast<sockaddr*>(&address),sizeof(address));
                 if(connected)
                 {
-                    fd_set writable; FD_ZERO(&writable); FD_SET(peer.value,&writable);
-                    timeval wait={0,20000};
-                    int error=0, len=sizeof(error);
-                    if(privateRecoveryPumpWait)privateLanRecoveryNetworkPump();
-                    if(select(0,nullptr,&writable,nullptr,&wait)==1 &&
-                       getsockopt(peer.value,SOL_SOCKET,SO_ERROR,(char*)&error,&len)==0 && !error) connected=0;
+                    while (GetTickCount()-start < connectTimeout)
+                    {
+                        fd_set writable, failed; FD_ZERO(&writable); FD_ZERO(&failed);
+                        FD_SET(peer.value,&writable); FD_SET(peer.value,&failed);
+                        timeval wait={0,20000};
+                        if(privateRecoveryPumpWait)privateLanRecoveryNetworkPump();
+                        int ready=select(0,nullptr,&writable,&failed,&wait);
+                        if(ready<0)break;
+                        if(!ready)continue;
+                        int error=0,len=sizeof(error);
+                        if(getsockopt(peer.value,SOL_SOCKET,SO_ERROR,(char*)&error,&len)==0 && !error && FD_ISSET(peer.value,&writable))connected=0;
+                        break;
+                    }
                 }
                 nonblocking=0; ioctlsocket(peer.value,FIONBIO,&nonblocking);
                 if(!connected) break;
@@ -2460,10 +2467,10 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
     {
         if(peers[n].value==INVALID_SOCKET) continue;
         UnsignedInt request[8]={};
-        if(!auth[n].begin(peers[n].value,true,cfg.token) ||
-           !resyncWords(peers[n].value,request,8,false) ||
-           !auth[n].tag(peers[n].value,1,request,8,nullptr,0,false) ||
-           request[0]!=RECOVERY_MAGIC || request[1]!=RECOVERY_PROTOCOL || request[2]!=frame) return false;
+        if(!auth[n].begin(peers[n].value,true,cfg.token)){fprintf(log,"LIVE_AUTH_FAILED slot=%d error=%d\n",n,WSAGetLastError());fflush(log);return false;}
+        if(!resyncWords(peers[n].value,request,8,false)){fprintf(log,"LIVE_REQUEST_READ_FAILED slot=%d error=%d\n",n,WSAGetLastError());fflush(log);return false;}
+        if(!auth[n].tag(peers[n].value,1,request,8,nullptr,0,false)){fprintf(log,"LIVE_REQUEST_TAG_FAILED slot=%d\n",n);fflush(log);return false;}
+        if(request[0]!=RECOVERY_MAGIC || request[1]!=RECOVERY_PROTOCOL || request[2]!=frame){fprintf(log,"LIVE_REQUEST_PROTOCOL_FAILED slot=%d peer_frame=%u host_frame=%u\n",n,request[2],frame);fflush(log);return false;}
         fprintf(log,"LIVE_MISMATCH_CONFIRMED slot=%d peer_crc=%08X peer_rng=%08X\n",n,request[5],request[6]); fflush(log);
         if(!transferStateDiagnostic(peers[n].value,auth[n],states[n],false) ||
            !privateHistoryRecordWire(peers[n].value,auth[n],privateHistoryRow(history,n),false))return false;
@@ -3842,10 +3849,11 @@ static void privateSalvageRadarProof()
        !TheGameLogic->isInLanGame() || !operationSalvageOpeningEnabled())return;
     const unsigned frame=TheGameLogic->getFrame();
     if(frame!=50 && frame!=500 && frame!=750 && frame!=900 && frame!=910 && frame!=920 && frame!=930)return;
-    Object *station=nullptr;int guards=0;
+    Object *station=nullptr,*occupant=nullptr;int guards=0;
     for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
     {
         if(o->getName().compareNoCase("salvage_radar_station")==0)station=o;
+        if(o->getName().compareNoCase("salvage_radar_qa_occupant")==0)occupant=o;
         if(o->getName().startsWithNoCase("salvage_guard_radar_") &&
            !o->isEffectivelyDead() && !o->isDestroyed())++guards;
     }
@@ -3863,7 +3871,7 @@ static void privateSalvageRadarProof()
     };
     if(frame==50)
     {
-        if(!station || guards!=4 || !operationSalvageCaptureTarget(station) || !owner)
+        if(!station || guards!=4 || operationSalvageCaptureTarget(station) || !station->getContain() || !owner)
         {checkpointTrace("SALVAGE_RADAR_FAIL objective");return;}
         owner->addRadar(TRUE);
         const bool offline=allRadar(false);
@@ -3873,8 +3881,13 @@ static void privateSalvageRadarProof()
     else if(frame==500 || frame==910)
     {
         if(!station || !owner){checkpointTrace("SALVAGE_RADAR_FAIL missing");return;}
-        station->setTeam(owner->getDefaultTeam());
-        station->setCaptured(true);
+        if(!occupant){
+            occupant=TheThingFactory->newObject(TheThingFactory->findTemplate("AmericaInfantryRanger"),owner->getDefaultTeam());
+            if(!occupant){checkpointTrace("SALVAGE_RADAR_FAIL occupant");return;}
+            occupant->setName(AsciiString("salvage_radar_qa_occupant"));
+        }
+        occupant->setPosition(station->getPosition());
+        station->getContain()->addToContain(occupant);
         checkpointTrace(allRadar(true)?(frame==500?"SALVAGE_RADAR_CAPTURE_PASS":"SALVAGE_RADAR_RECAPTURE_PASS"):"SALVAGE_RADAR_FAIL shared");
     }
     else if(frame==750)
@@ -3882,8 +3895,8 @@ static void privateSalvageRadarProof()
     else if(frame==900)
     {
         if(!station){checkpointTrace("SALVAGE_RADAR_FAIL missing");return;}
-        station->setTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
-        checkpointTrace(allRadar(false) && operationSalvageCaptureTarget(station)?"SALVAGE_RADAR_LOST_PASS":"SALVAGE_RADAR_FAIL loss");
+        if(occupant && occupant->getContainedBy()==station)station->getContain()->removeFromContain(occupant);
+        checkpointTrace(allRadar(false) && !operationSalvageCaptureTarget(station)?"SALVAGE_RADAR_LOST_PASS":"SALVAGE_RADAR_FAIL loss");
     }
     else if(frame==920)
     {
@@ -3917,7 +3930,7 @@ static void privateSalvageInterruptProof()
             heroes[count++]=o;
             if(o->getName().startsWithNoCase("salvage_hero_lotus"))lotus=o;
         }
-        if(o->getName().compareNoCase("salvage_radar_station")==0)station=o;
+        if(!station && operationSalvageCaptureTarget(o))station=o;
         if(!enemy && o->isKindOf(KINDOF_INFANTRY) && !o->isKindOf(KINDOF_HERO) &&
            !o->isKindOf(KINDOF_IMMUNE_TO_CAPTURE) && o->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER && o->getControllingPlayer()!=ThePlayerList->getNeutralPlayer())enemy=o;
     }
@@ -4138,7 +4151,7 @@ static void privateSalvageGarrisonDefenseProof()
             target->attemptDamage(&damage);
             unsigned after=owner->getMoney()->countMoney();
             snprintf(line,sizeof(line),"SALVAGE_UNIT_BOUNTY_%s before=%u after=%u price=%u",
-              after==before+(price+1)/2?"PASS":"FAIL",before,after,price);checkpointTrace(line);
+              after==before+(price*33+99)/100?"PASS":"FAIL",before,after,price);checkpointTrace(line);
         }
     }
 }

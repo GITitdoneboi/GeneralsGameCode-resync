@@ -4089,6 +4089,17 @@ void Object::crc( Xfer *xfer )
 	// This is evil - we cast the const Matrix3D * to a Matrix3D * because the XferCRC class must use
 	// the same interface as the XferLoad class for save game restore.  This only works because
 	// XferCRC does not modify its data.
+	    if(trace && getTemplate()->getName().compareNoCase("AmericaVehicleHumvee")==0)
+    {
+        const Coord3D *pos=getPosition();
+        const Coord3D *vel=getPhysics()?getPhysics()->getVelocity():nullptr;
+        fprintf(trace," humvee_frame=%u owner=%d pos=%.9g,%.9g,%.9g angle=%.9g velocity=%.9g,%.9g,%.9g ai=%d contained=%d passengers=%d matrix_bytes=",
+            (unsigned)TheGameLogic->getFrame(),getControllingPlayer()?getControllingPlayer()->getPlayerIndex():-1,
+            pos->x,pos->y,pos->z,getOrientation(),vel?vel->x:0.0f,vel?vel->y:0.0f,vel?vel->z:0.0f,
+            getAI()?(int)getAI()->getCurrentStateID():-1,(int)isContained(),getContain()?(int)getContain()->getContainCount():0);
+        const unsigned char *bytes=reinterpret_cast<const unsigned char *>(getTransformMatrix());
+        for(size_t k=0;k<sizeof(Matrix3D);++k)fprintf(trace,"%02X",(unsigned)bytes[k]);
+    }
 	xfer->xferUser((Matrix3D *)getTransformMatrix(),	sizeof(Matrix3D)); field("matrix");
 #ifdef DEBUG_CRC
 	if (doLogging)

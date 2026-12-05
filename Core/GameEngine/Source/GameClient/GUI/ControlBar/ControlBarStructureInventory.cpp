@@ -183,7 +183,7 @@ void ControlBar::populateStructureInventory( Object *building )
 #if RTS_ZEROHOUR
         if (operationSalvagePassengerContainer(building,ThePlayerList->getLocalPlayer()))
         {
-            m_commandWindows[EVACUATE_ID]->winEnable(operationSalvageHasOwnPassenger(building,ThePlayerList->getLocalPlayer()));
+            m_commandWindows[EVACUATE_ID]->winEnable(operationSalvageHasExitablePassenger(building,ThePlayerList->getLocalPlayer()));
             m_commandWindows[STOP_ID]->winEnable(building->isLocallyCommandable());
         }
 #endif
@@ -222,7 +222,7 @@ void ControlBar::updateContextStructureInventory()
 	Player *localPlayer = ThePlayerList->getLocalPlayer();
 	if( source->isLocallyControlled() == FALSE &&
 #if RTS_ZEROHOUR
-            !operationSalvageHasOwnPassenger(source,localPlayer) &&
+            !operationSalvageHasExitablePassenger(source,localPlayer) &&
 #endif
 			localPlayer->getRelationship( source->getTeam() ) != NEUTRAL )
 	{
@@ -246,7 +246,7 @@ void ControlBar::updateContextStructureInventory()
 	#if RTS_ZEROHOUR
     if (operationSalvagePassengerContainer(source,localPlayer))
     {
-        m_commandWindows[EVACUATE_ID]->winEnable(operationSalvageHasOwnPassenger(source,localPlayer));
+        m_commandWindows[EVACUATE_ID]->winEnable(operationSalvageHasExitablePassenger(source,localPlayer));
         m_commandWindows[STOP_ID]->winEnable(source->isLocallyCommandable());
     }
 #endif

@@ -28,6 +28,8 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include <windows.h>
+#include <fstream>
+#include <vector>
 
 #include "Common/Debug.h"
 #include "Common/GlobalData.h"
@@ -362,6 +364,62 @@ void Win32Mouse::regainFocus()
 
 /**Preload all the cursors we may need during the game.  This must be done before the D3D device
 is created to avoid cursor corruption on buggy ATI Radeon cards. */
+#if RTS_ZEROHOUR
+// Recolour only the red entries of the locally installed animated cursor's
+// indexed palettes. Preserve its ANI timing, hotspots, frame pixels and masks.
+static HCURSOR loadSalvageTranqCursor(const char* filename)
+{
+    std::ifstream input(filename, std::ios::binary | std::ios::ate);
+    if (!input) return nullptr;
+    const auto size = input.tellg();
+    if (size < 12 || size > 1024 * 1024) return nullptr;
+    std::vector<unsigned char> bytes(static_cast<size_t>(size));
+    input.seekg(0);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()), size)) return nullptr;
+    auto u16 = [&](size_t p) -> unsigned { return unsigned(bytes[p]) | (unsigned(bytes[p+1]) << 8); };
+    auto u32 = [&](size_t p) -> unsigned { return u16(p) | (u16(p+2) << 16); };
+    if (memcmp(bytes.data(), "RIFF", 4) || memcmp(bytes.data()+8, "ACON", 4)) return nullptr;
+    bool changed = false;
+    for (size_t i=12; i+30 <= bytes.size(); ++i)
+    {
+        if (memcmp(bytes.data()+i, "icon", 4)) continue;
+        const size_t n = u32(i+4), p = i+8;
+        if (n < 22 || n > bytes.size()-p || u16(p+4) != 1) continue;
+        const size_t o = u32(p+18);
+        if (o > n || n-o < 40) continue;
+        const size_t q = p+o;
+        const unsigned bits = u16(q+14);
+        if (u32(q) != 40 || u32(q+16) != 0 || (bits != 4 && bits != 8)) continue;
+        unsigned colors = u32(q+32);
+        if (!colors) colors = 1u << bits;
+        if (colors > (1u << bits) || 40u+4u*colors > n-o) continue;
+        for (unsigned j=0; j<colors; ++j)
+        {
+            unsigned char* c = bytes.data()+q+40+4*j;
+            if (c[2] > c[1] && c[2] > c[0] && c[0] == c[1])
+            {
+                const unsigned char red = c[2];
+                c[2] = c[1]; c[1] = red; changed = true;
+            }
+        }
+        i = p+n-1;
+    }
+    if (!changed) return nullptr;
+    char dir[MAX_PATH], temp[MAX_PATH];
+    if (!GetTempPathA(MAX_PATH, dir) || !GetTempFileNameA(dir, "slv", 0, temp)) return nullptr;
+    HANDLE out = CreateFileA(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    HCURSOR cursor = nullptr;
+    if (out != INVALID_HANDLE_VALUE)
+    {
+        DWORD written = 0;
+        const bool ok = WriteFile(out, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size();
+        CloseHandle(out);
+        if (ok) cursor = LoadCursorFromFileA(temp);
+    }
+    DeleteFileA(temp);
+    return cursor;
+}
+#endif
 void Win32Mouse::initCursorResources()
 {
 	for (Int cursor=FIRST_CURSOR; cursor<NUM_MOUSE_CURSORS; cursor++)
@@ -391,13 +449,25 @@ void Win32Mouse::initCursorResources()
 
 					if (TheLocalFileSystem->doesFileExist(fname.str()))
 					{
-						cursorResources[cursor][direction]=LoadCursorFromFile(fname.str());
+						#if RTS_ZEROHOUR
+                        if (cursor == SALVAGE_TRANQ)
+                            cursorResources[cursor][direction] = loadSalvageTranqCursor(fname.str());
+#endif
+                        if (!cursorResources[cursor][direction])
+                            cursorResources[cursor][direction]=LoadCursorFromFile(fname.str());
 						loaded = TRUE;
 					}
 				}
 
 				if (!loaded)
-					cursorResources[cursor][direction]=LoadCursorFromFile(resourcePath);
+					{
+#if RTS_ZEROHOUR
+                    if (cursor == SALVAGE_TRANQ)
+                        cursorResources[cursor][direction] = loadSalvageTranqCursor(resourcePath);
+#endif
+                    if (!cursorResources[cursor][direction])
+                        cursorResources[cursor][direction]=LoadCursorFromFile(resourcePath);
+                }
 				DEBUG_ASSERTCRASH(cursorResources[cursor][direction], ("MissingCursor %s",resourcePath));
 			}
 		}
