@@ -776,7 +776,65 @@ static void salvageTravelTrace(const Object *unit,const char *action,const Coord
 
 // A patrol's route, direction and stall timer influence the simulation.
 // Carry all of them (and generated AI construction sites) in the authority snapshot.
-static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true)
+// All ammunition modes and burns are simulation state, transferred with LAN saves.
+extern Int operationSalvageSkillRole(const Player *);
+extern ScienceType operationSalvageSkillId(Int);
+static UnsignedInt salvageAmmoReady[3]={};
+static UnsignedInt salvageAmmoActive[3]={};
+struct SalvageBurn { ObjectID victim, source; UnsignedInt next; Int remaining; Real damage; };
+static std::vector<SalvageBurn> salvageBurns;
+Int operationSalvageAmmoSeconds(const Player *p,Int skill)
+{
+    const Int role=operationSalvageSkillRole(p);
+    if(role<0 || skill!=13+role || !p->hasScience(operationSalvageSkillId(skill)))return -1;
+    const UnsignedInt now=TheGameLogic->getFrame();
+    if(salvageAmmoActive[role]>now)return -2-Int((salvageAmmoActive[role]-now+LOGICFRAMES_PER_SECOND-1)/LOGICFRAMES_PER_SECOND);
+    return salvageAmmoReady[role]>now?Int((salvageAmmoReady[role]-now+LOGICFRAMES_PER_SECOND-1)/LOGICFRAMES_PER_SECOND):0;
+}
+bool operationSalvageAmmoActive(const Object *hero,Int skill)
+{
+    if(!hero || !hero->getName().startsWithNoCase("salvage_hero_"))return false;
+    return operationSalvageAmmoSeconds(hero->getControllingPlayer(),skill)<-1;
+}
+bool operationSalvageActivateAmmo(const Player *p,Int skill)
+{
+    if(operationSalvageAmmoSeconds(p,skill)!=0)return false;
+    const Int role=skill-13;
+    const UnsignedInt now=TheGameLogic->getFrame();
+    salvageAmmoActive[role]=now+10*LOGICFRAMES_PER_SECOND;
+    salvageAmmoReady[role]=now+120*LOGICFRAMES_PER_SECOND;
+    return true;
+}
+void operationSalvageBurn(Object *victim,const Object *source,Real damage)
+{
+    if(!victim || !source || victim->isEffectivelyDead() || damage<=0)return;
+    for(auto &b:salvageBurns)
+        if(b.victim==victim->getID()) {b.remaining=3;b.damage=damage;b.source=source->getID();return;}
+    salvageBurns.push_back({victim->getID(),source->getID(),TheGameLogic->getFrame()+LOGICFRAMES_PER_SECOND,3,damage});
+}
+static void operationSalvageBurnTick()
+{
+    const UnsignedInt now=TheGameLogic->getFrame();
+    for(size_t i=0;i<salvageBurns.size();)
+    {
+        auto &b=salvageBurns[i];
+        Object *victim=TheGameLogic->findObjectByID(b.victim);
+        if(!victim || victim->isEffectivelyDead() || b.remaining<=0)
+        {salvageBurns.erase(salvageBurns.begin()+i);continue;}
+        if(now>=b.next)
+        {
+            DamageInfo hit;
+            hit.in.m_sourceID=b.source;hit.in.m_damageType=DAMAGE_UNRESISTABLE;
+            hit.in.m_deathType=DEATH_BURNED;hit.in.m_damageFXOverride=DAMAGE_FLAME;hit.in.m_amount=b.damage;
+            if(Object *source=TheGameLogic->findObjectByID(b.source))
+                if(source->getControllingPlayer())hit.in.m_sourcePlayerMask=source->getControllingPlayer()->getPlayerMask();
+            victim->attemptDamage(&hit);
+            --b.remaining;b.next+=LOGICFRAMES_PER_SECOND;
+        }
+        ++i;
+    }
+}
+static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
     if(rebuildTimers)
@@ -893,6 +951,16 @@ static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool e
         }
     }
     else if(load)salvageTravelStates.clear();
+    if(ammoState)
+    {
+        for(Int i=0;i<3;++i){xfer->xferUnsignedInt(&salvageAmmoReady[i]);xfer->xferUnsignedInt(&salvageAmmoActive[i]);}
+        UnsignedInt n=(UnsignedInt)salvageBurns.size();xfer->xferUnsignedInt(&n);
+        if(n>100000)throw SC_INVALID_DATA;
+        if(load)salvageBurns.resize(n);
+        for(auto &b:salvageBurns)
+        {xfer->xferObjectID(&b.victim);xfer->xferObjectID(&b.source);xfer->xferUnsignedInt(&b.next);xfer->xferInt(&b.remaining);xfer->xferReal(&b.damage);}
+    }
+    else if(load){for(Int i=0;i<3;++i)salvageAmmoReady[i]=salvageAmmoActive[i]=0;salvageBurns.clear();}
 }
 static Real salvageRoadDistance(const Coord3D &a,const Coord3D &b)
 {
@@ -2368,6 +2436,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
         salvageExpansionSites.clear();salvageExpansionSearches.clear();salvageExpansionNextAttempt=0;
         salvageEconomyJob={};salvageEconomyReserve=0;
         salvageTravelStates.clear();
+        for(Int i=0;i<3;++i)salvageAmmoReady[i]=salvageAmmoActive[i]=0;
+        salvageBurns.clear();
 	}
 	// Campaign mission INI overrides are not part of the Salvage rules.
 	if (!salvageCampaign)
@@ -7256,6 +7326,7 @@ void GameLogic::update()
                     if(Weapon *weapon=hero->getWeaponInWeaponSlot((WeaponSlotType)slot))
                         weapon->updateSalvageSniperFrenzy(hero);
 	operationSalvageHackedDriverTick();
+    if(operationSalvageOpeningEnabled())operationSalvageBurnTick();
 	operationSalvageCaptureTick();
     operationSalvagePerfRecord(6,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageReinforcementTick();
@@ -8699,7 +8770,7 @@ void GameLogic::xfer( Xfer *xfer )
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
-    const XferVersion currentVersion = salvageCheckpoint ? 19 : checkpoint ? 12 : ordinaryVersion;
+    const XferVersion currentVersion = salvageCheckpoint ? 20 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -9126,7 +9197,7 @@ void GameLogic::xfer( Xfer *xfer )
         }
     }
     if(version>=13)
-        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19);
+        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19,version>=20);
     else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
         throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }

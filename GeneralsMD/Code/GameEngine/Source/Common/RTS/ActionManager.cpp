@@ -1018,7 +1018,10 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 		return false;
 	}
 
-	if( objectToCapture->isKindOf( KINDOF_IMMUNE_TO_CAPTURE ) )
+	extern bool operationSalvageAmmoActive(const Object *,Int);
+    const bool emp = isOwnerBlackLotus && operationSalvageAmmoActive(obj,14) &&
+        objectToCapture->isKindOf(KINDOF_VEHICLE) && !objectToCapture->isKindOf(KINDOF_AIRCRAFT);
+    if( objectToCapture->isKindOf( KINDOF_IMMUNE_TO_CAPTURE ) && !emp )
 	{
 		return false;
 	}
@@ -1053,10 +1056,11 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 		return FALSE;
 	}
 
-	// Manual tranquilizer uses the native target-command route, never auto attacks.
+	// Manual tranquilizer and EMP use the native target-command route, never auto attacks.
 	const bool tranquilize = commandSource != CMD_FROM_AI && isOwnerBlackLotus && operationSalvageParticipant(obj->getControllingPlayer()) &&
 		obj->getName().startsWithNoCase("salvage_hero_lotus") &&
-		objectToCapture->isKindOf(KINDOF_INFANTRY) && !objectToCapture->isKindOf(KINDOF_HERO) &&
+		((objectToCapture->isKindOf(KINDOF_INFANTRY) && !objectToCapture->isKindOf(KINDOF_HERO)) ||
+        emp) &&
 		!objectToCapture->isContained() && !objectToCapture->isDestroyed() &&
         !objectToCapture->isDisabled() && objectToCapture->getAI() && !obj->isDisabled() && !obj->isContained() &&
 		obj->getRelationship(objectToCapture) == ENEMIES;
@@ -1103,7 +1107,7 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 	// if it's garrisoned already, we cannot capture it.
 	// (unless it's just stealth-garrisoned.)
 	ContainModuleInterface *contain = objectToCapture->getContain();
-	if (contain != nullptr && contain->isGarrisonable())
+	if (!emp && contain != nullptr && contain->isGarrisonable())
 	{
 		Int containCount = contain->getContainCount();
 		Int stealthContainCount = contain->getStealthUnitsContained();

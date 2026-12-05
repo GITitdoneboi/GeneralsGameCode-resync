@@ -179,6 +179,7 @@ Relationship ControlBar::getCurrentlyViewedPlayerRelationship(const Team* team)
 extern Int operationSalvageSkillRole(const Player *);
 extern ScienceType operationSalvageSkillId(Int);
 extern Int operationSalvageSkillIndex(ScienceType);
+extern Int operationSalvageAmmoSeconds(const Player *,Int);
 extern bool operationSalvageSkillUnlocked(const Object *,Int);
 extern bool operationSalvageSnipeUnlocked(const Object *);
 #endif
@@ -238,16 +239,17 @@ void ControlBar::populatePurchaseScience( Player* player )
     if(salvageRole>=0)
     {
         const Int first=salvageRole==0?2:salvageRole==1?8:5;
-        const Int skills[]={0,salvageRole==1?9:1,salvageRole==1?1:first,salvageRole==1?8:first+1,first+2,salvageRole==2?12:11};
+        const Int skills[]={0,salvageRole==1?9:1,salvageRole==1?1:first,salvageRole==1?8:first+1,first+2,salvageRole==0?-1:salvageRole==2?12:11,13+salvageRole};
         GameWindow *slots[]={m_sciencePurchaseWindowsRank1[0],m_sciencePurchaseWindowsRank1[1],
-            m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0],m_sciencePurchaseWindowsRank3[2]};
+            m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0],m_sciencePurchaseWindowsRank3[2],m_sciencePurchaseWindowsRank3[3]};
         const char *labels[]={"Repair","Fire Rate","Bldg Charge","Veh Charge","Aircraft",
-            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy"};
-        for(Int i=0;i<(salvageRole==0?5:6);++i)
+            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy","Incendiary","EMP Bolts","Anti-Tank"};
+        for(Int i=0;i<7;++i)
         {
             GameWindow *win=slots[i];
             if(!win)continue;
             const Int skill=skills[i];
+            if(skill<0)continue;
             AsciiString buttonName;buttonName.format("SalvagePromotion%d",skill);
             const CommandButton *entry=findCommandButton(buttonName);
             if(!entry)
@@ -261,7 +263,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
                     "SSRepair","SSAutoLoader","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
-                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SAAmbulance","SSPlaneLaserMissiles","SSBLDisable","SSSniperAttack"
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SAAmbulance","SSPlaneLaserMissiles","SSBLDisable","SSSniperAttack","SSAutoLoader","SSBLDisable","SSTowMissiles"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
                 if(!icon && TheMappedImageCollection)
@@ -275,7 +277,7 @@ void ControlBar::populatePurchaseScience( Player* player )
             GadgetButtonSetText(win,label);
             win->winHide(FALSE);
             const ScienceType science=operationSalvageSkillId(skill);
-            win->winEnable(player->isCapableOfPurchasingScience(science));
+            win->winEnable(player->isCapableOfPurchasingScience(science) || (skill>=13 && operationSalvageAmmoSeconds(player,skill)==0));
             if(player->hasScience(science))win->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
             else win->winClearStatus(WIN_STATUS_ALWAYS_COLOR);
         }
@@ -579,8 +581,18 @@ void ControlBar::updateContextPurchaseScience()
             const CommandButton *entry=(const CommandButton *)GadgetButtonGetData(w);
             if(!entry || entry->getScienceVec().empty())return;
             ScienceType science=entry->getScienceVec()[0];
-            if(operationSalvageSkillIndex(science)<0)return;
-            w->winEnable(player->isCapableOfPurchasingScience(science));
+            const Int skill=operationSalvageSkillIndex(science);
+            if(skill<0)return;
+            const Int seconds=skill>=13?operationSalvageAmmoSeconds(player,skill):-1;
+            w->winEnable(player->isCapableOfPurchasingScience(science) || seconds==0);
+            if(skill>=13 && seconds!=-1)
+            {
+                UnicodeString label;
+                if(seconds<-1)label.format(L"Active %ds",-seconds-2);
+                else if(seconds>0)label.format(L"Wait %ds",seconds);
+                else label.set(L"Activate");
+                GadgetButtonSetText(w,label);
+            }
             if(player->hasScience(science))w->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
             else w->winClearStatus(WIN_STATUS_ALWAYS_COLOR);
         };

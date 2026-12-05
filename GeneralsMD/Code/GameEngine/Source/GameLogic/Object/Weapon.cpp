@@ -1360,6 +1360,8 @@ void WeaponTemplate::processHistoricDamage(const Object* source, const Coord3D* 
 #endif
 
 //-------------------------------------------------------------------------------------------------
+extern bool operationSalvageAmmoActive(const Object *,Int);
+extern void operationSalvageBurn(Object *,const Object *,Real);
 void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, const Coord3D *pos, const WeaponBonus& bonus, Bool isProjectileDetonation) const
 {
 	if (sourceID == 0)	// must have a source
@@ -1559,6 +1561,17 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, co
 			// that's handled internally by the attemptDamage() method.
 			damageInfo.in.m_amount = (curVictimDistSqr <= primaryRadiusSqr) ? primaryDamage : secondaryDamage;
 
+            const bool incendiary=source && curVictim && source->getName().startsWithNoCase("salvage_hero_burton") &&
+                operationSalvageAmmoActive(source,13) && getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
+                source->getRelationship(curVictim)==ENEMIES;
+            if(incendiary)damageInfo.in.m_amount*=1.5f;
+            if(source && curVictim && source->getName().startsWithNoCase("salvage_hero_kell") &&
+                damageType==DAMAGE_SNIPER && curVictim->isKindOf(KINDOF_VEHICLE) && !curVictim->isKindOf(KINDOF_AIRCRAFT) &&
+                source->getRelationship(curVictim)==ENEMIES && operationSalvageAmmoActive(source,15))
+            {
+                damageInfo.in.m_damageType=DAMAGE_UNRESISTABLE;
+                damageInfo.in.m_amount=curVictim->getBodyModule()->getMaxHealth()*0.25f;
+            }
 			if( killSelf )
 			{
 				//Deal enough damage to kill yourself. I thought about getting the current health and applying
@@ -1590,6 +1603,8 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, co
 			}
 
 			curVictim->attemptDamage(&damageInfo);
+            if(incendiary && damageInfo.out.m_actualDamageDealt>0)
+                operationSalvageBurn(curVictim,source,damageInfo.out.m_actualDamageDealt*0.1f);
 			//DEBUG_ASSERTLOG(damageInfo.out.m_noEffect, ("WeaponTemplate::dealDamageInternal: dealt to %s %08lx: attempted %f, actual %f (%f)",
 			//	curVictim->getTemplate()->getName().str(),curVictim,
 			//	damageInfo.in.m_amount, damageInfo.out.m_actualDamageDealt, damageInfo.out.m_actualDamageClipped));
@@ -2585,6 +2600,10 @@ Real Weapon::estimateWeaponDamage(const Object *sourceObj, const Object *victimO
 	WeaponBonus bonus;
 	computeBonus(sourceObj, 0, bonus);
 
+    if(sourceObj && victimObj && sourceObj->getName().startsWithNoCase("salvage_hero_kell") &&
+       getDamageType()==DAMAGE_SNIPER && victimObj->isKindOf(KINDOF_VEHICLE) && !victimObj->isKindOf(KINDOF_AIRCRAFT) &&
+       sourceObj->getRelationship(victimObj)==ENEMIES && operationSalvageAmmoActive(sourceObj,15))
+        return victimObj->getBodyModule()->getMaxHealth()*0.25f;
 	return m_template->estimateWeaponTemplateDamage(sourceObj, victimObj, victimPos, bonus);
 }
 
@@ -2908,6 +2927,8 @@ Bool Weapon::fireWeapon(const Object *source, Object *target, ObjectID* projecti
 {
     if(source && source->getName().startsWithNoCase("salvage_hero_kell") &&
        getDamageType()==DAMAGE_KILLPILOT && !operationSalvageSnipeUnlocked(source))return FALSE;
+    if(source && target && source->getName().startsWithNoCase("salvage_hero_kell") &&
+       getDamageType()==DAMAGE_SNIPER && target->isKindOf(KINDOF_VEHICLE) && !operationSalvageAmmoActive(source,15))return FALSE;
     if(source && target && source->getName().startsWithNoCase("salvage_hero_burton") &&
        target->isKindOf(KINDOF_AIRCRAFT) && target->isAirborneTarget() &&
        !operationSalvageSkillUnlocked(source,4))return FALSE;

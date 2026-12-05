@@ -3082,7 +3082,7 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 						break;
 					case GameMessage::MSG_HACK_HINT:
                         if(srcObj && obj && srcObj->getName().startsWithNoCase("salvage_hero_lotus") &&
-                           obj->isKindOf(KINDOF_INFANTRY) && TheActionManager->canCaptureBuilding(srcObj,obj,CMD_FROM_PLAYER))
+                           (obj->isKindOf(KINDOF_INFANTRY) || obj->isKindOf(KINDOF_VEHICLE)) && TheActionManager->canCaptureBuilding(srcObj,obj,CMD_FROM_PLAYER))
                             setMouseCursor(Mouse::SALVAGE_TRANQ);
                         else
                             setMouseCursor( Mouse::HACK );

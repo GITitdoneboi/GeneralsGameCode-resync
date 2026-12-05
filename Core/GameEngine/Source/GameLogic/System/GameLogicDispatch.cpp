@@ -2553,6 +2553,13 @@ bool GameLogic::onPurchaseScience(MAYBE_UNUSED GameMessage *msg)
 	if( science == SCIENCE_INVALID )
 		return false;
 
+#if !RTS_GENERALS
+    extern Int operationSalvageSkillIndex(ScienceType);
+    extern bool operationSalvageActivateAmmo(const Player *,Int);
+    const Int skill=operationSalvageSkillIndex(science);
+    if(skill>=13 && skill<=15 && msgPlayer->hasScience(science))
+        return operationSalvageActivateAmmo(msgPlayer,skill);
+#endif
 	msgPlayer->attemptToPurchaseScience(science);
 
 	return true;

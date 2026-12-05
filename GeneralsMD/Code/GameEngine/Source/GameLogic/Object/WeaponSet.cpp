@@ -689,6 +689,14 @@ CanAttackResult WeaponSet::getAbleToAttackSpecificObject( AbleToAttackType attac
 // Operation Salvage. Do not give the knife, charges or other infantry AA.
 extern bool operationSalvageSkillUnlocked(const Object *,Int);
 extern bool operationSalvageSnipeUnlocked(const Object *);
+extern bool operationSalvageAmmoActive(const Object *,Int);
+static bool salvageKellArmorRifle(const Object *source,const Object *victim,const Weapon *weapon)
+{
+    return source && victim && weapon && source->getName().startsWithNoCase("salvage_hero_kell") &&
+           operationSalvageAmmoActive(source,15) && weapon->getDamageType()==DAMAGE_SNIPER &&
+           victim->isKindOf(KINDOF_VEHICLE) && !victim->isKindOf(KINDOF_AIRCRAFT) &&
+           source->getRelationship(victim)==ENEMIES;
+}
 static bool salvageBurtonAirRifle(const Object *source,const Object *victim,const Weapon *weapon)
 {
     return source && victim && weapon && victim->isAirborneTarget() &&
@@ -761,11 +769,13 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
     // The cached mask is Xfer state shared by all players. Add the new bit
     // only for this query, so old weapon templates and serialized masks remain valid.
     const Int effectiveAntiMask=m_totalAntiMask |
+        (salvageKellArmorRifle(source,victim,burtonRifle)?WEAPON_ANTI_GROUND:0) |
         (burtonAircraft?WEAPON_ANTI_AIRBORNE_VEHICLE:0);
     if(burtonAircraft && ((isCurWeaponLocked() && m_curWeapon!=PRIMARY_WEAPON) ||
        (specificSlot!=(WeaponSlotType)-1 && specificSlot!=PRIMARY_WEAPON)))
         return ATTACKRESULT_INVALID_SHOT;
-	const Int autoSnipe=specificSlot==(WeaponSlotType)-1?salvageKellSnipeSlot(source,victim,commandSource):-1;
+	const bool kellArmor=salvageKellArmorRifle(source,victim,burtonRifle);
+    const Int autoSnipe=specificSlot==(WeaponSlotType)-1 && !kellArmor?salvageKellSnipeSlot(source,victim,commandSource):-1;
     const bool kell=source->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageParticipant(source->getControllingPlayer());
     Bool withinAttackRange = FALSE;
 	const Object *containedBy = source->getContainedBy();
@@ -773,7 +783,7 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 	Bool hasAWeapon				 = FALSE;
 	for (Int slot = 0; slot < WEAPONSLOT_COUNT - 1; ++slot)
 	{
-		Weapon *weaponToTestForRange = burtonAircraft?burtonRifle:m_weapons[autoSnipe>=0?autoSnipe:
+		Weapon *weaponToTestForRange = (burtonAircraft || kellArmor)?burtonRifle:m_weapons[autoSnipe>=0?autoSnipe:
             (kell && !isCurWeaponLocked() && victim && victim->isKindOf(KINDOF_INFANTRY)?PRIMARY_WEAPON:m_curWeapon)];
 		if ( weaponToTestForRange )
 		{
@@ -834,7 +844,8 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 			return ATTACKRESULT_INVALID_SHOT;
 
 		Int first, last;
-        if(autoSnipe>=0){first=last=autoSnipe;}
+        if(kellArmor && specificSlot==(WeaponSlotType)-1 && !isCurWeaponLocked()){first=last=PRIMARY_WEAPON;}
+        else if(autoSnipe>=0){first=last=autoSnipe;}
 		else if( isCurWeaponLocked() )
 		{
 			first = m_curWeapon;
@@ -937,7 +948,9 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
 		then choose the gun and go back to wanting to choose the missile, etc
 	*/
 
-	const Int autoSnipe=salvageKellSnipeSlot(obj,victim,cmdSource);
+	if(salvageKellArmorRifle(obj,victim,m_weapons[PRIMARY_WEAPON]) && !isCurWeaponLocked())
+    {m_curWeapon=PRIMARY_WEAPON;return TRUE;}
+    const Int autoSnipe=salvageKellSnipeSlot(obj,victim,cmdSource);
     if(autoSnipe>=0)
     {
         m_curWeapon=(WeaponSlotType)autoSnipe;
@@ -1003,7 +1016,7 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
 
 		// weapon not allowed to target this kind of thing.
 		if (!(weapon->getAntiMask() & getVictimAntiMask(victim)) &&
-            !salvageBurtonAirRifle(obj,victim,weapon))
+            !salvageBurtonAirRifle(obj,victim,weapon) && !salvageKellArmorRifle(obj,victim,weapon))
 			continue;
 
 		if (!weapon->isWithinTargetPitch(obj, victim))

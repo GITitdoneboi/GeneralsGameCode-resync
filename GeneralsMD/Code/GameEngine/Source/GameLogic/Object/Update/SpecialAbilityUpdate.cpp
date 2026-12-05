@@ -184,6 +184,8 @@ Options:
 -------------------------------------------------------------------------------------------------*/
 // Manual infantry incapacitation reuses the native serialized capture target
 // and readiness timer, but never transfers ownership or starts hacking FX.
+extern bool operationSalvageAmmoActive(const Object *,Int);
+extern bool operationSalvageEjectHackedDriver(Object *,Object *);
 static bool salvageInfantryTranquilizer(const Object *lotus,
     const SpecialAbilityUpdateModuleData *data, const Object *target)
 {
@@ -191,12 +193,14 @@ static bool salvageInfantryTranquilizer(const Object *lotus,
         operationSalvageParticipant(lotus->getControllingPlayer()) &&
         lotus->getName().startsWithNoCase("salvage_hero_lotus") &&
         data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING &&
-        target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO);
+        ((target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO)) ||
+        (target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT)));
 }
 static bool salvageTranquilizerValid(const Object *lotus,const Object *target)
 {
     return target && !target->isEffectivelyDead() && !target->isDestroyed() &&
         !target->isContained() && !target->isDisabled() && target->getAI() &&
+        (!target->isKindOf(KINDOF_VEHICLE) || operationSalvageAmmoActive(lotus,14)) &&
         lotus->getRelationship(target)==ENEMIES;
 }
 
@@ -1424,6 +1428,13 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
                   }
               }
           }
+      }
+      if(tranqTarget->isKindOf(KINDOF_VEHICLE))
+      {
+          operationSalvageEjectHackedDriver(object,tranqTarget);
+          tranqTarget->setDisabledUntil(DISABLED_EMP,TheGameLogic->getFrame()+20*LOGICFRAMES_PER_SECOND);
+          power->setReadyFrame(TheGameLogic->getFrame()+LOGICFRAMES_PER_SECOND);
+          return;
       }
       // Successful nonlethal takedowns award the normal target-based XP and rank points.
       // Award before neutralizing the target; no kill credit or cash bounty.
