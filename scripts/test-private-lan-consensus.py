@@ -33,7 +33,7 @@ program=r"""
 #include <cstdlib>
 #include <cstring>
 using UnsignedInt=std::uint32_t;
-static constexpr int MAX_SLOTS=8,RECOVERY_MAGIC=42,RECOVERY_PROTOCOL=8;
+static constexpr int MAX_SLOTS=8,RECOVERY_MAGIC=42,RECOVERY_PROTOCOL=9;
 enum PrivateRecoveryChoice { PRIVATE_RETRY, PRIVATE_KICK, PRIVATE_ABORT, PRIVATE_ROLLBACK };
 struct PrivateLanRecoveryConfig {
     int humanCount=0,coordinatorSlot=0,localSlot=0;

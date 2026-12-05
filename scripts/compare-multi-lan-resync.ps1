@@ -15,6 +15,7 @@ param(
   [switch]$RetryRestore,
   [ValidateRange(-1,7)][int]$FallbackRestoreSlot=-1,
   [switch]$RejectAllFallbacks,
+  [ValidatePattern('^(all|[0-7])$')][string]$NormalizeRestore,
   [switch]$ResaveLoadedSnapshot,
   [string]$LoadOnlySnapshot,
   [ValidatePattern('^[0-9A-Fa-f]{8}$')][string]$ExpectedLoadCRC,
@@ -54,6 +55,8 @@ param(
   [switch]$NoLegacyDependencies
 )
 $ErrorActionPreference='Stop'
+if($NormalizeRestore -and (!$LateToken -or $LoadOnlySnapshot -or $FallbackRestoreSlot -ge 0 -or $RetryRestore -or $RepeatDecision -or $WrongToken -or $TieFault)){throw 'Normalized restore requires ordinary authenticated recovery.'}
+if($NormalizeRestore -and $NormalizeRestore -ne 'all' -and ($Players|Where-Object {$_ -le [int]$NormalizeRestore})){throw 'Normalized restore slot out of range.'}
 if($FreshResumeCheckpoint){
   if(!$LateToken -or !$Graphical -or $LoadOnlySnapshot -or $DiagnosticsExportFrame -or $WrongToken -or $ReconnectStallSeconds){throw 'Fresh resume requires normal authenticated graphical fixture'}
   $FreshResumeCheckpoint=(Resolve-Path -LiteralPath $FreshResumeCheckpoint).Path
@@ -187,7 +190,7 @@ if($NoLegacyDependencies){
   if($Graphical -eq $guard){throw 'Incorrect graphics dependency for selected test mode.'}
 }
 $argsList=if($Graphical){'-win -novideo -noshellmap -useCwd'}else{'-headless -useCwd'}
-$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_RETRY_RESTORE','GENERALS_RESYNC_TEST_FALLBACK_SLOT','GENERALS_RESYNC_TEST_FALLBACK_ALL','GENERALS_RESYNC_TEST_LOAD_RESAVE','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
+$envVars=@('GENERALS_RESYNC_TEST_FRAME','GENERALS_RESYNC_TEST_MAP','GENERALS_RESYNC_TEST_FOLLOW','GENERALS_RESYNC_TEST_LAN','GENERALS_RESYNC_TEST_AUTO','GENERALS_RESYNC_TEST_FAULT_PLAYER','GENERALS_RESYNC_TEST_GRAPHICAL','GENERALS_RESYNC_TEST_TINT_RESTORE','GENERALS_RESYNC_TEST_EXPORT_FRAME','GENERALS_RESYNC_TEST_RESUME_FILE','GENERALS_RESYNC_TEST_PLAYERS','GENERALS_RESYNC_TEST_SLOT','GENERALS_RESYNC_TEST_FAULT_SLOT','GENERALS_RESYNC_TEST_ALLOW_HOST_FAULT','GENERALS_RESYNC_TEST_FAULT_MASK','GENERALS_RESYNC_TEST_HOST_EXIT_FRAME','GENERALS_RESYNC_TEST_PEER_ROLE','GENERALS_RESYNC_TEST_PEER_PORT','GENERALS_RESYNC_TEST_PEER_TOKEN','GENERALS_RESYNC_TEST_USERDATA','GENERALS_RESYNC_PRIVATE_TOKEN','GENERALS_RESYNC_PRIVATE_PORT','GENERALS_RESYNC_TEST_KEYFAULT','GENERALS_RESYNC_TEST_LATE_TOKEN','GENERALS_RESYNC_TEST_PRODUCTION_XFER','GENERALS_RESYNC_TEST_SPLIT_CRC','GENERALS_RESYNC_TEST_REPEAT','GENERALS_RESYNC_TEST_KICK_DECISION','GENERALS_RESYNC_TEST_POST_KICK_FAULT','GENERALS_RESYNC_TEST_SECOND_FAULT_SLOT','GENERALS_RESYNC_TEST_AI_PLAYERS','GENERALS_RESYNC_TEST_LOAD_ONLY','GENERALS_RESYNC_TEST_NORMALIZE_RESTORE','GENERALS_RESYNC_TEST_RETRY_RESTORE','GENERALS_RESYNC_TEST_FALLBACK_SLOT','GENERALS_RESYNC_TEST_FALLBACK_ALL','GENERALS_RESYNC_TEST_LOAD_RESAVE','GENERALS_RESYNC_TEST_SEED','GENERALS_RESYNC_TEST_FACTIONS','GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS','GENERALS_RESYNC_TEST_OBJECT_ID_GAP','GENERALS_RESYNC_TEST_FINISH_SIGNAL','GENERALS_RESYNC_TEST_TIE_DONOR','GENERALS_RESYNC_TEST_CHECKPOINT_CAPTURE_FRAME','GENERALS_RESYNC_TEST_JOURNAL','GENERALS_RESYNC_TEST_REPLAY_PROBE','GENERALS_RESYNC_TEST_LIVE_ROLLBACK','GENERALS_RESYNC_TEST_PERIODIC','GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_SLOT','GENERALS_RESYNC_TEST_CORRUPT_JOURNAL_INDEX','GENERALS_RESYNC_TEST_HISTORY_BAD_SLOT')
 $saved=@{};foreach($v in $envVars){$saved[$v]=[Environment]::GetEnvironmentVariable($v,'Process')}
 try{
   foreach($n in $Players){
@@ -204,6 +207,7 @@ try{
     $env:GENERALS_RESYNC_TEST_FALLBACK_SLOT=if($FallbackRestoreSlot -ge 0){[string]$FallbackRestoreSlot}else{$null}
     $env:GENERALS_RESYNC_TEST_FALLBACK_ALL=if($RejectAllFallbacks){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_RETRY_RESTORE=if($RetryRestore){'1'}else{$null}
+    $env:GENERALS_RESYNC_TEST_NORMALIZE_RESTORE=if($NormalizeRestore){$NormalizeRestore}else{$null}
     $env:GENERALS_RESYNC_TEST_LOAD_RESAVE=if($ResaveLoadedSnapshot){'1'}else{$null}
     $env:GENERALS_RESYNC_TEST_LOAD_ONLY=if($LoadOnlySnapshot){(Resolve-Path -LiteralPath $LoadOnlySnapshot).Path}else{$null}
     $run=Join-Path $root ('build\multi-resync-tests\'+(Get-Date -Format 'yyyyMMdd-HHmmss')+"-$n-"+[Guid]::NewGuid().ToString('N').Substring(0,8))
@@ -646,6 +650,28 @@ public static class PrivateReconnectStallTest {
           continue
         }
         if($logs[0] -notmatch 'PRIVATE_LAN_DECISION action=0 target=-1'){throw 'Tie did not commit manual retry'}
+      }
+      if($NormalizeRestore -and $NormalizeRestore -ne 'all'){
+          foreach($l in $logs){
+              if($l -notmatch "PRIVATE_LAN_CANDIDATE_DECISION round=$($n-1) donor=\d+ action=0" -or
+                 $l -notmatch 'PRIVATE_LAN_RECOVERY_FAILED' -or
+                 $l -match 'PRIVATE_LAN_NORMALIZED_CONSENSUS|LIVE_HOST_RESUME|LIVE_CLIENT_RESUME|PRIVATE_LAN_ALL_READY|PRIVATE_LAN_RECOVERY_PASS'){
+                  throw "Disagreeing restored states did not fail closed: $run"
+              }
+          }
+          if($logs[[int]$NormalizeRestore] -notmatch 'PRIVATE_LAN_RESTORE_NORMALIZED'){throw 'No actual divergent restored state observed'}
+          Write-Host "NORMALIZED_RESTORE_DISAGREEMENT_REJECTED players=$n modified_slot=$NormalizeRestore"
+          continue
+      }
+      if($NormalizeRestore -eq 'all'){
+          $adopted=$null
+          foreach($l in $logs){
+              if($l -notmatch 'PRIVATE_LAN_NORMALIZED_CONSENSUS donor=\d+ original=([0-9A-F]{8}) adopted=([0-9A-F]{8}) rng=([0-9A-F]{8}) counter=(\d+)'){throw "Missing normalized consensus: $run"}
+              if($Matches[1] -eq $Matches[2]){throw 'Fixture did not really change the restored CRC'}
+              $tuple="$($Matches[2])/$($Matches[3])/$($Matches[4])"
+              if($null -eq $adopted){$adopted=$tuple}elseif($adopted -ne $tuple){throw 'Adopted states differed'}
+          }
+          Write-Host "NORMALIZED_RESTORE_CONSENSUS players=$n adopted=$adopted"
       }
       if($FallbackRestoreSlot -ge 0){
           $expectedDonor=if($HostFault){2}else{1}

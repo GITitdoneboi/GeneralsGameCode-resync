@@ -1124,7 +1124,7 @@ static bool privateRecoveryPumpWait=false;
 static int privateLastKickedSlot=-1;
 static UnsignedInt privateLastKickFrame=0;
 const UnsignedInt RECOVERY_MAGIC = 0x5253594e; // RSYN
-const UnsignedInt RECOVERY_PROTOCOL = 8;
+const UnsignedInt RECOVERY_PROTOCOL = 9;
 const UnsignedInt RECOVERY_LIMIT = 64u * 1024u * 1024u;
 struct ResyncSocket
 {
@@ -2078,13 +2078,13 @@ static bool privateBackupMaskWire(SOCKET sock,ResyncAuth &auth,UnsignedInt frame
     available=words[4];return true;
 }
 static UnsignedInt privateCandidateDomain(int round){return 32u+4u*(UnsignedInt)round;}
-enum PrivateRestoreVerdict : UnsignedInt { PRIVATE_RESTORE_REJECTED=0,PRIVATE_RESTORE_VERIFIED=1,PRIVATE_RESTORE_FATAL=2 };
+enum PrivateRestoreVerdict : UnsignedInt { PRIVATE_RESTORE_REJECTED=0,PRIVATE_RESTORE_VERIFIED=1,PRIVATE_RESTORE_FATAL=2,PRIVATE_RESTORE_NORMALIZED=3 };
 struct PrivateRestoreState
 {
     PrivateRestoreVerdict verdict=PRIVATE_RESTORE_FATAL;
     UnsignedInt frame=0,crc=0,rng=0,counter=0;
 };
-enum PrivateCandidateDecision : UnsignedInt { PRIVATE_CANDIDATE_ABORT=0,PRIVATE_CANDIDATE_COMMIT=1,PRIVATE_CANDIDATE_NEXT=2 };
+enum PrivateCandidateDecision : UnsignedInt { PRIVATE_CANDIDATE_ABORT=0,PRIVATE_CANDIDATE_COMMIT=1,PRIVATE_CANDIDATE_NEXT=2,PRIVATE_CANDIDATE_COMMIT_NORMALIZED=3 };
 
 static bool privateTestRejectCandidate(FILE *log,int round,int slot)
 {
@@ -2118,9 +2118,29 @@ static PrivateRestoreState privateRestoreCandidate(FILE *log,const PrivateLanRec
     recoveryProgress(RecoveryStage::Restore);
     if(round==0)privateRestoreTestDelay(log,cfg.host?"GENERALS_RESYNC_TEST_HOST_RESTORE_DELAY_MS":
         "GENERALS_RESYNC_TEST_GUEST_RESTORE_DELAY_MS",cfg.host?"HOST":"GUEST");
+    PrivateRestoreState firstNormalized;
+    bool firstNormalizeEligible=false;
     for(int attempt=0;attempt<2;++attempt){
         SaveCode loaded;
         {Scope scope;loaded=TheGameState->loadGame(info);}
+        // Test-only fixture: reproduce a real, identical post-load object CRC
+        // change, without altering the donor snapshot or random seed.
+        char normalizeTest[16]={};
+        if(loaded==SC_OK && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_AUTO",nullptr,0) &&
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) &&
+           GetEnvironmentVariableA("GENERALS_RESYNC_TEST_NORMALIZE_RESTORE",normalizeTest,sizeof(normalizeTest)) &&
+           (!strcmp(normalizeTest,"all") || (strlen(normalizeTest)==1 && normalizeTest[0]=='0'+cfg.localSlot)))
+        {
+            bool changed=false;
+            for(Object *o=TheGameLogic->getFirstObject();o && !changed;o=o->getNextObject())
+                for(Int i=0;i<WEAPONSLOT_COUNT && !changed;++i)
+                    if(Weapon *weapon=o->getWeaponInWeaponSlot((WeaponSlotType)i))
+                    {
+                        weapon->setMaxShotCount(weapon->getMaxShotCount()==1?2:1);
+                        changed=true;
+                        fprintf(log,"TEST_RESTORE_NORMALIZED_OBJECT id=%u slot=%d attempt=%d\n",(unsigned)o->getID(),cfg.localSlot,attempt+1);
+                    }
+        }
         const bool sameNetwork=TheNetwork==originalNetwork && originalNetwork!=nullptr;
         const bool sameRoster=loaded==SC_OK && sameNetwork && privateCheckRoster(roster);
         result.frame=loaded==SC_OK?TheGameLogic->getFrame():0;
@@ -2129,8 +2149,24 @@ static PrivateRestoreState privateRestoreCandidate(FILE *log,const PrivateLanRec
         result.counter=loaded==SC_OK?(UnsignedInt)TheGameLogic->getObjectIDCounter():0;
         if(!cfg.host && sameNetwork)fprintf(log,"LIVE_NETWORK_PRESERVED local_slot=%u\n",TheNetwork->getLocalPlayerID());
         const bool safe=loaded==SC_OK && sameNetwork && sameRoster && result.frame==frame;
-        const bool verified=safe && result.crc==vote[0] && result.rng==vote[1] && result.counter==vote[2] &&
-            !privateTestRejectCandidate(log,round,cfg.localSlot) && !privateTestRejectFirstRestore(log,attempt);
+        const bool unchangedIdentity=safe && result.rng==vote[1] && result.counter==vote[2];
+        const bool testRejected=unchangedIdentity && result.crc==vote[0] &&
+            (privateTestRejectCandidate(log,round,cfg.localSlot) || privateTestRejectFirstRestore(log,attempt));
+        const bool verified=unchangedIdentity && result.crc==vote[0] && !testRejected;
+        // A successful restore can canonicalize saved fields. Accept this only
+        // if two independent loads produce the same new state, retaining the
+        // donor's frame, random stream, object-ID counter and live roster.
+        const bool normalizeEligible=unchangedIdentity && result.crc!=vote[0];
+        if(attempt==0 && normalizeEligible){firstNormalized=result;firstNormalizeEligible=true;}
+        if(attempt==1 && normalizeEligible && firstNormalizeEligible &&
+           firstNormalized.crc==result.crc && firstNormalized.rng==result.rng &&
+           firstNormalized.counter==result.counter)
+        {
+            result.verdict=PRIVATE_RESTORE_NORMALIZED;
+            fprintf(log,"PRIVATE_LAN_RESTORE_NORMALIZED round=%d slot=%d original=%08X restored=%08X rng=%08X counter=%u\n",
+                    round,cfg.localSlot,vote[0],result.crc,result.rng,result.counter);
+            fflush(log);return result;
+        }
         if(verified){
             result.verdict=PRIVATE_RESTORE_VERIFIED;
             if(cfg.host){
@@ -2166,9 +2202,11 @@ static bool privateCandidateReportWire(SOCKET sock,ResyncAuth &auth,UnsignedInt 
     if(!resyncWords(sock,words,11,sending) || !auth.tag(sock,privateCandidateDomain(round)+2,words,11,nullptr,0,sending) ||
        words[0]!=RECOVERY_MAGIC || words[1]!=RECOVERY_PROTOCOL || words[2]!=frame ||
        words[3]!=(UnsignedInt)round || words[4]!=(UnsignedInt)donor || words[5]!=(UnsignedInt)slot ||
-       words[6]>PRIVATE_RESTORE_FATAL)return false;
+       words[6]>PRIVATE_RESTORE_NORMALIZED)return false;
     if(words[6]==PRIVATE_RESTORE_VERIFIED &&
        (words[7]!=frame || words[8]!=vote[0] || words[9]!=vote[1] || words[10]!=vote[2]))return false;
+    if(words[6]==PRIVATE_RESTORE_NORMALIZED &&
+       (words[7]!=frame || words[8]==vote[0] || words[9]!=vote[1] || words[10]!=vote[2]))return false;
     if(words[6]==PRIVATE_RESTORE_REJECTED && words[7]!=frame)return false;
     state.verdict=(PrivateRestoreVerdict)words[6];state.frame=words[7];state.crc=words[8];state.rng=words[9];state.counter=words[10];
     return true;
@@ -2180,7 +2218,7 @@ static bool privateCandidateDecisionWire(SOCKET sock,ResyncAuth &auth,UnsignedIn
     if(!resyncWords(sock,words,7,sending) || !auth.tag(sock,privateCandidateDomain(round)+3,words,7,nullptr,0,sending) ||
        words[0]!=RECOVERY_MAGIC || words[1]!=RECOVERY_PROTOCOL || words[2]!=frame ||
        words[3]!=(UnsignedInt)round || words[4]!=(UnsignedInt)donor || words[5]!=available ||
-       words[6]>PRIVATE_CANDIDATE_NEXT)return false;
+       words[6]>PRIVATE_CANDIDATE_COMMIT_NORMALIZED)return false;
     decision=(PrivateCandidateDecision)words[6];return true;
 }
 static void privateCandidateAnnouncement(FILE *log,const UnsignedInt *table,int round,int donor,int primary)
@@ -2613,6 +2651,7 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
         }
         PrivateRestoreState local=privateRestoreCandidate(log,cfg,path,frame,roster,vote,round,&states[donor]);
         bool allVerified=local.verdict==PRIVATE_RESTORE_VERIFIED;
+        bool allNormalized=local.verdict==PRIVATE_RESTORE_NORMALIZED;
         bool fatal=local.verdict==PRIVATE_RESTORE_FATAL;
         fprintf(log,"PRIVATE_LAN_CANDIDATE_REPORT round=%d slot=%d verdict=%u crc=%08X rng=%08X counter=%u\n",
             round,cfg.localSlot,(unsigned)local.verdict,local.crc,local.rng,local.counter);fflush(log);
@@ -2620,18 +2659,27 @@ static bool privateHostRecovery(FILE *log, const PrivateLanRecoveryConfig &cfg,
             PrivateRestoreState remote;
             if(!privateCandidateReportWire(peers[n].value,auth[n],frame,round,donor,n,vote,remote,false))return false;
             allVerified=allVerified && remote.verdict==PRIVATE_RESTORE_VERIFIED;
+            allNormalized=allNormalized && remote.verdict==PRIVATE_RESTORE_NORMALIZED &&
+                remote.frame==local.frame && remote.crc==local.crc && remote.rng==local.rng && remote.counter==local.counter;
             fatal=fatal || remote.verdict==PRIVATE_RESTORE_FATAL;
             fprintf(log,"PRIVATE_LAN_CANDIDATE_REPORT round=%d slot=%d verdict=%u crc=%08X rng=%08X counter=%u\n",
                 round,n,(unsigned)remote.verdict,remote.crc,remote.rng,remote.counter);fflush(log);
         }
         PrivateCandidateDecision decision=allVerified?PRIVATE_CANDIDATE_COMMIT:
+            allNormalized?PRIVATE_CANDIDATE_COMMIT_NORMALIZED:
             (!fatal && round+1<count?PRIVATE_CANDIDATE_NEXT:PRIVATE_CANDIDATE_ABORT);
         fprintf(log,"PRIVATE_LAN_CANDIDATE_DECISION round=%d donor=%d action=%u\n",round,donor,(unsigned)decision);fflush(log);
         for(int n=0;n<MAX_SLOTS;++n)if(peers[n].value!=INVALID_SOCKET)
             if(!privateCandidateDecisionWire(peers[n].value,auth[n],frame,round,donor,available,decision,true))return false;
         if(decision==PRIVATE_CANDIDATE_ABORT)return false;
         if(decision==PRIVATE_CANDIDATE_NEXT)continue;
-        finalDonor=donor;crc=vote[0];rng=vote[1];
+        finalDonor=donor;crc=local.crc;rng=local.rng;
+        if(decision==PRIVATE_CANDIDATE_COMMIT_NORMALIZED){
+            fprintf(log,"PRIVATE_LAN_NORMALIZED_CONSENSUS donor=%d original=%08X adopted=%08X rng=%08X counter=%u peers=%d\n",
+                donor,vote[0],crc,rng,local.counter,accepted+1);fflush(log);
+            if(!TheGlobalData->m_headless && TheInGameUI)
+                TheInGameUI->message(UnicodeString(L"All players agree on the restored game. Completing final verification."));
+        }
         fprintf(log,"PRIVATE_LAN_CANDIDATE_COMMITTED round=%d donor=%d crc=%08X rng=%08X\n",round,donor,crc,rng);fflush(log);
         break;
     }
@@ -2881,7 +2929,13 @@ static bool checkpointPeerRecovery(FILE *log, const char *role, UnsignedInt fram
                 if(local.verdict==PRIVATE_RESTORE_FATAL || round+1>=count)return false;
                 continue;
             }
-            if(local.verdict!=PRIVATE_RESTORE_VERIFIED)return false;
+            if(decision==PRIVATE_CANDIDATE_COMMIT_NORMALIZED){
+                if(local.verdict!=PRIVATE_RESTORE_NORMALIZED)return false;
+                fprintf(log,"PRIVATE_LAN_NORMALIZED_CONSENSUS donor=%d original=%08X adopted=%08X rng=%08X counter=%u\n",
+                    donor,vote[0],local.crc,local.rng,local.counter);fflush(log);
+                if(!TheGlobalData->m_headless && TheInGameUI)
+                    TheInGameUI->message(UnicodeString(L"All players agree on the restored game. Completing final verification."));
+            }else if(local.verdict!=PRIVATE_RESTORE_VERIFIED)return false;
             committed=true;restoredCRC=local.crc;restoredRNG=local.rng;
             fprintf(log,"PRIVATE_LAN_CANDIDATE_COMMITTED round=%d donor=%d crc=%08X rng=%08X\n",round,donor,restoredCRC,restoredRNG);fflush(log);
             break;
