@@ -58,6 +58,7 @@
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GadgetPushButton.h"
+#include "GameClient/Image.h"
 
 
 // PRIVATE DATA ///////////////////////////////////////////////////////////////////////////////////
@@ -294,7 +295,37 @@ void ControlBar::populateCommand( Object *obj )
 		doTransportInventoryUI( obj, commandSet );
 
 	Int crewExitSlot = -1;
+    Int kellAmmoSlot = -1;
+    const CommandButton *kellAmmoButton = nullptr;
 #if RTS_ZEROHOUR
+    if (obj->getName().startsWithNoCase("salvage_hero_kell") &&
+        operationSalvageParticipant(player) && player == ThePlayerList->getLocalPlayer())
+    {
+        for (Int n=0;n<MAX_COMMANDS_PER_SET;++n)
+            if (!commandSet->getCommandButton(n) && m_commandWindows[n])
+            {
+                kellAmmoSlot=n;
+                break;
+            }
+        if (kellAmmoSlot>=0)
+        {
+            extern ScienceType operationSalvageSkillId(Int);
+            kellAmmoButton=findCommandButton("SalvageQuickAntiTank");
+            if (!kellAmmoButton)
+            {
+                CommandButton *button=newInstance(CommandButton);
+                button->setName("SalvageQuickAntiTank");
+                // Reuse the existing synchronized ammunition activation message.
+                button->m_command=GUI_COMMAND_PURCHASE_SCIENCE;
+                button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
+                button->m_science.push_back(operationSalvageSkillId(15));
+                if (TheMappedImageCollection)
+                    button->setButtonImage(TheMappedImageCollection->findImageByName("SSTowMissiles"));
+                button->friend_addToList(&m_commandButtons);
+                kellAmmoButton=button;
+            }
+        }
+    }
 	if (obj->isKindOf(KINDOF_VEHICLE) && obj->getContain() &&
 		obj->getContain()->getContainCount() > 0 && operationSalvageParticipant(obj->getControllingPlayer()))
 	{
@@ -316,6 +347,11 @@ void ControlBar::populateCommand( Object *obj )
 		// get command button
 		commandButton = commandSet->getCommandButton(i);
 		if (i == crewExitSlot && !commandButton) commandButton = findCommandButton("Command_Evacuate");
+        if (i == kellAmmoSlot && !commandButton) commandButton=kellAmmoButton;
+        // Clear the previous quick-action cooldown when a slot is reused.
+        const CommandButton *previous=(const CommandButton *)GadgetButtonGetData(m_commandWindows[i]);
+        if (previous && previous->getName().compareNoCase("SalvageQuickAntiTank")==0)
+            GadgetButtonSetText(m_commandWindows[i],L"");
 
 		// if button is not present, just hide the window
 		if( commandButton == nullptr )
@@ -1048,6 +1084,24 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
     extern bool operationSalvageSkillUnlocked(const Object *,Int);
     extern bool operationSalvageSnipeUnlocked(const Object *);
     const Player *localPlayer=ThePlayerList->getLocalPlayer();
+    if (command->getName().compareNoCase("SalvageQuickAntiTank")==0)
+    {
+        extern Int operationSalvageAmmoSeconds(const Player *,Int);
+        if (!obj->getName().startsWithNoCase("salvage_hero_kell") ||
+            obj->getControllingPlayer()!=localPlayer ||
+            !operationSalvageParticipant(localPlayer)) return COMMAND_HIDDEN;
+        const Int seconds=operationSalvageAmmoSeconds(localPlayer,15);
+        UnicodeString label;
+        if (seconds==-1) label.set(L"Rank 4");
+        else if (seconds<-1) label.format(L"Active %ds",-seconds-2);
+        else if (seconds>0) label.format(L"Wait %ds",seconds);
+        else label.set(L"Anti-Tank");
+        if (win) GadgetButtonSetText(win,label);
+        if (obj->isEffectivelyDead() || obj->isDestroyed() ||
+            obj->testScriptStatusBit(OBJECT_STATUS_SCRIPT_DISABLED) ||
+            obj->isDisabledByType(DISABLED_SCRIPT_DISABLED)) return COMMAND_RESTRICTED;
+        return seconds==0 ? COMMAND_AVAILABLE : seconds==-1 ? COMMAND_RESTRICTED : COMMAND_NOT_READY;
+    }
     if (operationSalvagePassengerContainer(obj,localPlayer))
     {
         if (command->getCommandType()==GUI_COMMAND_EVACUATE)

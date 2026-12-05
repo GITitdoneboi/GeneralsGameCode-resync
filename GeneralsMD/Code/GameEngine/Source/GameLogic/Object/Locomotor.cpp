@@ -795,16 +795,16 @@ Real Locomotor::getMaxSpeedForCondition(BodyDamageType condition) const
 	else
 		speed = m_template->m_maxSpeedDamaged;
 
-    // The three Salvage heroes move 10% faster on foot, retaining Lotus's
-    // previous 20% boost. Preserve damaged-state scaling and group speed caps.
+    // Salvage heroes move 10% faster on foot; Kell receives a further 10%
+    // and Lotus retains her previous 20% boost. Preserve damaged-state scaling and group speed caps.
     extern bool operationSalvageCampaignPreview();
     const bool lotus = m_template->m_name.compareNoCase("BlackLotusLocomotor") == 0;
-    if ((lotus ||
+    const bool kell = m_template->m_name.compareNoCase("JarmenKellLocomotor") == 0;
+    if ((lotus || kell ||
          m_template->m_name.compareNoCase("ColonelBurtonGroundLocomotor") == 0 ||
-         m_template->m_name.compareNoCase("ColonelBurtonCliffLocomotor") == 0 ||
-         m_template->m_name.compareNoCase("JarmenKellLocomotor") == 0) &&
+         m_template->m_name.compareNoCase("ColonelBurtonCliffLocomotor") == 0) &&
         operationSalvageCampaignPreview())
-        speed *= lotus ? 1.2f * 1.1f : 1.1f;
+        speed *= lotus ? 1.2f * 1.1f : kell ? 1.1f * 1.1f : 1.1f;
 	if (speed > m_maxSpeed)
 		speed = m_maxSpeed;
 

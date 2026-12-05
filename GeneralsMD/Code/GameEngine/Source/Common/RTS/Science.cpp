@@ -58,7 +58,7 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageSniperFrenzy", L"Sniper Frenzy", L"Each consecutive infantry sniper shot increases firing speed by 10%, up to double speed. Resets when no eligible infantry remain in range. Rank 3.", 2,3,-1},
     {"SCIENCE_SalvageIncendiary", L"Incendiary Ammunition", L"Activate for 10 seconds: rifle damage +50% and targets burn for 3 seconds. Recharge 120 seconds. Rank 4.",0,4,-1},
     {"SCIENCE_SalvageEMP", L"EMP Bolts", L"Activate for 10 seconds: target ground vehicles with the crossbow, eject drivers and disable for 20 seconds. Recharge 120 seconds. Rank 4.",1,4,-1},
-    {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Activate for 10 seconds: rifle hits ground vehicles for about 25% maximum health. Recharge 120 seconds. Rank 4.",2,4,-1}
+    {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Activate for 10 seconds: rifle hits ground vehicles for 120 damage per shot (two hits destroy a standard Humvee). Recharge 120 seconds. Rank 4.",2,4,-1}
 };
 ScienceType salvageSkillIds[ARRAY_SIZE(salvageSkills)];
 }

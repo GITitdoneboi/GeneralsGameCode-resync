@@ -765,6 +765,11 @@ Bool WeaponTemplate::shouldProjectileCollideWith(
 // execution. Previously fireWeaponTemplate re-checked the unmodified range.
 static Real salvageGarrisonRifleRange(const Object *source,const AsciiString &weapon,Real range)
 {
+    if(source && source->getName().startsWithNoCase("salvage_hero_kell") &&
+       operationSalvageOpeningEnabled() && operationSalvageParticipant(source->getControllingPlayer()) &&
+       (weapon.compareNoCase("GLAJarmenKellRifle")==0 ||
+        weapon.compareNoCase("GLAJarmenKellVehiclePilotSniperRifle")==0))
+        return range*1.1f;
     if(source && range<300.0f && operationSalvageOpeningEnabled() &&
        weapon.compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
        source->getTemplate()->getName().compareNoCase("AmericaInfantryColonelBurton")==0 &&
@@ -1362,6 +1367,9 @@ void WeaponTemplate::processHistoricDamage(const Object* source, const Coord3D* 
 //-------------------------------------------------------------------------------------------------
 extern bool operationSalvageAmmoActive(const Object *,Int);
 extern void operationSalvageBurn(Object *,const Object *,Real);
+// Standard Humvee has 240 HP. Two hits destroy it; heavier vehicles
+// take more hits, rather than losing a fixed fraction of maximum health.
+static constexpr Real SALVAGE_KELL_ANTI_TANK_DAMAGE=120.0f;
 void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, const Coord3D *pos, const WeaponBonus& bonus, Bool isProjectileDetonation) const
 {
 	if (sourceID == 0)	// must have a source
@@ -1570,7 +1578,7 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, co
                 source->getRelationship(curVictim)==ENEMIES && operationSalvageAmmoActive(source,15))
             {
                 damageInfo.in.m_damageType=DAMAGE_UNRESISTABLE;
-                damageInfo.in.m_amount=curVictim->getBodyModule()->getMaxHealth()*0.25f;
+                damageInfo.in.m_amount=SALVAGE_KELL_ANTI_TANK_DAMAGE;
             }
 			if( killSelf )
 			{
@@ -2603,7 +2611,7 @@ Real Weapon::estimateWeaponDamage(const Object *sourceObj, const Object *victimO
     if(sourceObj && victimObj && sourceObj->getName().startsWithNoCase("salvage_hero_kell") &&
        getDamageType()==DAMAGE_SNIPER && victimObj->isKindOf(KINDOF_VEHICLE) && !victimObj->isKindOf(KINDOF_AIRCRAFT) &&
        sourceObj->getRelationship(victimObj)==ENEMIES && operationSalvageAmmoActive(sourceObj,15))
-        return victimObj->getBodyModule()->getMaxHealth()*0.25f;
+        return SALVAGE_KELL_ANTI_TANK_DAMAGE;
 	return m_template->estimateWeaponTemplateDamage(sourceObj, victimObj, victimPos, bonus);
 }
 
