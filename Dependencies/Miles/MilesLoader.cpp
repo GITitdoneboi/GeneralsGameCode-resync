@@ -1120,3 +1120,6 @@ U32 __stdcall AIL_get_timer_highest_delay(void)
 {
 	return AIL_get_timer_highest_delayPtr != nullptr ? AIL_get_timer_highest_delayPtr() : 0;
 }
+
+// The native 32-bit Miles DLL owns its own callback service.
+void MilesLoader::pumpCallbacks() {}

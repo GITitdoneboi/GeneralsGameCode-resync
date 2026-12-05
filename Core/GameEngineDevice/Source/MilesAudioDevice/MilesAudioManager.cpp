@@ -463,6 +463,8 @@ void MilesAudioManager::reset()
 //-------------------------------------------------------------------------------------------------
 void MilesAudioManager::update()
 {
+	// Drain completions before requests can stop/recycle the completed handles.
+	MilesLoader::pumpCallbacks();
 	AudioManager::update();
 	setDeviceListenerPosition();
 	processRequestList();
@@ -1530,10 +1532,11 @@ Bool MilesAudioManager::isCurrentlyPlaying( AudioHandle handle )
 void MilesAudioManager::notifyOfAudioCompletion( UnsignedInt handle, UnsignedInt flags )
 {
 	PlayingAudio *playing = findPlayingAudioFrom(handle, flags);
-	if (!playing) {
-		DEBUG_CRASH(("Audio has completed playing, but we can't seem to find it. - jkmcd"));
-		return;
-	}
+    // A completion can be obsolete if the sound was stopped before dispatch.
+    if (!playing || !playing->isPlaying() || !playing->m_audioEventRTS.Peek() ||
+        !playing->m_audioEventRTS->getAudioEventInfo()) {
+        return;
+    }
 
 	if (getDisallowSpeech() && playing->m_audioEventRTS->getAudioEventInfo()->m_soundType == AT_Streaming) {
 		setDisallowSpeech(FALSE);

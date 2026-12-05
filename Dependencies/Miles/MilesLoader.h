@@ -51,4 +51,8 @@ public:
 
 	static bool load();
 	static void unload();
+
+	// Dispatch bundled-backend completion callbacks on the engine update thread.
+	// The legacy DLL manages its own callbacks; its implementation is a no-op.
+	static void pumpCallbacks();
 };

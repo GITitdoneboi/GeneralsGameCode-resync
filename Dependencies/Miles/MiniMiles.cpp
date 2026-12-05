@@ -25,7 +25,8 @@
 //  * Streams (music, speech) are read completely through the engine's file callbacks (so they work from
 //    inside .big archives) and decoded from memory.
 //  * 3D samples are positioned by this code, not by miniaudio: distance attenuation and left/right pan are
-//    recomputed on a worker thread. The same thread fires the end-of-sample callbacks, like the Miles timer thread.
+//    recomputed on a worker thread. End-of-sample callbacks are dispatched on the engine update thread,
+//    where PlayingAudio objects and pooled handles can be accessed safely.
 //  * Loop counts follow Miles: 1 = play once, N = play N times, 0 = endless. AIL_stream_loop_count reports the
 //    plays that are left, which the engine uses to detect how often a music track completed.
 
@@ -554,41 +555,63 @@ static void resumeVoice(Voice* v)
 
 static DWORD WINAPI workerMain(LPVOID)
 {
-	while (g_threadRun)
-	{
-		struct Pending { Voice* v; };
-		std::vector<Pending> fire;
-		{
-			Lock l;
-			for (std::list<Voice*>::iterator it = g_voices.begin(); it != g_voices.end(); ++it)
-			{
-				Voice* v = *it;
-				if (!v->allocated || !v->soundReady)
-					continue;
-				if (v->kind == VK_SAMPLE3D && v->started)
-					applyGain(v);
-				if (v->ended && !v->endNotified && v->started)
-				{
-					v->endNotified = true;
-					v->started = false;
-					fire.push_back({ v });
-				}
-			}
-		}
-		for (size_t i = 0; i < fire.size(); ++i)
-		{
-			Voice* v = fire[i].v;
-			switch (v->kind)
-			{
-				case VK_SAMPLE: if (v->eosSample) v->eosSample((HSAMPLE)v); break;
-				case VK_SAMPLE3D: if (v->eos3D) v->eos3D((H3DPOBJECT)v); break;
-				case VK_STREAM: if (v->eosStream) v->eosStream((HSTREAM)v); break;
-				default: break;
-			}
-		}
-		Sleep(10);
-	}
-	return 0;
+    while (g_threadRun)
+    {
+        {
+            Lock l;
+            for (Voice* v : g_voices)
+                if (v->allocated && v->soundReady && v->kind == VK_SAMPLE3D && v->started)
+                    applyGain(v);
+        }
+        Sleep(10);
+    }
+    return 0;
+}
+
+// Only the engine update thread dispatches callbacks. The audio thread merely
+// publishes the ended flag. This prevents a completion from using a PlayingAudio
+// after the engine has stopped, released or reused its handle.
+static void pumpCompletions()
+{
+    if (!g_lockInit || !g_engineReady)
+        return;
+    std::vector<Voice*> pending;
+    {
+        Lock l;
+        for (Voice* v : g_voices)
+            if (v->allocated && v->soundReady && v->started && !v->endNotified &&
+                InterlockedCompareExchange(&v->ended, 0, 0))
+                pending.push_back(v);
+    }
+    for (Voice* v : pending)
+    {
+        VoiceKind kind;
+        AIL_sample_callback sample = nullptr;
+        AIL_3dsample_callback sample3D = nullptr;
+        AIL_stream_callback stream = nullptr;
+        {
+            Lock l;
+            // A previous callback may have stopped or restarted this voice.
+            // Never dispatch stale completions from the pending snapshot.
+            if (!v->allocated || !v->soundReady || !v->started || v->endNotified ||
+                !InterlockedCompareExchange(&v->ended, 0, 0))
+                continue;
+            v->endNotified = true;
+            v->started = false;
+            kind = v->kind;
+            sample = v->eosSample;
+            sample3D = v->eos3D;
+            stream = v->eosStream;
+        }
+        // Callbacks can enter Miles again, so never hold g_lock here.
+        switch (kind)
+        {
+            case VK_SAMPLE: if (sample) sample((HSAMPLE)v); break;
+            case VK_SAMPLE3D: if (sample3D) sample3D((H3DPOBJECT)v); break;
+            case VK_STREAM: if (stream) stream((HSTREAM)v); break;
+            default: break;
+        }
+    }
 }
 
 static bool readWholeFile(const char* name, std::vector<unsigned char>& out)
@@ -638,6 +661,7 @@ bool MilesLoader::isFailed() { return false; }
 unsigned long MilesLoader::getLastError() { return 0; }
 bool MilesLoader::load() { return true; }
 void MilesLoader::unload() {}
+void MilesLoader::pumpCallbacks() { pumpCompletions(); }
 
 // ================================================================================================
 // Miles API
