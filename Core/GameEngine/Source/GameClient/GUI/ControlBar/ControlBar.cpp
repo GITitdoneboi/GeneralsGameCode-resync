@@ -181,6 +181,8 @@ extern ScienceType operationSalvageSkillId(Int);
 extern Int operationSalvageSkillIndex(ScienceType);
 extern Int operationSalvageSkillRank(const Player *,Int);
 extern Int operationSalvageAmmoSeconds(const Player *,Int);
+extern Int operationSalvageExtractionSeconds(const Player *);
+extern Int operationSalvageExtractionPercent(const Player *);
 extern Int operationSalvageAmmoPercentReady(const Player *,Int);
 extern bool operationSalvageSkillUnlocked(const Object *,Int);
 extern bool operationSalvageSnipeUnlocked(const Object *);
@@ -225,7 +227,7 @@ void ControlBar::populatePurchaseScience( Player* player )
         const UnicodeString stock[]={TheGameText->fetch("GUI:Rank1Required"),
             TheGameText->fetch("GUI:Rank3Required"),TheGameText->fetch("GUI:Rank8Required")};
         const UnicodeString custom[]={UnicodeString(L"RANK 1"),UnicodeString(L"RANK 2 / 3"),
-            UnicodeString(L"RANK 4")};
+            UnicodeString(L"RANK 4 / 5")};
         for(GameWindow *w=m_contextParent[CP_PURCHASE_SCIENCE]->winGetChild();w;w=w->winGetNext())
         {
             if(!(w->winGetStyle() & GWS_STATIC_TEXT))continue;
@@ -241,11 +243,11 @@ void ControlBar::populatePurchaseScience( Player* player )
     if(salvageRole>=0)
     {
         const char *labels[]={"Repair","Fire Rate","Remote Demo","Veh Charge","Aircraft",
-            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy","Incendiary","Conversion","Anti-Tank","Auto-Attack"};
+            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy","Incendiary","Conversion","Anti-Tank","Auto-Attack","Extraction"};
         Int nextSlot[3]={};
         // Fill each rank group from left to right. Rank 2 always precedes
         // rank 3 in the shared middle group, regardless of skill ID.
-        for(Int rank=1;rank<=4;++rank)
+        for(Int rank=1;rank<=5;++rank)
         for(Int skill=0;skill<ARRAY_SIZE(labels);++skill)
         {
             if(operationSalvageSkillRank(player,skill)!=rank)continue;
@@ -269,7 +271,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
                     "SSRepair","SSGattling","SSRemoteDemo","SSRemoteDemo","SNHelixUp01",
-                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SSDetox","SSPlaneLaserMissiles","SSVehicleHack","SNFrenzy01","SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack"
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SSDetox","SSPlaneLaserMissiles","SSVehicleHack","SNFrenzy01","SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack","SSChinook"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
                 if(!icon && TheMappedImageCollection)
@@ -283,7 +285,7 @@ void ControlBar::populatePurchaseScience( Player* player )
             GadgetButtonSetText(win,label);
             win->winHide(FALSE);
             const ScienceType science=operationSalvageSkillId(skill);
-            win->winEnable(player->isCapableOfPurchasingScience(science) || (skill>=13 && skill<=15 && operationSalvageAmmoSeconds(player,skill)==0));
+            win->winEnable(player->isCapableOfPurchasingScience(science) || (skill>=13 && skill<=15 && operationSalvageAmmoSeconds(player,skill)==0) || (skill==17 && operationSalvageExtractionSeconds(player)==0));
             if(player->hasScience(science))win->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
             else win->winClearStatus(WIN_STATUS_ALWAYS_COLOR);
         }
@@ -589,11 +591,11 @@ void ControlBar::updateContextPurchaseScience()
             ScienceType science=entry->getScienceVec()[0];
             const Int skill=operationSalvageSkillIndex(science);
             if(skill<0)return;
-            const Int seconds=skill>=13 && skill<=15?operationSalvageAmmoSeconds(player,skill):-1;
+            const Int seconds=skill==17?operationSalvageExtractionSeconds(player):skill>=13 && skill<=15?operationSalvageAmmoSeconds(player,skill):-1;
             w->winEnable(player->isCapableOfPurchasingScience(science) || seconds==0);
-            if(skill>=13 && skill<=15 && seconds!=-1)
+            if((skill==17 || (skill>=13 && skill<=15)) && seconds!=-1)
             {
-                const Int percent=operationSalvageAmmoPercentReady(player,skill);
+                const Int percent=skill==17?operationSalvageExtractionPercent(player):operationSalvageAmmoPercentReady(player,skill);
                 w->winClearStatus(WIN_STATUS_NOT_READY);
                 if(percent>=0 && percent<100)
                 {
@@ -601,7 +603,7 @@ void ControlBar::updateContextPurchaseScience()
                     GadgetButtonDrawInverseClock(w,percent,m_buildUpClockColor);
                 }
                 UnicodeString label;
-                label.set(seconds<-1?L"Active":skill==13?L"Incendiary":skill==14?L"Conversion":L"Anti-Tank");
+                label.set(skill==17?(seconds==-2?L"Extracting":L"Extraction"):seconds<-1?L"Active":skill==13?L"Incendiary":skill==14?L"Conversion":L"Anti-Tank");
                 GadgetButtonSetText(w,label);
             }
             if(player->hasScience(science))w->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
@@ -3530,7 +3532,7 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
                 button->m_command=GUI_COMMAND_PURCHASE_SCIENCE;
                 button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
                 button->m_science.push_back(operationSalvageSkillId(13+role));
-                static const char *const icons[]={"SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack"};
+                static const char *const icons[]={"SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack","SSChinook"};
                 if(TheMappedImageCollection)
                     button->setButtonImage(TheMappedImageCollection->findImageByName(icons[role]));
                 button->friend_addToList(&m_commandButtons);

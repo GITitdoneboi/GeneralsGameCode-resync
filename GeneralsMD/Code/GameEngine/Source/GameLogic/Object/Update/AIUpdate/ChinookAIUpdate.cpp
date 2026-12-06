@@ -1733,3 +1733,22 @@ Int ChinookAIUpdate::getUpgradedSupplyBoost() const
 	else
 		return 0;
 }
+
+// Reuse the native combat-drop rope renderer for the reverse extraction lift.
+void operationSalvageExtractionRope(Object *air,const Coord3D &ground)
+{
+    if(!air || !air->getDrawable() || !air->getAIUpdateInterface())return;
+    ChinookAIUpdate *ai=(ChinookAIUpdate*)air->getAIUpdateInterface();
+    const ChinookAIUpdateModuleData *data=ai->friend_getData();
+    const ThingTemplate *templ=TheThingFactory->findTemplate(data->m_ropeName);
+    if(!templ)return;
+    Drawable *rope=TheThingFactory->newDrawable(templ);
+    if(!rope)return;
+    Coord3D p=*air->getPosition();
+    rope->setPosition(&p);
+    const Real length=(std::max)(1.0f,p.z-ground.z);
+    for(DrawModule **d=rope->getDrawModules();*d;++d)
+        if(RopeDrawInterface *r=(*d)->getRopeDrawInterface())
+        {r->initRopeParms(length,data->m_ropeWidth,data->m_ropeColor,data->m_ropeWobbleLen,data->m_ropeWobbleAmp,data->m_ropeWobbleRate);r->setRopeCurLen(length);}
+    rope->setExpirationDate(TheGameLogic->getFrame()+3*LOGICFRAMES_PER_SECOND);
+}

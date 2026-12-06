@@ -59,7 +59,8 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageIncendiary", L"Incendiary Ammunition", L"Activate for 20 seconds: rifle damage +50% and targets burn for 3 seconds. Recharge 120 seconds. Rank 4.",0,4,-1},
     {"SCIENCE_SalvageEMP", L"Conversion Bolts", L"Activate for 20 seconds: shoot nearby enemy infantry every 0.5 seconds and immediately recruit them. No contact required. Recharge 120 seconds. Rank 4.",1,4,-1},
     {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Activate for 20 seconds: rifle hits ground vehicles for 120 damage per shot (two hits destroy a standard Humvee). Recharge 120 seconds. Rank 4.",2,4,-1},
-    {"SCIENCE_SalvageLotusAutoAttack", L"Crossbow Auto-Attack", L"Automatically tranquilize nearby enemy infantry while idle. Rank 3.",1,3,-1}
+    {"SCIENCE_SalvageLotusAutoAttack", L"Crossbow Auto-Attack", L"Automatically tranquilize nearby enemy infantry while idle. Rank 3.",1,3,-1},
+    {"SCIENCE_SalvageExtraction", L"Emergency Extraction", L"Call a double-health Combat Chinook to airlift the closest fallen ally to an allied Command Center. Revive at 50% health. Recharge 180 seconds. Rank 5.", -1,5,-1}
 };
 ScienceType salvageSkillIds[ARRAY_SIZE(salvageSkills)];
 }
