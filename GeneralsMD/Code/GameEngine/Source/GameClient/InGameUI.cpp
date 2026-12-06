@@ -4890,9 +4890,13 @@ Bool InGameUI::canSelectedObjectsDoAction( ActionType action, const Object *obje
 //------------------------------------------------------------------------------
 Bool InGameUI::canSelectedObjectsDoSpecialPower( const CommandButton *command, const Object *objectToInteractWith, const Coord3D *position, SelectionRules rule, UnsignedInt commandOptions, Object* ignoreSelObj ) const
 {
+    extern bool operationSalvageRadarRequired(const Player *);
+    Player *satPlayer=ThePlayerList->getLocalPlayer();
+    const SpecialPowerTemplate *satPower=command->getSpecialPowerTemplate();
+    if(satPower && satPower->getSpecialPowerType()==SPECIAL_SPY_SATELLITE && operationSalvageRadarRequired(satPlayer))
+        return position && satPlayer->hasRadar() && satPlayer->getSalvageSatelliteReadyFrame(satPower)<=TheGameLogic->getFrame();
 	//Get the special power template.
 	const SpecialPowerTemplate *spTemplate = command->getSpecialPowerTemplate();
-
 	//Order of precedence:
 	//1) NO TARGET OR POS
 	//2) COMMAND_OPTION_NEED_OBJECT_TARGET

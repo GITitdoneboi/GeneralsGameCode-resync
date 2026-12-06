@@ -239,7 +239,7 @@ void ControlBar::populatePurchaseScience( Player* player )
     if(salvageRole>=0)
     {
         const Int first=salvageRole==0?2:salvageRole==1?8:5;
-        const Int skills[]={0,salvageRole==1?9:1,salvageRole==1?1:first,salvageRole==1?8:first+1,first+2,salvageRole==0?-1:salvageRole==2?12:11,13+salvageRole};
+        const Int skills[]={0,salvageRole==1?9:1,salvageRole==1?1:first,salvageRole==1?8:first+1,salvageRole==2?-1:first+2,salvageRole==0?-1:salvageRole==2?12:11,13+salvageRole};
         GameWindow *slots[]={m_sciencePurchaseWindowsRank1[0],m_sciencePurchaseWindowsRank1[1],
             m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0],m_sciencePurchaseWindowsRank3[2],m_sciencePurchaseWindowsRank8[1]};
         const char *labels[]={"Repair","Fire Rate","Bldg Charge","Veh Charge","Aircraft",
@@ -263,7 +263,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
                     "SSRepair","SSGattling","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
-                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SNSupplyTruck","SSPlaneLaserMissiles","SSBLDisable","SSSniperAttack","SNFirestorm","SSDetonateDemo","SASentryUpgr"
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SNSupplyTruck","SSPlaneLaserMissiles","SSBLDisable","SNGatTower","SNFirestorm","SSDetonateDemo","SASentryUpgr"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
                 if(!icon && TheMappedImageCollection)
@@ -3494,7 +3494,22 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
 
 	}
 
-	// get command set
+	#if !RTS_GENERALS
+    extern bool operationSalvageRadarRequired(const Player *);
+    if(operationSalvageRadarRequired(player))
+    {
+        const CommandButton *scan=findCommandButton("Command_SpySatelliteScanFromShortcut");
+        if(scan && m_specialPowerShortcutButtons[0] && m_specialPowerShortcutButtonParents[0])
+        {
+            setControlCommand(m_specialPowerShortcutButtons[0],scan);
+            m_specialPowerShortcutButtons[0]->winHide(FALSE);
+            m_specialPowerShortcutButtonParents[0]->winHide(FALSE);
+            GadgetButtonSetAltSound(m_specialPowerShortcutButtons[0],"GUIGenShortcutClick");
+        }
+        return;
+    }
+#endif
+    // get command set
 	if(player->getPlayerTemplate()->getSpecialPowerShortcutCommandSet().isEmpty() )
 		return;
 	commandSet = findCommandSet(player->getPlayerTemplate()->getSpecialPowerShortcutCommandSet()); // TEMP WILL CHANGE TO PROPER WAY ONCE WORKING
@@ -3737,6 +3752,10 @@ Bool ControlBar::hasAnyShortcutSelection() const
 //-------------------------------------------------------------------------------------------------
 Bool ControlBar::canShowSpecialPowerShortcut() const
 {
+#if !RTS_GENERALS
+    extern bool operationSalvageRadarRequired(const Player *);
+    if(operationSalvageRadarRequired(ThePlayerList->getLocalPlayer()))return true;
+#endif
 #ifdef RTS_GENERALS
 	// Special Powers in Generals do not have the ShortcutPower flag set and therefore this function
 	// is satisfied with the presence of a Command Center, which is supposed to host Special Powers.
@@ -3896,7 +3915,24 @@ void ControlBar::drawSpecialPowerShortcutMultiplierText()
 		if( command == nullptr )
 			continue;
 
-		//draw superweapon ready multipliers
+		#if !RTS_GENERALS
+        extern bool operationSalvageRadarRequired(const Player *);
+        Player *satPlayer=ThePlayerList->getLocalPlayer();
+        const SpecialPowerTemplate *sat=command->getSpecialPowerTemplate();
+        if(sat && sat->getSpecialPowerType()==SPECIAL_SPY_SATELLITE && operationSalvageRadarRequired(satPlayer))
+        {
+            UnicodeString label;
+            const UnsignedInt now=TheGameLogic->getFrame(),ready=satPlayer->getSalvageSatelliteReadyFrame(sat);
+            if(ready>now)
+            {
+                const UnsignedInt seconds=(ready-now+LOGICFRAMES_PER_SECOND-1)/LOGICFRAMES_PER_SECOND;
+                label.format(L"%u:%02u",seconds/60,seconds%60);
+            }
+            GadgetButtonSetText(win,label);
+            continue;
+        }
+#endif
+        //draw superweapon ready multipliers
 		for( int i = 0; i < MAX_SPECIAL_POWER_SHORTCUTS; i++ )
 		{
 			if( !m_shortcutDisplayStrings[ i ] )

@@ -60,6 +60,11 @@
 //#include "GameLogic/PartitionManager.h"
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
+#if !RTS_GENERALS
+#include "GameLogic/Module/DeletionUpdate.h"
+#include "GameLogic/TerrainLogic.h"
+#include <cmath>
+#endif
 #include "GameLogic/Module/OpenContain.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/SpecialPowerModule.h"
@@ -1226,6 +1231,32 @@ bool GameLogic::onDoSpecialPowerAtLocation(MAYBE_UNUSED GameMessage *msg, AIGrou
 	// check for possible specific source, ignoring selection.
 	ObjectID sourceID = msg->getArgument( argumentIndex++ )->objectID;
 	Object* source = findObjectByID( sourceID );
+#if !RTS_GENERALS
+    extern bool operationSalvageRadarRequired(const Player *);
+    Player *satPlayer=getMessagePlayer(msg);
+    const SpecialPowerTemplate *satPower=TheSpecialPowerStore->findSpecialPowerTemplateByID(specialPowerID);
+    if(satPower && satPower->getSpecialPowerType()==SPECIAL_SPY_SATELLITE && operationSalvageRadarRequired(satPlayer))
+    {
+        if(!satPlayer->isPlayerActive() || !satPlayer->hasRadar() ||
+           satPlayer->getSalvageSatelliteReadyFrame(satPower)>getFrame())return false;
+        Region3D extent;TheTerrainLogic->getExtent(&extent);
+        if(!std::isfinite(targetCoord.x) || !std::isfinite(targetCoord.y) ||
+           targetCoord.x<extent.lo.x || targetCoord.x>extent.hi.x ||
+           targetCoord.y<extent.lo.y || targetCoord.y>extent.hi.y)return false;
+        const ThingTemplate *view=TheThingFactory->findTemplate(TheGlobalData->m_specialPowerViewObjectName);
+        if(!view)return false;
+        Object *ping=TheThingFactory->newObject(view,satPlayer->getDefaultTeam());
+        if(!ping)return false;
+        DeletionUpdate *deletion=static_cast<DeletionUpdate*>(ping->findUpdateModule(NAMEKEY("DeletionUpdate")));
+        if(!deletion){destroyObject(ping);return false;}
+        targetCoord.z=TheTerrainLogic->getGroundHeight(targetCoord.x,targetCoord.y);
+        ping->setPosition(&targetCoord);
+        ping->setShroudClearingRange(300.0f);
+        deletion->setLifetimeRange(30*LOGICFRAMES_PER_SECOND,30*LOGICFRAMES_PER_SECOND);
+        satPlayer->expressSpecialPowerReadyFrame(satPower,getFrame()+300*LOGICFRAMES_PER_SECOND);
+        return true;
+    }
+#endif
 	if (source != nullptr)
 	{
 #if !RETAIL_COMPATIBLE_CRC

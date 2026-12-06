@@ -1317,8 +1317,8 @@ GameMessage::Type CommandTranslator::issueSpecialPowerCommand( const CommandButt
 
 	if( command->getCommandType() == GUI_COMMAND_SPECIAL_POWER_FROM_SHORTCUT && commandType == DO_COMMAND )
 	{
-		Object *obj = sourceDraw->getObject();
-		SpecialPowerUpdateInterface *spUpdate = obj->findSpecialPowerWithOverridableDestination();
+		Object *obj = sourceDraw?sourceDraw->getObject():nullptr;
+		SpecialPowerUpdateInterface *spUpdate = obj?obj->findSpecialPowerWithOverridableDestination():nullptr;
 		if( spUpdate )
 		{
 			//Deselect the drawables before posting the selection message.

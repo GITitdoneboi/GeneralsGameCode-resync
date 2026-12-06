@@ -49,8 +49,8 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Demolition charges clear enemy crews and leave vehicles at 10% health or less, ready to capture. Requires Building Demolition. Rank 3.", 0,3,2},
     {"SCIENCE_SalvageAircraftRifle", L"Aircraft Targeting", L"Engage enemy aircraft with Colonel Burton's rifle. Rank 4.", 0,4,-1},
     {"SCIENCE_SalvageDriverSnipe", L"Driver Sniping", L"Snipe an enemy vehicle's driver to leave the vehicle available for capture. Rank 2.", 2,2,-1},
-    {"SCIENCE_SalvageGarrisonSnipe", L"Garrison Sniping", L"Snipe enemy vehicle drivers from inside a garrisoned building. Requires Driver Sniping. Rank 3.", 2,3,5},
-    {"SCIENCE_SalvageVehicleSnipe", L"Vehicle Sniping", L"Snipe enemy vehicle drivers while aboard an allied vehicle. Requires Driver Sniping. Rank 4.", 2,4,5},
+    {"SCIENCE_SalvageGarrisonSnipe", L"Garrison Sniping", L"Snipe enemy vehicle drivers from garrisoned buildings or allied vehicles. Requires Driver Sniping. Rank 3.", 2,3,5},
+    {"SCIENCE_SalvageVehicleSnipe", L"Vehicle Sniping (retired)", L"Merged into Garrison Sniping.", -2,4,5},
     {"SCIENCE_SalvageBuildingCapture", L"Building Capture", L"Capture enemy-owned buildings with Black Lotus. Neutral building capture and the manual tranquilliser attack are available from the start. Rank 3.", 1,3,-1},
     {"SCIENCE_SalvageStealthHeal", L"Stealth Healing", L"Recover 5% of maximum health per second while undetected and concealed. Rank 1.", 1,1,-1},
     {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Rank 4.", 1,4,-1},
@@ -93,13 +93,13 @@ bool operationSalvageSnipeUnlocked(const Object *hero)
     if(!operationSalvageSkillUnlocked(hero,5))return false;
     const Object *container=hero?hero->getContainedBy():nullptr;
     if(!container)return true;
-    return operationSalvageSkillUnlocked(hero,container->isKindOf(KINDOF_STRUCTURE)?6:7);
+    return operationSalvageSkillUnlocked(hero,6);
 }
 bool operationSalvageSkillMatches(const Player *player,Int index)
 {
     const Int role=operationSalvageSkillRole(player);
     return role>=0 && index>=0 && index<ARRAY_SIZE(salvageSkills) &&
-        (salvageSkills[index].role<0 || salvageSkills[index].role==role);
+        (salvageSkills[index].role==-1 || salvageSkills[index].role==role);
 }
 
 

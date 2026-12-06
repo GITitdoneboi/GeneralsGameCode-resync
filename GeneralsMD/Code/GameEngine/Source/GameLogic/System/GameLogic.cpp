@@ -1068,7 +1068,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 	Region3D extent;TheTerrainLogic->getExtent(&extent);
 	auto nodeFor=[&](const Coord3D &p,AsciiString type)->Int {
 		for(Int i=0;i<(Int)nodes.size();++i)
-			if(salvageRoadDistance(nodes[i].pos,p)<22.0f*22.0f)return i;
+			if(salvageRoadDistance(nodes[i].pos,p)<8.0f*8.0f)return i;
 		nodes.push_back({p,type,{}});return (Int)nodes.size()-1;
 	};
 	auto link=[&](Int i,Int j) {
@@ -1100,11 +1100,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 			link(previous,index);previous=index;
 		}
 	}
-	// Join intersecting or adjacent segments at junctions. Their waypoints
-	// remain on the road centerline, and links must be natively passable.
-	for(Int i=0;i<(Int)nodes.size();++i)
-		for(Int j=i+1;j<(Int)nodes.size();++j)
-			if(salvageRoadDistance(nodes[i].pos,nodes[j].pos)<55.0f*55.0f)link(i,j);
+	// Only authored road edges and genuinely coincident nodes are linked. No proximity shortcuts.
 	std::vector<bool> used(nodes.size(),false);
 	std::vector<Int> chosen;
 	FILE *trace=nullptr;
@@ -1116,7 +1112,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 	}
 	// Twelve dispersed squads take longer, connected road routes rather
 	// than converging on the center of a single short segment.
-	while(chosen.size()<12)
+	while(chosen.size()<16)
 	{
 		Int seed=-1;Real bestScore=-1;
 		for(Int i=0;i<(Int)nodes.size();++i)
@@ -1142,9 +1138,9 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 		{
 			const Int index=queue[q];
 			const Real d=salvageRoadDistance(nodes[index].pos,nodes[seed].pos);
-			if(depth[index]>=3 && d>farthest){end=index;farthest=d;}
-			if(depth[index]>=16)continue;
-			for(Int j:nodes[index].edges)if(depth[j]<0)
+			if(depth[index]>=5 && d>farthest && d>=300.0f*300.0f){end=index;farthest=d;}
+			if(depth[index]>=20)continue;
+			for(Int j:nodes[index].edges)if(depth[j]<0 && !used[j])
 			{depth[j]=depth[index]+1;parent[j]=index;queue.push_back(j);}
 		}
 		if(end==seed)continue;
@@ -1158,13 +1154,17 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 			if(trace)fprintf(trace,"%d\t%u\t%.1f\t%.1f\t%s\n",route,(unsigned)points.size(),(double)node.pos.x,(double)node.pos.y,node.type.str());
 			points.push_back(node.pos);
 		}
-		salvageRoadRoutes.push_back(points);chosen.push_back(seed);
+		        // Reserve this entire corridor and nearby nodes, not just its seed.
+        for(Int i:chain)
+            for(Int j=0;j<(Int)nodes.size();++j)
+                if(salvageRoadDistance(nodes[i].pos,nodes[j].pos)<45.0f*45.0f)used[j]=true;
+        salvageRoadRoutes.push_back(points);chosen.push_back(seed);
 		for(Int member=0;member<3;++member)
 		{
 			const char *type=member==0 && route%4==0?"AmericaVehicleHumvee":
 				member==0 && route%4==1?"AmericaTankCrusader":
 				member==1?"AmericaInfantryMissileDefender":"AmericaInfantryRanger";
-			const Int spawnIndex=member*2<(Int)points.size()?member*2:(Int)points.size()-1;
+			const Int spawnIndex=member*((Int)points.size()-1)/3;
 			AsciiString name;name.format("salvage_scout_road%d_%d",route,member+1);
 			Object *unit=salvagePreviewSpawn(type,name.str(),enemy,points[spawnIndex],anchor);
 			if(unit)
@@ -1185,37 +1185,14 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 	{
 		if(agent.id!=scout->getID())continue;
 		if(scout->isDisabled() || (ai->isAttacking() && ai->getCurrentVictim()))return true;
+        // Recover on the assigned corridor rather than crowding another patrol.
         if(salvageRecoveryAttempts(scout)>=3 && !salvageRecoveryActive(scout) && ai->isIdle())
         {
-            Int alternative=-1;Real nearest=1.0e20f;
-            Coord3D entry={};
-            for(Int route=0;route<(Int)salvageRoadRoutes.size();++route)
-            {
-                if(route==agent.route)continue;
-                const auto &candidate=salvageRoadRoutes[route];
-                Int node=-1;Real distance=1.0e20f;
-                for(Int i=0;i<(Int)candidate.size();++i)
-                {
-                    const Real d=salvageRoadDistance(*scout->getPosition(),candidate[i]);
-                    if(d>95.0f*95.0f && d<distance){node=i;distance=d;}
-                }
-                if(node>=0 && distance<nearest && TheAI->pathfinder()->clientSafeQuickDoesPathExist(
-                    ai->getLocomotorSet(),scout->getPosition(),&candidate[node]))
-                {alternative=route;nearest=distance;entry=candidate[node];}
-            }
-            if(alternative>=0)
-            {
-                agent.route=alternative;
-                agent.direction=((UnsignedInt)scout->getID()%2)?1:-1;
-                agent.ordered=false;
-                salvageTravelTrace(scout,"alternate_route",entry,salvageRecoveryAttempts(scout));
-                salvageClearRecovery(scout);
-                ai->aiMoveToPosition(&entry,CMD_FROM_AI);
-                return true;
-            }
+            agent.direction=-agent.direction;
+            agent.ordered=false;
             salvageClearRecovery(scout);
         }
-		const auto &points=salvageRoadRoutes[agent.route];
+        const auto &points=salvageRoadRoutes[agent.route];
 		const UnsignedInt frame=TheGameLogic->getFrame();
 		const Coord3D pos=*scout->getPosition();
 		if(!agent.lastProgress || salvageRoadDistance(pos,agent.lastPos)>4.0f)
@@ -1473,6 +1450,16 @@ static void operationSalvagePopulateCampaignPreview()
         if(station)
         {
             radarPos=*station->getPosition();
+            // Front entrance is toward decreasing x+y; flank it without blocking the middle.
+            const Real turretAngle=station->getOrientation();
+            for(Int side=-1;side<=1;side+=2)
+            {
+                Coord3D post=radarPos;
+                post.x+=-78.0f+side*65.0f;
+                post.y+=-78.0f-side*65.0f;
+                AsciiString name;name.format("salvage_guard_radar_patriot_%d",side<0?0:1);
+                salvagePreviewSpawn("AmericaPatriotBattery",name.str(),enemy,post,burton,&turretAngle);
+            }
             static const char *types[]={"AmericaInfantryRanger","AmericaInfantryRanger","AmericaInfantryMissileDefender","AmericaInfantryPathfinder"};
             static const Real offsets[][2]={{-80,-80},{80,80},{-80,80},{80,-80}};
             for(Int i=0;i<4;++i)

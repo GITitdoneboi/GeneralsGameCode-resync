@@ -1433,8 +1433,23 @@ Object* Player::findNaturalCommandCenter()
 }
 
 //-------------------------------------------------------------------------------------------------
+extern bool operationSalvageRadarRequired(const Player *);
+UnsignedInt Player::getSalvageSatelliteReadyFrame(const SpecialPowerTemplate *temp) const
+{
+    if(temp)
+        for(const auto &timer:m_specialPowerReadyTimerList)
+            if(timer.m_templateID==temp->getID())return timer.m_readyFrame;
+    return 0;
+}
+
 Object* Player::findMostReadyShortcutSpecialPowerOfType( SpecialPowerType spType )
 {
+    if(spType==SPECIAL_SPY_SATELLITE && operationSalvageRadarRequired(this))
+    {
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(o->getName().compareNoCase("salvage_radar_station")==0)return o;
+        return nullptr;
+    }
 	PlayerObjectFindInfo info;
 	info.player = this;
 	info.obj = nullptr;
@@ -4333,6 +4348,12 @@ void Player::crc( Xfer *xfer )
 	if (operationSalvageParticipant(this))
     {
 		xfer->xferReal(&m_cashBountyPercent);
+        if(operationSalvageRadarRequired(this))
+        {
+            const SpecialPowerTemplate *sat=TheSpecialPowerStore->findSpecialPowerTemplate("SpecialPowerSpySatellite");
+            UnsignedInt ready=getSalvageSatelliteReadyFrame(sat);
+            xfer->xferUnsignedInt(&ready);
+        }
         extern Int operationSalvageSkillRole(const Player *);
         extern ScienceType operationSalvageSkillId(Int);
         if(operationSalvageSkillRole(this)>=0)

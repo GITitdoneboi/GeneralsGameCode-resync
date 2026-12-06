@@ -1077,7 +1077,18 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
 		applyToWin = win;
 	}
 
-	if (obj == nullptr)
+	#if !RTS_GENERALS
+    extern bool operationSalvageRadarRequired(const Player *);
+    Player *satPlayer=ThePlayerList->getLocalPlayer();
+    const SpecialPowerTemplate *satPower=command->getSpecialPowerTemplate();
+    if(satPower && satPower->getSpecialPowerType()==SPECIAL_SPY_SATELLITE && operationSalvageRadarRequired(satPlayer))
+    {
+        if(!satPlayer->hasRadar())return COMMAND_RESTRICTED;
+        const UnsignedInt now=TheGameLogic->getFrame(),ready=satPlayer->getSalvageSatelliteReadyFrame(satPower);
+        return ready>now?COMMAND_RESTRICTED:COMMAND_AVAILABLE;
+    }
+#endif
+    if (obj == nullptr)
 		return COMMAND_HIDDEN;	// probably better than crashing....
 
     #if !RTS_GENERALS
