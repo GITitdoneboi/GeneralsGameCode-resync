@@ -271,7 +271,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
                     "SSRepair","SSGattling","SSRemoteDemo","SSRemoteDemo","SNHelixUp01",
-                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SSDetox","SSPlaneLaserMissiles","SSVehicleHack","SNFrenzy01","SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack","SSChinook"
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SSDetox","SSPlaneLaserMissiles","SSVehicleHack","SNFrenzy01","SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack","SSChinookDrop"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
                 if(!icon && TheMappedImageCollection)
@@ -3532,7 +3532,7 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
                 button->m_command=GUI_COMMAND_PURCHASE_SCIENCE;
                 button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
                 button->m_science.push_back(operationSalvageSkillId(13+role));
-                static const char *const icons[]={"SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack","SSChinook"};
+                static const char *const icons[]={"SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack","SSChinookDrop"};
                 if(TheMappedImageCollection)
                     button->setButtonImage(TheMappedImageCollection->findImageByName(icons[role]));
                 button->friend_addToList(&m_commandButtons);
