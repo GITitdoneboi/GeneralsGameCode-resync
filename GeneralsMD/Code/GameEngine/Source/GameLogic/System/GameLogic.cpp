@@ -5424,7 +5424,7 @@ bool operationSalvageCanRecruit(const Object *actor,const Object *target)
 }
 // Issue one ordinary enter order on recruitment. Player commands can
 // override it; do not continually pull infantry back into buildings.
-static void salvageRecruitSeekGarrison(Object *soldier)
+static void salvageRecruitSeekGarrison(Object *soldier,bool conversion=false)
 {
     AIUpdateInterface *ai=soldier->getAI();
     if(!ai || !soldier->isKindOf(KINDOF_INFANTRY))return;
@@ -5432,16 +5432,30 @@ static void salvageRecruitSeekGarrison(Object *soldier)
     Real bestDist=0.0f;
     const Coord3D origin=*soldier->getPosition();
     Region3D extent;TheTerrainLogic->getExtent(&extent);
+    // Reserve targets already approached by friendly infantry so a burst of
+    // converted soldiers spreads across empty salvage rather than piling up.
+    std::vector<ObjectID> reserved;
+    if(conversion)
+        for(Object *other=TheGameLogic->getFirstObject();other;other=other->getNextObject())
+        {
+            if(other==soldier || !other->isKindOf(KINDOF_INFANTRY) || other->isDestroyed() || other->isEffectivelyDead() || other->isContained() || other->isDisabled() || soldier->getRelationship(other)!=ALLIES)continue;
+            AIUpdateInterface *moving=other->getAI();
+            if(moving && moving->getCurrentStateID()==AI_ENTER && moving->getGoalObject())reserved.push_back(moving->getGoalObject()->getID());
+        }
     for(Object *building=TheGameLogic->getFirstObject();building;building=building->getNextObject())
     {
-        if(!building->isKindOf(KINDOF_STRUCTURE) || building->isDestroyed() ||
-           building->isEffectivelyDead())continue;
+        const bool vehicle=conversion && building->isKindOf(KINDOF_VEHICLE) && !building->isKindOf(KINDOF_AIRCRAFT);
+        if((!vehicle && !building->isKindOf(KINDOF_STRUCTURE)) || building->isDestroyed() || building->isEffectivelyDead() || building->isContained())continue;
         const ContainModuleInterface *contain=building->getContain();
-        if(!contain || !contain->isGarrisonable() ||
-           !contain->isValidContainerFor(soldier,TRUE))continue;
+        if(!contain)continue;
+        if(conversion && (contain->getContainCount()!=0 || std::find(reserved.begin(),reserved.end(),building->getID())!=reserved.end()))continue;
         if(soldier->getRelationship(building)!=ALLIES &&
-           (building->getControllingPlayer()!=ThePlayerList->getNeutralPlayer() ||
-            contain->getContainCount()!=0))continue;
+           (building->getControllingPlayer()!=ThePlayerList->getNeutralPlayer() || contain->getContainCount()!=0))continue;
+        if(vehicle)
+        {
+            if(!operationSalvageCanBoardVehicle(soldier,building))continue;
+        }
+        else if(!contain->isGarrisonable() || !contain->isValidContainerFor(soldier,TRUE))continue;
         if(!TheActionManager->canEnterObject(soldier,building,CMD_FROM_PLAYER,CHECK_CAPACITY))continue;
         const Real dist=ThePartitionManager->getDistanceSquared(soldier,building,FROM_BOUNDINGSPHERE_2D);
         if(best && (dist>bestDist || (dist==bestDist && building->getID()>=best->getID())))continue;
@@ -5471,7 +5485,7 @@ void operationSalvageConvertShot(Object *lotus,Object *soldier)
     soldier->getAI()->aiIdle(CMD_FROM_SCRIPT);
     soldier->setTeam(owner->getDefaultTeam());
     soldier->getAI()->aiIdle(CMD_FROM_SCRIPT);
-    salvageRecruitSeekGarrison(soldier);
+    salvageRecruitSeekGarrison(soldier,true);
     owner->addSkillPoints(25);
 }
 
