@@ -27,6 +27,23 @@ $base=Button 'Original game files...' 544 205 190 43
 $display=New-Object Windows.Forms.ComboBox;$display.DropDownStyle='DropDownList';$display.SetBounds(24,263,260,27);[void]$display.Items.AddRange(@('Fullscreen (default)','Windowed','Compatibility mode','Safe menu'));$display.SelectedIndex=0;$form.Controls.Add($display)
 $offline=New-Object Windows.Forms.CheckBox;$offline.Text='Offline mode';$offline.SetBounds(308,263,180,27);$form.Controls.Add($offline)
 $log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.SetBounds(24,310,710,234);$log.BackColor=[Drawing.Color]::FromArgb(15,18,20);$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Anchor='Top,Bottom,Left,Right';$form.Controls.Add($log)
+$artPath=Join-Path $PSScriptRoot 'LauncherBackground.jpg'
+if(Test-Path $artPath){
+ $form.ClientSize=New-Object Drawing.Size(1180,570)
+ $form.MinimumSize=New-Object Drawing.Size(1196,609)
+ $form.FormBorderStyle='FixedSingle';$form.MaximizeBox=$false
+ $picture=New-Object Windows.Forms.PictureBox
+ $picture.SetBounds(0,0,756,570);$picture.SizeMode='Zoom';$picture.Image=[Drawing.Image]::FromFile($artPath);$form.Controls.Add($picture);$picture.SendToBack()
+ $heading.SetBounds(773,18,400,44);$heading.Font=New-Object Drawing.Font('Segoe UI Semibold',22)
+ $sub.SetBounds(775,65,390,24)
+ $status.SetBounds(775,105,390,34);$bar.SetBounds(775,143,390,22)
+ $version.SetBounds(775,173,390,25)
+ $play.SetBounds(775,205,390,42);$check.SetBounds(775,254,190,37);$fix.SetBounds(975,254,190,37)
+ $base.SetBounds(775,298,390,37)
+ $display.SetBounds(775,344,245,27);$offline.SetBounds(1027,344,138,27)
+ $log.SetBounds(775,383,390,165)
+}
+
 $script:job=$null;$script:mode='';$script:outFile=$null;$script:errFile=$null;$script:seen=0;$script:errSeen=0
 function Log($s){$log.AppendText($s+[Environment]::NewLine)}
 function SetBusy($busy){foreach($c in @($play,$check,$fix,$base,$display,$offline)){$c.Enabled=!$busy}}
@@ -102,6 +119,7 @@ $base.Add_Click({
 $form.Add_FormClosing({param($sender,$e) if($script:job){$e.Cancel=$true;[void][Windows.Forms.MessageBox]::Show('Wait for the current operation or close the game first.','Operation Salvage')}})
 $form.Add_Shown({$timer.Start();if($SmokeTest){$offline.Checked=$true};if($Repair){Start-Task 'Repair'}else{Start-Task 'Check'}})
 [void]$form.ShowDialog();$timer.Stop();$timer.Dispose();$form.Dispose()
+
 
 
 
