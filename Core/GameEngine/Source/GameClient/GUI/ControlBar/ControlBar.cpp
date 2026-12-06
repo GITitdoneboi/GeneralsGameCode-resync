@@ -182,6 +182,7 @@ extern Int operationSalvageSkillIndex(ScienceType);
 extern Int operationSalvageSkillRank(const Player *,Int);
 extern Int operationSalvageAmmoSeconds(const Player *,Int);
 extern Int operationSalvageExtractionSeconds(const Player *);
+extern bool operationSalvageExtractionHasBase(const Player *);
 extern Int operationSalvageExtractionPercent(const Player *);
 extern Int operationSalvageAmmoPercentReady(const Player *,Int);
 extern bool operationSalvageSkillUnlocked(const Object *,Int);
@@ -3511,45 +3512,55 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
     extern bool operationSalvageRadarRequired(const Player *);
     if(operationSalvageRadarRequired(player))
     {
-        const CommandButton *scan=findCommandButton("Command_SpySatelliteScanFromShortcut");
-        const Int role=operationSalvageSkillRole(player);
-        Int scanSlot=0, ammoSlot=-1;
-        if(role>0 && m_specialPowerShortcutButtons[0] && m_specialPowerShortcutButtons[1] &&
-           m_specialPowerShortcutButtonParents[0] && m_specialPowerShortcutButtonParents[1])
-        {
-            Int x0,y0,x1,y1;
-            m_specialPowerShortcutButtons[0]->winGetScreenPosition(&x0,&y0);
-            m_specialPowerShortcutButtons[1]->winGetScreenPosition(&x1,&y1);
-            ammoSlot=y0<y1?0:1;
-            scanSlot=1-ammoSlot;
-            m_currentlyUsedSpecialPowersButtons=MAX(m_currentlyUsedSpecialPowersButtons,2);
-            AsciiString name; name.format("SalvageShortcutAmmo%d",role);
-            const CommandButton *ammo=findCommandButton(name);
-            if(!ammo)
+        // Fill existing shortcut slots from top to bottom with currently relevant powers.
+        Int slots[MAX_SPECIAL_POWER_SHORTCUTS], count=0;
+        for(Int i=0;i<MAX_SPECIAL_POWER_SHORTCUTS;++i)
+            if(m_specialPowerShortcutButtons[i] && m_specialPowerShortcutButtonParents[i])
             {
-                CommandButton *button=newInstance(CommandButton);
-                button->setName(name);
-                button->m_command=GUI_COMMAND_PURCHASE_SCIENCE;
-                button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
-                button->m_science.push_back(operationSalvageSkillId(13+role));
-                static const char *const icons[]={"SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack","SSChinookDrop"};
-                if(TheMappedImageCollection)
-                    button->setButtonImage(TheMappedImageCollection->findImageByName(icons[role]));
-                button->friend_addToList(&m_commandButtons);
-                ammo=button;
+                Int x,y; m_specialPowerShortcutButtons[i]->winGetScreenPosition(&x,&y);
+                Int j=count;
+                while(j>0)
+                {
+                    Int px,py;m_specialPowerShortcutButtons[slots[j-1]]->winGetScreenPosition(&px,&py);
+                    if(py<=y)break;
+                    slots[j]=slots[j-1];--j;
+                }
+                slots[j]=i;++count;
             }
-            setControlCommand(m_specialPowerShortcutButtons[ammoSlot],ammo);
-            m_specialPowerShortcutButtons[ammoSlot]->winHide(FALSE);
-            m_specialPowerShortcutButtonParents[ammoSlot]->winHide(FALSE);
-            GadgetButtonSetAltSound(m_specialPowerShortcutButtons[ammoSlot],"GUIGenShortcutClick");
-        }
-        if(scan && m_specialPowerShortcutButtons[scanSlot] && m_specialPowerShortcutButtonParents[scanSlot])
+        Int next=0;
+        auto add=[&](const CommandButton *entry)
         {
-            setControlCommand(m_specialPowerShortcutButtons[scanSlot],scan);
-            m_specialPowerShortcutButtons[scanSlot]->winHide(FALSE);
-            m_specialPowerShortcutButtonParents[scanSlot]->winHide(FALSE);
-            GadgetButtonSetAltSound(m_specialPowerShortcutButtons[scanSlot],"GUIGenShortcutClick");
-        }
+            if(!entry || next>=count)return;
+            const Int slot=slots[next++];
+            m_currentlyUsedSpecialPowersButtons=MAX(m_currentlyUsedSpecialPowersButtons,slot+1);
+            if(GadgetButtonGetData(m_specialPowerShortcutButtons[slot])!=entry)
+                setControlCommand(m_specialPowerShortcutButtons[slot],entry);
+            m_specialPowerShortcutButtons[slot]->winHide(FALSE);
+            m_specialPowerShortcutButtonParents[slot]->winHide(FALSE);
+            GadgetButtonSetAltSound(m_specialPowerShortcutButtons[slot],"GUIGenShortcutClick");
+        };
+        auto skillButton=[&](Int skill,const char *name,const char *icon)->const CommandButton *
+        {
+            const CommandButton *entry=findCommandButton(name);
+            if(entry)return entry;
+            CommandButton *button=newInstance(CommandButton);
+            button->setName(name);
+            button->m_command=GUI_COMMAND_PURCHASE_SCIENCE;
+            button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
+            button->m_science.push_back(operationSalvageSkillId(skill));
+            if(TheMappedImageCollection)
+                button->setButtonImage(TheMappedImageCollection->findImageByName(icon));
+            button->friend_addToList(&m_commandButtons);
+            return button;
+        };
+        const Int role=operationSalvageSkillRole(player);
+        if(role==1 || role==2)
+            add(skillButton(13+role,role==1?"SalvageShortcutAmmo1":"SalvageShortcutAmmo2",
+                role==1?"SSToxinShells":"SNECMAttack"));
+        if(player->hasRadar())
+            add(findCommandButton("Command_SpySatelliteScanFromShortcut"));
+        if(operationSalvageExtractionHasBase(player))
+            add(skillButton(17,"SalvageShortcutExtraction","SSChinookDrop"));
         return;
     }
 #endif
@@ -3776,7 +3787,7 @@ Bool ControlBar::hasAnyShortcutSelection() const
 		const CommandButton *command;
 
 		win = m_specialPowerShortcutButtons[ i ];
-		if( win->winIsHidden() == TRUE )
+		if( !win || win->winIsHidden() == TRUE )
 			continue;
 
 		// get the command from the control
@@ -3798,7 +3809,12 @@ Bool ControlBar::canShowSpecialPowerShortcut() const
 {
 #if !RTS_GENERALS
     extern bool operationSalvageRadarRequired(const Player *);
-    if(operationSalvageRadarRequired(ThePlayerList->getLocalPlayer()))return true;
+    if(operationSalvageRadarRequired(ThePlayerList->getLocalPlayer()))
+    {
+        for(Int i=0;i<m_currentlyUsedSpecialPowersButtons;++i)
+            if(m_specialPowerShortcutButtons[i] && !m_specialPowerShortcutButtons[i]->winIsHidden())return true;
+        return false;
+    }
 #endif
 #ifdef RTS_GENERALS
 	// Special Powers in Generals do not have the ShortcutPower flag set and therefore this function
@@ -3823,7 +3839,12 @@ void ControlBar::updateSpecialPowerShortcut()
 	   !ThePlayerList || !ThePlayerList->getLocalPlayer())
 		return;
 
-	const Bool hasValidShortcutButton = canShowSpecialPowerShortcut();
+	#if !RTS_GENERALS
+    extern bool operationSalvageRadarRequired(const Player *);
+    if(operationSalvageRadarRequired(ThePlayerList->getLocalPlayer()))
+        populateSpecialPowerShortcut(ThePlayerList->getLocalPlayer());
+#endif
+    const Bool hasValidShortcutButton = canShowSpecialPowerShortcut();
 
 	if( hasValidShortcutButton &&
 		  m_specialPowerShortcutParent->winIsHidden() &&
@@ -3859,7 +3880,7 @@ void ControlBar::updateSpecialPowerShortcut()
 		// get the window
 		win = m_specialPowerShortcutButtons[ i ];
 
-		if( win->winIsHidden() == TRUE )
+		if( !win || win->winIsHidden() == TRUE )
 			continue;
 		// get the command from the control
 		command = (const CommandButton *)GadgetButtonGetData(win);
@@ -3875,15 +3896,15 @@ void ControlBar::updateSpecialPowerShortcut()
 		// is the command available
 
 		#if !RTS_GENERALS
-        if(command->getName().startsWithNoCase("SalvageShortcutAmmo") && !command->getScienceVec().empty())
+        if(command->getName().startsWithNoCase("SalvageShortcut") && !command->getScienceVec().empty())
         {
             const Int skill=operationSalvageSkillIndex(command->getScienceVec()[0]);
-            const Int seconds=operationSalvageAmmoSeconds(ThePlayerList->getLocalPlayer(),skill);
+            const Int seconds=skill==17?operationSalvageExtractionSeconds(ThePlayerList->getLocalPlayer()):operationSalvageAmmoSeconds(ThePlayerList->getLocalPlayer(),skill);
             win->winEnable(seconds==0);
             if(seconds<-1 || seconds>0)
             {
                 win->winSetStatus(WIN_STATUS_NOT_READY);
-                const Int percent=operationSalvageAmmoPercentReady(ThePlayerList->getLocalPlayer(),skill);
+                const Int percent=skill==17?operationSalvageExtractionPercent(ThePlayerList->getLocalPlayer()):operationSalvageAmmoPercentReady(ThePlayerList->getLocalPlayer(),skill);
                 if(percent>=0 && percent<100)GadgetButtonDrawInverseClock(win,percent,m_buildUpClockColor);
             }
             continue;
@@ -3966,7 +3987,7 @@ void ControlBar::drawSpecialPowerShortcutMultiplierText()
 		// get the window
 		win = m_specialPowerShortcutButtons[ i ];
 
-		if( win->winIsHidden() == TRUE )
+		if( !win || win->winIsHidden() == TRUE )
 			continue;
 		// get the command from the control
 		command = (const CommandButton *)GadgetButtonGetData(win);
@@ -3975,7 +3996,7 @@ void ControlBar::drawSpecialPowerShortcutMultiplierText()
 			continue;
 
 		#if !RTS_GENERALS
-        if(command->getName().startsWithNoCase("SalvageShortcutAmmo") && !command->getScienceVec().empty())
+        if(command->getName().startsWithNoCase("SalvageShortcut") && !command->getScienceVec().empty())
         {
             // Hero ammunition uses the stock cooldown sweep, not a text timer.
             GadgetButtonSetText(win,L"");
@@ -4040,7 +4061,7 @@ void ControlBar::animateSpecialPowerShortcut( Bool isOn )
 	Bool dontAnimate = TRUE;
 	for( Int i = 0; i < m_currentlyUsedSpecialPowersButtons; ++i )
 	{
-		if (m_specialPowerShortcutButtons[i]->winGetUserData())
+		if (m_specialPowerShortcutButtons[i] && m_specialPowerShortcutButtons[i]->winGetUserData())
 		{
 			dontAnimate = FALSE;
 			break;
@@ -4068,7 +4089,7 @@ void ControlBar::showSpecialPowerShortcut()
 	Bool dontAnimate = TRUE;
 	for( Int i = 0; i < m_currentlyUsedSpecialPowersButtons; ++i )
 	{
-		if (m_specialPowerShortcutButtons[i]->winGetUserData())
+		if (m_specialPowerShortcutButtons[i] && m_specialPowerShortcutButtons[i]->winGetUserData())
 		{
 			dontAnimate = FALSE;
 			break;

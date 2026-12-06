@@ -849,10 +849,13 @@ static Object *salvageExtractionBase(const Player *p)
     Object *best=nullptr;
     for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
         if(o->isKindOf(KINDOF_COMMANDCENTER) && !o->isEffectivelyDead() && !o->isDestroyed() &&
+           !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) && !o->testStatus(OBJECT_STATUS_SOLD) &&
            (o->getControllingPlayer()==p || p->getRelationship(o->getTeam())==ALLIES) &&
            (!best || o->getID()<best->getID()))best=o;
     return best;
 }
+bool operationSalvageExtractionHasBase(const Player *p)
+{ return p && TheGameLogic && operationSalvageSkillRole(p)>=0 && salvageExtractionBase(p)!=nullptr; }
 static bool salvageExtractionReserved(const Object *o)
 {
     for(const auto &m:salvageExtraction)if(m.aircraft!=INVALID_ID && m.target==o->getID())return true;
