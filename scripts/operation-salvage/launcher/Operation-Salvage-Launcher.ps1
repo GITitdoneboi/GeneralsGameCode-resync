@@ -34,7 +34,7 @@ try{
  $ref='refs/heads/verified-release'
  if(!$Offline){
   Write-Host 'Checking GitHub for the latest player release...'
-  try{Invoke-ReleaseGit @('--git-dir',$cache,'fetch','--no-tags',$remote,"refs/heads/$branch"+':refs/heads/downloaded-release')|Out-Host}
+  try{Invoke-ReleaseGit @('--git-dir',$cache,'fetch','--no-tags',$remote,"+refs/heads/${branch}:refs/heads/downloaded-release")|Out-Host}
   catch{Write-Warning 'GitHub unavailable or access denied. Using last verified release if available.'}
  }
  $candidate=& git --git-dir $cache rev-parse --verify refs/heads/downloaded-release 2>$null
@@ -77,6 +77,7 @@ try{
  $args2=@{ProfileRoot=$profile;NoShortcut=$true;PrepareOnly=($Mode -eq 'Repair');Windowed=$Windowed;Classic=$Classic;SafeMenu=$SafeMenu}
  & (Join-Path $dir 'Play-Operation-Salvage.ps1') @args2
 }finally{if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()}
+
 
 
 
