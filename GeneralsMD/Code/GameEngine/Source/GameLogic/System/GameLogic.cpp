@@ -1564,10 +1564,10 @@ static void salvageGLABridgeDefenses(Player *enemy,Object *anchor,const Coord3D 
 // The opening vehicle is scripted and temporary. Its name, cargo and orders
 // are stored by the normal object snapshot; the route points use Salvage's
 // existing checkpoint data.
-static void salvageStartHeroInsertion(const Coord3D &drop, Object *const heroes[3], Object *anchor)
+static void salvageStartHeroInsertion(const Coord3D &drop, Object *const heroes[3], Object *anchor, bool pier)
 {
     Player *owner = anchor->getControllingPlayer();
-    const char *type = "GLAVehicleBattleBus";
+    const char *type = pier ? "AmphibiousTransport" : "GLAVehicleBattleBus";
     const ThingTemplate *busTemplate = TheThingFactory->findTemplate(type);
     if (!busTemplate)
         return;
@@ -1598,7 +1598,17 @@ static void salvageStartHeroInsertion(const Coord3D &drop, Object *const heroes[
     }
 
     Coord3D start, stop;
-    if (!salvagePreviewFindSpot(desired, busTemplate, owner, start, anchor) ||
+    if (pier)
+    {
+        // Approach the refinery pier from the west and beach just south of it.
+        start = {drop.x - 355.0f, drop.y - 64.0f, 0};
+        if (!TheTerrainLogic->isUnderwater(start.x, start.y))
+            return;
+        start.z = TheTerrainLogic->getGroundHeight(start.x, start.y);
+        stop = {drop.x - 95.0f, drop.y - 64.0f, 0};
+        stop.z = TheTerrainLogic->getGroundHeight(stop.x, stop.y);
+    }
+    else if (!salvagePreviewFindSpot(desired, busTemplate, owner, start, anchor) ||
         !salvagePreviewFindSpot(drop, busTemplate, owner, stop, anchor))
         return;
     const Real angle = (Real)WWMath::Atan2(stop.y - start.y, stop.x - start.x);
@@ -1607,21 +1617,31 @@ static void salvageStartHeroInsertion(const Coord3D &drop, Object *const heroes[
         return;
     auto *ai = bus->getAI();
     auto *contain = bus->getContain();
-    if (!ai || !contain || !TheAI->pathfinder()->clientSafeQuickDoesPathExist(
-        ai->getLocomotorSet(), &start, &stop))
+    if (!ai || !contain || (!pier && !TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+        ai->getLocomotorSet(), &start, &stop)))
     {
         TheGameLogic->destroyObject(bus);
         return;
     }
 
     Int passengerCount = 0;
-    for (Object *hero : {heroes[0], heroes[1], heroes[2]})
+    for (Int index = 0; index < 3; ++index)
     {
+        Object *hero = heroes[index];
         if (hero && contain->isValidContainerFor(hero, TRUE))
         {
+            const Coord3D landing = *hero->getPosition();
             contain->addToContain(hero);
             if (hero->getContainedBy() == bus)
+            {
                 ++passengerCount;
+                if (pier)
+                {
+                    AsciiString name;
+                    name.format("salvage_pier_landing_%d", index);
+                    salvagePreviewRemember(name.str(), landing);
+                }
+            }
         }
     }
     if (passengerCount == 0)
@@ -1632,11 +1652,11 @@ static void salvageStartHeroInsertion(const Coord3D &drop, Object *const heroes[
 
     // Boarding frees the infantry footprints at the planned drop-off.
     Coord3D closerStop;
-    if (salvagePreviewFindSpot(drop, busTemplate, owner, closerStop, nullptr) &&
+    if (!pier && salvagePreviewFindSpot(drop, busTemplate, owner, closerStop, nullptr) &&
         TheAI->pathfinder()->clientSafeQuickDoesPathExist(ai->getLocomotorSet(), &start, &closerStop))
         stop = closerStop;
 
-    bus->setName(AsciiString("salvage_insertion_bus_arriving"));
+    bus->setName(AsciiString(pier ? "salvage_insertion_hovercraft_arriving" : "salvage_insertion_bus_arriving"));
     bus->setStatus(MAKE_OBJECT_STATUS_MASK(OBJECT_STATUS_UNSELECTABLE));
     bus->getBodyModule()->setIndestructible(TRUE);
     salvagePreviewRemember("salvage_insertion_stop", stop);
@@ -1668,8 +1688,11 @@ static void salvageHeroInsertionTick()
     for (Object *bus = TheGameLogic->getFirstObject(); bus; bus = bus->getNextObject())
     {
         const AsciiString &name = bus->getName();
-        const bool arriving = name.compareNoCase("salvage_insertion_bus_arriving") == 0;
-        if (!arriving && name.compareNoCase("salvage_insertion_bus_departing") != 0)
+        const bool pier = name.startsWithNoCase("salvage_insertion_hovercraft_");
+        const bool arriving = name.compareNoCase("salvage_insertion_bus_arriving") == 0 ||
+            name.compareNoCase("salvage_insertion_hovercraft_arriving") == 0;
+        if (!arriving && name.compareNoCase("salvage_insertion_bus_departing") != 0 &&
+            name.compareNoCase("salvage_insertion_hovercraft_departing") != 0)
             continue;
         auto *ai = bus->getAI();
         auto *contain = bus->getContain();
@@ -1680,9 +1703,40 @@ static void salvageHeroInsertionTick()
         };
         if (arriving && (distanceSquared(stop) <= 25.0f * 25.0f || frame >= 9 * LOGICFRAMES_PER_SECOND))
         {
+            Object *passengers[3] = {};
+            if (pier)
+            {
+                for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
+                {
+                    if (hero->getContainedBy() != bus)
+                        continue;
+                    const AsciiString &heroName = hero->getName();
+                    if (heroName.compareNoCase("salvage_hero_burton") == 0) passengers[0] = hero;
+                    if (heroName.compareNoCase("salvage_hero_lotus") == 0) passengers[1] = hero;
+                    if (heroName.compareNoCase("salvage_hero_kell") == 0) passengers[2] = hero;
+                }
+            }
             ai->aiEvacuateInstantly(FALSE, CMD_FROM_SCRIPT);
             if (contain->getContainCount() != 0)
                 contain->removeAllContained(FALSE);
+            // The water-side ramp must never leave heroes in the surf.
+            if (pier)
+            {
+                for (Int index = 0; index < 3; ++index)
+                {
+                    Object *hero = passengers[index];
+                    if (!hero)
+                        continue;
+                    AsciiString name;
+                    name.format("salvage_pier_landing_%d", index);
+                    Coord3D landing;
+                    if (operationSalvagePoint(name, landing) &&
+                        salvagePreviewFindSpot(landing, hero->getTemplate(), hero->getControllingPlayer(), landing, hero))
+                        hero->setPosition(&landing);
+                    else if (operationSalvagePoint(name, landing))
+                        hero->setPosition(&landing);
+                }
+            }
             if (std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
             {
                 AsciiString path = TheGlobalData->getPath_UserData();
@@ -1694,7 +1748,7 @@ static void salvageHeroInsertionTick()
                     fclose(trace);
                 }
             }
-            bus->setName(AsciiString("salvage_insertion_bus_departing"));
+            bus->setName(AsciiString(pier ? "salvage_insertion_hovercraft_departing" : "salvage_insertion_bus_departing"));
             ai->aiMoveToPosition(&departure, CMD_FROM_SCRIPT);
         }
         else if (!arriving && (distanceSquared(departure) <= 35.0f * 35.0f ||
@@ -1846,6 +1900,20 @@ static void operationSalvagePopulateCampaignPreview()
 	pos=salvageAlignedOffset(end, battlefield ? battlefield->supplyForward : 460.0f,
 		battlefield ? battlefield->supplyLateral : 70.0f, mainAngle);
     salvagePreviewSpawn("SupplyDock","salvage_enemy_supply_dock",neutral,pos,burton,hard?&mainAngle:nullptr);
+    if (battlefield)
+    {
+        Int index = 0;
+        for (const auto &supply : battlefield->extraSupplySites)
+        {
+            if (supply[0] == 0 && supply[1] == 0)
+                continue;
+            const Coord3D desired = {supply[0], supply[1], 0};
+            const Real angle = salvageRoadAlignedAngle(desired, 0.0f);
+            AsciiString name;
+            name.format("salvage_supply_drop_%d", ++index);
+            salvagePreviewSpawn("SupplyDock", name.str(), neutral, desired, burton, &angle);
+        }
+    }
 
 	// Salvage is distributed along the corridor so the players earn their base.
 	struct SalvagePlacement { const char *type,*name; Real fraction,offset; };
@@ -2019,8 +2087,8 @@ static void operationSalvagePopulateCampaignPreview()
 			salvagePreviewRemember(name.str(),*guard->getPosition());
 		}
 	}
-	if (map.endsWithNoCase("Maps\\MD_CHI04\\MD_CHI04.map"))
-		salvageStartHeroInsertion(heroStart, insertionHeroes, burton);
+	if (pierStart || map.endsWithNoCase("Maps\\MD_CHI04\\MD_CHI04.map"))
+		salvageStartHeroInsertion(heroStart, insertionHeroes, burton, pierStart);
 }
 
 static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, Player *pPlayer, const PlayerTemplate *pTemplate)
@@ -3594,8 +3662,17 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	DEBUG_LOG(("%s", Buf));
 	#endif
 
-	if (salvageCampaign && !loadingSaveGame)
-		operationSalvagePopulateCampaignPreview();
+	if (salvageCampaign)
+	{
+		AsciiString map = TheGlobalData->m_mapName;
+		if (TheGameState && TheGameState->isInSaveDirectory(map))
+			map = TheGameState->getSaveGameInfo()->pristineMapName;
+		const auto *battlefield = findSalvageBattlefield(map);
+		if (battlefield && battlefield->terrainBoundary)
+			TheTerrainLogic->setActiveBoundary(battlefield->terrainBoundary);
+		if (!loadingSaveGame)
+			operationSalvagePopulateCampaignPreview();
+	}
 
 	// The USA05 runtime layout has already supplied all units.
 	// place initial network buildings/units for ordinary maps
@@ -6341,7 +6418,7 @@ static void operationSalvageHealingTick()
 	{
         // Any living allied hero inside can repair the vehicle or building, even in combat.
         // Choose the lowest-ID eligible occupant so multiple heroes never stack
-        // the 5%/second repair rate or depend on iteration order.
+        // the repair rate or depend on iteration order.
         if (operationSalvageCanRepairContainer(hero))
         {
             Object *vehicle=hero->getContainedBy();
@@ -6358,7 +6435,8 @@ static void operationSalvageHealingTick()
                 if(body && body->getHealth()>0.0f)
                 {
                     const Real missing=body->getMaxHealth()-body->getHealth();
-                    const Real amount=body->getMaxHealth()*0.05f;
+                    const Real rate = vehicle->isKindOf(KINDOF_STRUCTURE) ? 0.01f : 0.05f;
+                    const Real amount = body->getMaxHealth() * rate;
                     if(missing>0.0f)
                         vehicle->attemptHealing(amount<missing ? amount : missing,hero);
                 }
@@ -6724,26 +6802,60 @@ static bool salvageExpansionAssigned(ObjectID id)
     for(const auto &search:salvageExpansionSearches)if(search.builder==id)return true;
     return salvageEconomyJob.kind && salvageEconomyJob.builder==id;
 }
+static void salvageExpansionFailureTrace(Int index, const SalvageExpansionSite &site,
+    const Object *builder, const char *reason)
+{
+    AsciiString path = TheGlobalData->getPath_UserData();
+    path.concat("salvage-expansion-failures.tsv");
+    if (FILE *file = fopen(path.str(), "a"))
+    {
+        fseek(file, 0, SEEK_END);
+        if (ftell(file) == 0)
+            fprintf(file, "frame\tsite\tstage\treason\tdock\tbuilder\tbuilder_x\tbuilder_y\ttarget_x\ttarget_y\tdeadline\n");
+        const Coord3D *pos = builder ? builder->getPosition() : nullptr;
+        fprintf(file, "%u\t%d\t%d\t%s\t%u\t%u\t%.1f\t%.1f\t%.1f\t%.1f\t%u\n",
+            TheGameLogic->getFrame(), index, site.stage, reason, (unsigned)site.dock, (unsigned)site.builder,
+            pos ? (double)pos->x : -1.0, pos ? (double)pos->y : -1.0,
+            (double)site.target.x, (double)site.target.y, site.deadline);
+        fclose(file);
+    }
+}
+
 static void operationSalvageAdvanceExpansion(Int working,Player *owner)
 {
     const UnsignedInt frame=TheGameLogic->getFrame();
     SalvageExpansionSite &site=salvageExpansionSites[working];
     Object *builder=TheGameLogic->findObjectByID(site.builder);
-    auto abandon=[&]() {
+    auto abandon = [&](const char *reason) {
         salvageExpansionTrace(working,site,"abandoned");
+        salvageExpansionFailureTrace(working, site, builder, reason);
         salvageClearRecovery(builder);
         if(salvageExpansionObjectAlive(builder,owner) && builder->getAI())
             builder->getAI()->aiIdle(CMD_FROM_AI);
         site.stage=-1;site.builder=INVALID_ID;site.deadline=frame+120*LOGICFRAMES_PER_SECOND;
     };
-    if(!salvageSupplyDock(TheGameLogic->findObjectByID(site.dock)) || !salvageExpansionObjectAlive(builder,owner) || !builder->getAI() || !builder->getAI()->getDozerAIInterface())
-    {abandon();return;}
-    if(frame>=site.deadline){abandon();return;}
+    if (!salvageSupplyDock(TheGameLogic->findObjectByID(site.dock)))
+    {abandon("dock_unavailable");return;}
+    if (!salvageExpansionObjectAlive(builder, owner))
+    {abandon("builder_unavailable");return;}
+    if (!builder->getAI() || !builder->getAI()->getDozerAIInterface())
+    {abandon("builder_missing_construction_ai");return;}
+    if (frame >= site.deadline)
+    {
+        const char *reason = site.foundation != INVALID_ID ? "construction_timeout" :
+            builder->isDisabled() ? "builder_disabled_timeout" :
+            builder->getAI()->getDozerAIInterface()->isAnyTaskPending() ? "builder_task_timeout" :
+            !site.targetChosen ? "plot_unavailable_timeout" :
+            salvageRoadDistance(*builder->getPosition(), site.target) > 130.0f * 130.0f ?
+                "travel_timeout" : "construction_start_timeout";
+        abandon(reason);
+        return;
+    }
     if(builder->isDisabled())return;
     if(site.foundation!=INVALID_ID)
     {
         Object *built=TheGameLogic->findObjectByID(site.foundation);
-        if(!salvageExpansionObjectAlive(built,owner)){abandon();return;}
+        if(!salvageExpansionObjectAlive(built,owner)){abandon("foundation_lost");return;}
         if(built->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))return;
         salvageExpansionTrace(working,site,"structure_complete");
         ++site.stage;site.foundation=INVALID_ID;site.targetChosen=FALSE;
@@ -6770,6 +6882,8 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
     {
         if(!salvageFindExpansionBuilding(builder,owner,plan,site,site.target))
         {
+            if (frame % (10 * LOGICFRAMES_PER_SECOND) == 0)
+                salvageExpansionFailureTrace(working, site, builder, "no_legal_plot");
             // Keep a functional supply outpost even if a secondary building
             // cannot fit there. Continue with the next native construction.
             if(site.stage>0)
@@ -6810,14 +6924,24 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
     salvageClearRecovery(builder);
     Coord3D pos=site.target;
     if(!salvageExpansionLegal(builder,owner,plan,pos,site.angle))
-    {site.targetChosen=FALSE;return;}
+    {
+        if (frame % (10 * LOGICFRAMES_PER_SECOND) == 0)
+            salvageExpansionFailureTrace(working, site, builder, "plot_failed_recheck");
+        site.targetChosen=FALSE;
+        return;
+    }
     if(Object *built=TheBuildAssistant->buildObjectNow(builder,plan,&pos,site.angle,owner))
     {
         built->setName(salvageExpansionBuildingName(working,site.stage));
         site.foundation=built->getID();site.deadline=frame+80*LOGICFRAMES_PER_SECOND;
         salvageExpansionTrace(working,site,"native_construction");
     }
-    else site.targetChosen=FALSE;
+    else
+    {
+        if (frame % (10 * LOGICFRAMES_PER_SECOND) == 0)
+            salvageExpansionFailureTrace(working, site, builder, "native_build_rejected");
+        site.targetChosen=FALSE;
+    }
     return;
 }
 

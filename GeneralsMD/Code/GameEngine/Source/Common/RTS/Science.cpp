@@ -43,7 +43,7 @@ ScienceStore* TheScienceStore = nullptr;
 namespace {
 struct SalvageSkill { const char *key; const wchar_t *name, *description; Int role, rank, prerequisite; };
 const SalvageSkill salvageSkills[] = {
-    {"SCIENCE_SalvageRepair", L"Field Repair", L"Automatically repair the allied vehicle or building you occupy by 5% of its maximum health per second. Rank 1.", -1,1,-1},
+    {"SCIENCE_SalvageRepair", L"Field Repair", L"Automatically repair the allied vehicle you occupy by 5% of its maximum health per second, or the building you occupy by 1% per second. Rank 1.", -1,1,-1},
     {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Increases an allied vehicle's firing rate by 25% while this hero is aboard. Rank 2 for Lotus; rank 1 for Burton and Kell.", -1,1,-1},
     {"SCIENCE_SalvageBuildingCharge", L"Remote Demolition", L"Unlock remotely detonated charges. Five-second timed charges are available from the start. Rank 4.", 0,4,-1},
     {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Demolition charges clear enemy crews and leave vehicles at 10% health or less, ready to capture. Rank 3.", 0,3,-1},
@@ -56,7 +56,7 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Rank 4.", 1,4,-1},
     {"SCIENCE_SalvageVehicleHack", L"Vehicle Hacking", L"Hack ground vehicles to eject enemy drivers and leave them available for infantry boarding. Rank 2.", 1,2,-1},
     {"SCIENCE_SalvageSniperFrenzy", L"Sniper Frenzy", L"Each consecutive sniper or anti-tank shot increases firing speed and range by 10 percentage points, up to 400% speed and 200% range. Resets when no eligible targets remain in range. Rank 5.", 2,5,-1},
-    {"SCIENCE_SalvageIncendiary", L"Overdrive", L"Each consecutive rifle shot increases firing speed and range by 10 percentage points, up to 400% speed and 200% range. Resets when no eligible targets remain in range. Rank 5.",0,5,-1},
+    {"SCIENCE_SalvageIncendiary", L"Overdrive", L"Each consecutive rifle shot increases firing speed by 10 percentage points, up to 150% of normal. Resets when no eligible targets remain in range. Rank 5.",0,5,-1},
     {"SCIENCE_SalvageEMP", L"Conversion Bolts", L"Activate for 20 seconds: shoot nearby enemy infantry every 0.5 seconds and immediately recruit them. No contact required. Recharge 120 seconds. Rank 4.",1,4,-1},
     {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Activate for 20 seconds: rifle hits ground vehicles for 120 damage per shot (two hits destroy a standard Humvee). Recharge 120 seconds. Rank 4.",2,4,-1},
     {"SCIENCE_SalvageLotusAutoAttack", L"Crossbow Auto-Attack", L"Automatically tranquilize nearby enemy infantry while idle. Rank 3.",1,3,-1},

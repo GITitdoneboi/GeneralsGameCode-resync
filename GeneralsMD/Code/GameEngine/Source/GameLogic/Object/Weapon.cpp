@@ -1970,18 +1970,23 @@ WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *sourc
     return 0;
 }
 
+static bool salvageBurtonFrenzy(const Object *source)
+{
+    return source && source->getName().startsWithNoCase("salvage_hero_burton");
+}
+
 static bool salvageFrenzyEnabled(const Object *source, const Weapon *weapon)
 {
     return source && operationSalvageOpeningEnabled() && operationSalvageParticipant(source->getControllingPlayer()) &&
         ((source->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageSkillUnlocked(source,12) && weapon->getDamageType()==DAMAGE_SNIPER) ||
-         (source->getName().startsWithNoCase("salvage_hero_burton") && operationSalvageSkillUnlocked(source,13) && weapon->getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0)) &&
+         (salvageBurtonFrenzy(source) && operationSalvageSkillUnlocked(source,13) && weapon->getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0)) &&
         !source->isEffectivelyDead() && !source->isDestroyed() &&
         (!source->getContainedBy() || source->getContainedBy()->isKindOf(KINDOF_STRUCTURE));
 }
 
 static bool salvageFrenzyTarget(const Object *source,const Object *target)
 {
-    if(source->getName().startsWithNoCase("salvage_hero_burton"))return target && source->getRelationship(target)==ENEMIES && (target->isKindOf(KINDOF_INFANTRY) || target->isKindOf(KINDOF_STRUCTURE) || (target->isKindOf(KINDOF_VEHICLE) && (!target->isKindOf(KINDOF_AIRCRAFT) || operationSalvageSkillUnlocked(source,4))));
+    if(salvageBurtonFrenzy(source))return target && source->getRelationship(target)==ENEMIES && (target->isKindOf(KINDOF_INFANTRY) || target->isKindOf(KINDOF_STRUCTURE) || (target->isKindOf(KINDOF_VEHICLE) && (!target->isKindOf(KINDOF_AIRCRAFT) || operationSalvageSkillUnlocked(source,4))));
     return target && (target->isKindOf(KINDOF_INFANTRY) ||
         (operationSalvageAmmoActive(source,15) && target->isKindOf(KINDOF_VEHICLE) &&
          !target->isKindOf(KINDOF_AIRCRAFT))) && source->getRelationship(target)==ENEMIES;
@@ -2019,7 +2024,7 @@ void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraB
 	const WeaponBonusSet* extra = m_template->getExtraBonus();
 	if (extra)
 		extra->appendBonuses(flags, bonus);
-    if(m_salvageFrenzyShots && salvageFrenzyEnabled(source,this))
+    if(m_salvageFrenzyShots && !salvageBurtonFrenzy(source) && salvageFrenzyEnabled(source,this))
         bonus.setField(WeaponBonus::RANGE,bonus.getField(WeaponBonus::RANGE)*(1.0f+0.1f*(std::min)(m_salvageFrenzyShots,10u)));
     // Multiply only the existing firing-rate bonus once. The stock calculation
     // divides the shot/clip delay by RATE_OF_FIRE (1.25x means 80% delay).
@@ -2853,7 +2858,9 @@ Bool Weapon::privateFireWeapon(
 
         const bool frenzyShot=salvageFrenzyEnabled(sourceObj,this) && victimObj &&
             salvageFrenzyTarget(sourceObj,victimObj);
-        if(frenzyShot && m_salvageFrenzyShots<30)++m_salvageFrenzyShots;
+        const UnsignedInt frenzyShotCap = salvageBurtonFrenzy(sourceObj) ? 5u : 30u;
+        if (frenzyShot)
+            m_salvageFrenzyShots = (std::min)(m_salvageFrenzyShots, frenzyShotCap - 1) + 1;
 		m_lastFireFrame = now;
 		--m_ammoInClip;
 		--m_maxShotCount;
@@ -2910,7 +2917,7 @@ Bool Weapon::privateFireWeapon(
         if(frenzyShot && m_whenWeCanFireAgain>now && m_status!=OUT_OF_AMMO)
         {
             const UnsignedInt delay=m_whenWeCanFireAgain-now;
-            const UnsignedInt rate=100+10*(std::min)(m_salvageFrenzyShots,30u);
+            const UnsignedInt rate = 100 + 10 * m_salvageFrenzyShots;
             m_whenWeCanFireAgain=now+(delay*100+rate-1)/rate;
         }
 	}
