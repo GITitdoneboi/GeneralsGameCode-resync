@@ -1985,12 +1985,19 @@ static bool salvageFrenzyEnabled(const Object *source, const Weapon *weapon)
         (!source->getContainedBy() || source->getContainedBy()->isKindOf(KINDOF_STRUCTURE));
 }
 
+static bool salvageFrenzyTarget(const Object *source,const Object *target)
+{
+    return target && (target->isKindOf(KINDOF_INFANTRY) ||
+        (operationSalvageAmmoActive(source,15) && target->isKindOf(KINDOF_VEHICLE) &&
+         !target->isKindOf(KINDOF_AIRCRAFT))) && source->getRelationship(target)==ENEMIES;
+}
+
 void Weapon::updateSalvageSniperFrenzy(const Object *source)
 {
     if(!m_salvageFrenzyShots)return;
     if(salvageFrenzyEnabled(source,this))
         for(const Object *target=TheGameLogic->getFirstObject();target;target=target->getNextObject())
-            if(target->isKindOf(KINDOF_INFANTRY) && !target->isDestroyed() && !target->isEffectivelyDead() &&
+            if(salvageFrenzyTarget(source,target) && !target->isDestroyed() && !target->isEffectivelyDead() &&
                !target->isContained() && source->getRelationship(target)==ENEMIES &&
                target->getShroudedStatus(source->getControllingPlayer()->getPlayerIndex())==OBJECTSHROUD_CLEAR &&
                isWithinAttackRange(source,target))return;
@@ -2848,7 +2855,7 @@ Bool Weapon::privateFireWeapon(
 		}
 
         const bool frenzyShot=salvageFrenzyEnabled(sourceObj,this) && victimObj &&
-            victimObj->isKindOf(KINDOF_INFANTRY) && sourceObj->getRelationship(victimObj)==ENEMIES;
+            salvageFrenzyTarget(sourceObj,victimObj);
         if(frenzyShot && m_salvageFrenzyShots<10)++m_salvageFrenzyShots;
 		m_lastFireFrame = now;
 		--m_ammoInClip;

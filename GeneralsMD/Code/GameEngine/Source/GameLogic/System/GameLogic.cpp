@@ -5430,6 +5430,9 @@ static void salvageRecruitSeekGarrison(Object *soldier,bool conversion=false)
     if(!ai || !soldier->isKindOf(KINDOF_INFANTRY))return;
     Object *best=nullptr;
     Real bestDist=0.0f;
+    unsigned originalVehicle=0;
+    if(conversion)std::sscanf(soldier->getName().str(),"salvage_hack_driver_%u",&originalVehicle);
+    bool bestOriginal=false;
     const Coord3D origin=*soldier->getPosition();
     Region3D extent;TheTerrainLogic->getExtent(&extent);
     // Reserve targets already approached by friendly infantry so a burst of
@@ -5449,22 +5452,24 @@ static void salvageRecruitSeekGarrison(Object *soldier,bool conversion=false)
         const ContainModuleInterface *contain=building->getContain();
         if(!contain)continue;
         if(conversion && (contain->getContainCount()!=0 || std::find(reserved.begin(),reserved.end(),building->getID())!=reserved.end()))continue;
-        if(soldier->getRelationship(building)!=ALLIES &&
+        if(!vehicle && soldier->getRelationship(building)!=ALLIES &&
            (building->getControllingPlayer()!=ThePlayerList->getNeutralPlayer() || contain->getContainCount()!=0))continue;
         if(vehicle)
         {
             if(!operationSalvageCanBoardVehicle(soldier,building))continue;
+            if(!building->isDisabledByType(DISABLED_UNMANNED) && building->getControllingPlayer()!=ThePlayerList->getNeutralPlayer())continue;
         }
         else if(!contain->isGarrisonable() || !contain->isValidContainerFor(soldier,TRUE))continue;
-        if(!TheActionManager->canEnterObject(soldier,building,CMD_FROM_PLAYER,CHECK_CAPACITY))continue;
+        if(!vehicle && !TheActionManager->canEnterObject(soldier,building,CMD_FROM_PLAYER,CHECK_CAPACITY))continue;
         const Real dist=ThePartitionManager->getDistanceSquared(soldier,building,FROM_BOUNDINGSPHERE_2D);
-        if(best && (dist>bestDist || (dist==bestDist && building->getID()>=best->getID())))continue;
+        const bool original=vehicle && originalVehicle!=0 && (unsigned)building->getID()==originalVehicle;
+        if(best && (bestOriginal>original || (bestOriginal==original && (dist>bestDist || (dist==bestDist && building->getID()>=best->getID())))))continue;
         const Coord3D centre=*building->getPosition();
         const Real radius=building->getGeometryInfo().getBoundingCircleRadius()+12.0f;
         const Real dx=origin.x-centre.x,dy=origin.y-centre.y,len=(Real)Sqrt(dx*dx+dy*dy);
         const Real ux=len>0.1f?dx/len:1.0f,uy=len>0.1f?dy/len:0.0f;
         const Real directions[5][2]={{ux,uy},{1,0},{-1,0},{0,1},{0,-1}};
-        bool reachable=false;
+        bool reachable=vehicle && dx*dx+dy*dy<=40.0f*40.0f;
         for(Int i=0;i<5 && !reachable;++i)
         {
             Coord3D approach={centre.x+radius*directions[i][0],centre.y+radius*directions[i][1],0};
@@ -5473,9 +5478,14 @@ static void salvageRecruitSeekGarrison(Object *soldier,bool conversion=false)
             approach.z=TheTerrainLogic->getGroundHeight(approach.x,approach.y);
             reachable=TheAI->pathfinder()->clientSafeQuickDoesPathExist(ai->getLocomotorSet(),&origin,&approach);
         }
-        if(reachable){best=building;bestDist=dist;}
+        if(reachable){best=building;bestDist=dist;bestOriginal=original;}
     }
-    if(best)ai->aiEnter(best,CMD_FROM_SCRIPT);
+    if(best)
+    {
+        const Real dx=origin.x-best->getPosition()->x,dy=origin.y-best->getPosition()->y;
+        if(conversion && best->isKindOf(KINDOF_VEHICLE) && dx*dx+dy*dy<40.0f*40.0f && operationSalvageBoardVehicle(soldier,best))return;
+        ai->aiEnter(best,CMD_FROM_SCRIPT);
+    }
 }
 
 // Conversion ammunition skips neutral incapacitation and contact recruitment.
@@ -5544,7 +5554,7 @@ static void operationSalvageRecruitTick()
         target->clearDisabled(DISABLED_EMP);
         target->setTeam(owner->getDefaultTeam());
         target->getAI()->aiIdle(CMD_FROM_SCRIPT);
-        salvageRecruitSeekGarrison(target);
+        salvageRecruitSeekGarrison(target,true);
         lotus->setSalvageRecruitReadyFrame(frame+2*LOGICFRAMES_PER_SECOND);
         lotus->getAI()->aiIdle(CMD_FROM_SCRIPT);
         owner->addSkillPoints(25);
@@ -6085,7 +6095,7 @@ static bool operationSalvageCanBandage(const Object *hero, UnsignedInt frame)
 }
 
 extern bool operationSalvageSkillUnlocked(const Object *,Int);
-static bool operationSalvageCanRepairVehicle(const Object *hero)
+static bool operationSalvageCanRepairContainer(const Object *hero)
 {
     if(!hero || !hero->isKindOf(KINDOF_HERO) || !operationSalvageSkillUnlocked(hero,0) ||
        !operationSalvageParticipant(hero->getControllingPlayer()) ||
@@ -6093,7 +6103,7 @@ static bool operationSalvageCanRepairVehicle(const Object *hero)
        hero->isDestroyed() || hero->isEffectivelyDead() || !hero->isContained())
         return false;
     const Object *vehicle=hero->getContainedBy();
-    return vehicle && vehicle->isKindOf(KINDOF_VEHICLE) && !vehicle->isKindOf(KINDOF_STRUCTURE) &&
+    return vehicle && (vehicle->isKindOf(KINDOF_VEHICLE) || vehicle->isKindOf(KINDOF_STRUCTURE)) &&
            vehicle->getContain() && !vehicle->isDestroyed() && !vehicle->isEffectivelyDead() &&
            hero->getRelationship(vehicle)==ALLIES;
 }
@@ -6106,10 +6116,10 @@ static void operationSalvageHealingTick()
 	const UnsignedInt frame = TheGameLogic->getFrame();
 	for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
 	{
-        // Any living allied hero aboard can repair the vehicle, even in combat.
+        // Any living allied hero inside can repair the vehicle or building, even in combat.
         // Choose the lowest-ID eligible occupant so multiple heroes never stack
         // the 5%/second repair rate or depend on iteration order.
-        if (operationSalvageCanRepairVehicle(hero))
+        if (operationSalvageCanRepairContainer(hero))
         {
             Object *vehicle=hero->getContainedBy();
             const ContainedItemsList *items=vehicle->getContain()->getContainedItemsList();
@@ -6117,7 +6127,7 @@ static void operationSalvageHealingTick()
             if(items)
                 for(const Object *other:*items)
                     if(other && other->getID()<hero->getID() &&
-                       other->getContainedBy()==vehicle && operationSalvageCanRepairVehicle(other))
+                       other->getContainedBy()==vehicle && operationSalvageCanRepairContainer(other))
                     {first=false;break;}
             if(first)
             {

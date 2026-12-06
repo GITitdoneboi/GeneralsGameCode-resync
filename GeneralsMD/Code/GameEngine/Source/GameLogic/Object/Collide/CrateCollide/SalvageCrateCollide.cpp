@@ -65,7 +65,7 @@ Bool SalvageCrateCollide::isValidToExecute( const Object *other ) const
 		return FALSE;
 
 	// Only salvage units can pick up a Salvage crate
-	if( ! other->getTemplate()->isKindOf( KINDOF_SALVAGER ) )
+	if( !operationSalvageParticipant(other->getControllingPlayer()) && ! other->getTemplate()->isKindOf( KINDOF_SALVAGER ) )
 		return FALSE;
 
 	return TRUE;
@@ -74,7 +74,7 @@ Bool SalvageCrateCollide::isValidToExecute( const Object *other ) const
 //-------------------------------------------------------------------------------------------------
 Bool SalvageCrateCollide::executeCrateBehavior( Object *other )
 {
-	if( eligibleForArmorSet(other) )// No percent chance on this one, if you can get it, you get it.
+	if(operationSalvageParticipant(other->getControllingPlayer())) { doMoney(other); return TRUE; } else if( eligibleForArmorSet(other) )// No percent chance on this one, if you can get it, you get it.
 	{
 		doArmorSet(other);
 

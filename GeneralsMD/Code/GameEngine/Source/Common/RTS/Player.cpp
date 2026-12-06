@@ -2497,6 +2497,23 @@ void Player::doBountyForKill(const Object* killer, const Object* victim)
     // but never credit the shared treasury for a kill.
     if(salvage && victim->isKindOf(KINDOF_INFANTRY))return;
     const bool salvageUnit=salvage && !victim->isKindOf(KINDOF_STRUCTURE);
+    if(salvage && victim->isKindOf(KINDOF_VEHICLE))
+    {
+        const ThingTemplate *crateType=TheThingFactory->findTemplate(AsciiString("SalvageCrate"));
+        if(crateType)
+        {
+            Coord3D pos=*victim->getPosition();
+            FindPositionOptions options;
+            options.minRadius=0.0f; options.maxRadius=125.0f;
+            options.relationshipObject=victim;
+            options.flags=FPF_IGNORE_ALLY_OR_NEUTRAL_UNITS;
+            Coord3D drop;
+            if(ThePartitionManager->findPositionAround(&pos,&options,&drop))pos=drop;
+            Object *crate=TheThingFactory->newObject(crateType,nullptr);
+            crate->setPosition(&pos);
+            crate->setLayer(victim->getLayer());
+        }
+    }
 #if RETAIL_COMPATIBLE_CRC
 	Int bounty = salvageUnit ? Int((Int64(costToBuild)*75+99)/100) : REAL_TO_INT_CEIL(costToBuild * m_cashBountyPercent);
 #else

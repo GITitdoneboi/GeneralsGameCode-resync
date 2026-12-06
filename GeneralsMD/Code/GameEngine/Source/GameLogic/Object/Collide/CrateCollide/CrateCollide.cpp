@@ -179,7 +179,7 @@ Bool CrateCollide::isValidToExecute( const Object *other ) const
 	if( md->m_isHumanOnlyPickup  &&  other->getControllingPlayer() && (other->getControllingPlayer()->getPlayerType() != PLAYER_HUMAN) )
 		return FALSE; // Human only mission crate
 
-	if( (md->m_pickupScience != SCIENCE_INVALID)  &&  other->getControllingPlayer()  &&  !other->getControllingPlayer()->hasScience(md->m_pickupScience) )
+	if( !(getObject()->isSalvageCrate() && operationSalvageParticipant(other->getControllingPlayer())) && (md->m_pickupScience != SCIENCE_INVALID)  &&  other->getControllingPlayer()  &&  !other->getControllingPlayer()->hasScience(md->m_pickupScience) )
 		return FALSE; // Science required to pick this up
 
 	if( other->isKindOf( KINDOF_PARACHUTE ) )

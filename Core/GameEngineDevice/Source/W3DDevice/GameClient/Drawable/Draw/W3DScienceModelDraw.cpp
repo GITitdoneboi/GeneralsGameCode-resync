@@ -31,6 +31,8 @@
 
 #include "Common/GameUtility.h"
 #include "Common/Player.h"
+#include "GameClient/Drawable.h"
+#include "Common/ThingTemplate.h"
 #include "Common/PlayerList.h"
 #include "Common/Science.h"
 #include "Common/Xfer.h"
@@ -85,7 +87,7 @@ void W3DScienceModelDraw::doDrawModule(const Matrix3D* transformMtx)
 
 	Player* player = rts::getObservedOrLocalPlayer();
 
-	if( !player->hasScience(science) && player->isPlayerActive() )
+	if( !player->hasScience(science) && player->isPlayerActive() && !(operationSalvageParticipant(player) && getDrawable()->getTemplate()->getName().compareNoCase("SalvageCrate")==0) )
 	{
 		// We just don't draw for people without our science except for Observers
 		setHidden( TRUE );
