@@ -50,6 +50,7 @@
 #include "GameClient/GadgetCheckBox.h"
 #include "GameClient/MessageBox.h"
 #include "GameClient/MapUtil.h"
+#include "Common/SalvageBattlefield.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/GameWindowTransitions.h"
 #include "GameClient/ChallengeGenerals.h"
@@ -161,7 +162,7 @@ static bool fixedSalvageLobby()
 {
     const LANGameInfo *game=TheLAN?TheLAN->GetMyGame():nullptr;
     return GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0) &&
-        game && game->getMap().endsWithNoCase("MD_USA05.map");
+        game && findSalvageBattlefield(game->getMap());
 }
 static bool salvageLobbyStarting=false;
 static bool applyingSalvageLobby=false;
@@ -557,7 +558,22 @@ static void lockSalvageLobbyControls()
     hideSalvageFixedCombo(superweaponDropdown);
     hideSalvageFixedCombo(cameraHeightDropdown);
     if(checkboxResync){checkboxResync->winEnable(FALSE);if(!checkboxResync->winIsHidden())checkboxResync->winHide(TRUE);}
-    if(buttonSelectMap){buttonSelectMap->winEnable(FALSE);if(!buttonSelectMap->winIsHidden())buttonSelectMap->winHide(TRUE);}
+    if (buttonSelectMap)
+    {
+        if (buttonSelectMap->winIsHidden())
+            buttonSelectMap->winHide(FALSE);
+        buttonSelectMap->winEnable(TheLAN->AmIHost() && !salvageLobbyStarting &&
+            !TheLAN->GetMyGame()->isGameInProgress());
+    }
+    GameWindow *mapTitle = TheWindowManager->winGetWindowFromId(parentLanGameOptions,
+        TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextMapPreview"));
+    if (mapTitle)
+    {
+        const auto *map = findSalvageBattlefield(TheLAN->GetMyGame()->getMap());
+        const UnicodeString name(map->displayName);
+        if (GadgetStaticTextGetText(mapTitle).compare(name) != 0)
+            GadgetStaticTextSetText(mapTitle, name);
+    }
     hideSalvageCashLabel(parentLanGameOptions,TheGameText->fetch("GUI:Team"));
     GameWindow *faction=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextFaction"));
     if(faction && GadgetStaticTextGetText(faction).compare(UnicodeString(L"HERO / ARMY"))!=0)
@@ -815,7 +831,7 @@ void StartPressed()
 
 	if(isReady)
 	{
-		if(myGame->getMap().endsWithNoCase("MD_USA05.map"))
+		if(findSalvageBattlefield(myGame->getMap()))
 		{
 			Int humans=0,ais=0,humanTeam=-2,aiTeam=-2;bool heroes[3]={};bool valid=true;
 			for(Int n=0;n<MAX_SLOTS;++n)
@@ -874,7 +890,7 @@ void StartPressed()
 void LANEnableStartButton(Bool enabled)
 {
 	buttonStart->winEnable(enabled);
-	buttonSelectMap->winEnable(enabled && !fixedSalvageLobby());
+	buttonSelectMap->winEnable(enabled);
     if(enabled)salvageLobbyStarting=false;
 }
 
@@ -959,7 +975,7 @@ static void handlePlayerTemplateSelection(int index)
 			return;
 
 		Int oldTemplate = slot->getPlayerTemplate();
-		if(myGame->getMap().endsWithNoCase("MD_USA05.map") && slot->isHuman() && playerTemplate>=0)
+		if(findSalvageBattlefield(myGame->getMap()) && slot->isHuman() && playerTemplate>=0)
 		{
 			for(Int n=0;n<MAX_SLOTS;++n)
 			{
@@ -1404,7 +1420,7 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
 		slot->setPlayerTemplate( pref.getPreferredFaction() );
 		slot->setNATBehavior(FirewallHelperClass::FIREWALL_TYPE_SIMPLE);
 		game->setMap( GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0) ?
-            AsciiString("Maps\\MD_USA05\\MD_USA05.map") : pref.getPreferredMap() );
+            AsciiString(salvageBattlefields[0].path) : pref.getPreferredMap() );
     game->setStartingCash( pref.getStartingCash() );
     game->setSuperweaponRestriction( pref.getSuperweaponLimit() );
     game->setCameraHeight(getLocalCameraHeight());
@@ -1467,8 +1483,6 @@ void LanGameOptionsMenuInit( WindowLayout *layout, void *userData )
     {
         GameWindow *title=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextTitle"));
         if(title)GadgetStaticTextSetText(title,UnicodeString(L"MISSION BRIEFING"));
-        GameWindow *mapTitle=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextMapPreview"));
-        if(mapTitle)GadgetStaticTextSetText(mapTitle,UnicodeString(L"USA 5"));
         applySalvageMenuTheme(parentLanGameOptions,true);
         GameWindow *panel=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:GadgetParent"));
         applySalvageMenuTheme(panel,true);
@@ -1888,7 +1902,7 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				else if(controlID==buttonCheckpointID){selectCheckpointControl();return MSG_HANDLED;}
                 else if ( controlID == buttonSelectMapID )
 				{
-                    if(fixedSalvageLobby())return MSG_HANDLED;
+                    if(!TheLAN->AmIHost())return MSG_HANDLED;
 					//buttonBack->winEnable( false );
 
 					mapSelectLayout = TheWindowManager->winCreateLayout( "Menus/LanMapSelectMenu.wnd" );

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string]$PackageDirectory,[string]$Binary='D:\GeneralsGameCode-resync\build\vulkan-x64-msvc\GeneralsMD\generalszh.exe')
 $ErrorActionPreference='Stop'
 $repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
@@ -19,6 +19,12 @@ try{
   foreach($f in $old.files.PSObject.Properties){if($f.Name -notin $m.files.PSObject.Properties.Name){Remove-Item -LiteralPath (Join-Path $stage $f.Name)}}
  }else{
   $Binary=(Resolve-Path -LiteralPath $Binary).Path
+  $revision=& git -C $repo rev-parse HEAD
+  if($LASTEXITCODE -ne 0 -or $revision -notmatch '^[a-f0-9]{40}$'){throw 'Cannot identify source revision'}
+  $changes=& git --no-optional-locks -C $repo status --porcelain --untracked-files=no
+  if($LASTEXITCODE -ne 0 -or $changes){throw 'Publish requires a clean tracked source checkout'}
+  $binaryText=[Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Binary))
+  if(!$binaryText.Contains($revision)){throw "Executable does not identify source revision $revision. Build it from the clean checkout before publishing."}
   & python (Join-Path $repo 'scripts\inspect-private-lan-imports.py') $Binary --sdk-free
   if($LASTEXITCODE){throw 'Executable dependency audit failed'}
   Copy-Item -LiteralPath $Binary -Destination (Join-Path $stage 'generalszh-salvage-lan.exe') -Force
@@ -29,8 +35,8 @@ try{
   Get-ChildItem -LiteralPath $stage -File | Where-Object {$_.Name -ne 'manifest.json'} | Sort-Object Name | ForEach-Object {$files[$_.Name]=(Get-FileHash -LiteralPath $_.FullName).Hash}
   $changed=@($files.Keys|Where-Object {$old.files.$_ -ne $files[$_]})
   if(!$changed.Count -and $files.Count -eq @($old.files.PSObject.Properties).Count){Write-Host 'Latest player files already published.';return}
-  $revision=(& git -C $repo rev-parse HEAD).Trim()
-  $m=[ordered]@{sourceRevision=$revision;map='USA05';files=$files}
+
+  $m=[ordered]@{sourceRevision=$revision;maps=@('USA05','CHI04','GLA05','CHI05');files=$files}
   Write-Host ('Changed files: '+($changed -join ', '))
  }
  $m|ConvertTo-Json -Depth 5|Set-Content (Join-Path $stage 'manifest.json') -Encoding ASCII

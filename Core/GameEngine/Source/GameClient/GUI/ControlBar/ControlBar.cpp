@@ -3499,21 +3499,13 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
 			!player->isLocalPlayer() || m_currentlyUsedSpecialPowersButtons == 0 ||
 			m_specialPowerShortcutButtons == nullptr || m_specialPowerShortcutButtonParents == nullptr)
 		return;
-	for( i = 0; i < MAX_SPECIAL_POWER_SHORTCUTS; ++i )
-	{
-		if (m_specialPowerShortcutButtons[i])
-			m_specialPowerShortcutButtons[i]->winHide(TRUE);
-		if (m_specialPowerShortcutButtonParents[i])
-			m_specialPowerShortcutButtonParents[i]->winHide(TRUE);
-
-	}
-
 	#if !RTS_GENERALS
     extern bool operationSalvageRadarRequired(const Player *);
     if(operationSalvageRadarRequired(player))
     {
         // Fill existing shortcut slots from top to bottom with currently relevant powers.
         Int slots[MAX_SPECIAL_POWER_SHORTCUTS], count=0;
+        bool active[MAX_SPECIAL_POWER_SHORTCUTS] = {};
         for(Int i=0;i<MAX_SPECIAL_POWER_SHORTCUTS;++i)
             if(m_specialPowerShortcutButtons[i] && m_specialPowerShortcutButtonParents[i])
             {
@@ -3532,11 +3524,14 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
         {
             if(!entry || next>=count)return;
             const Int slot=slots[next++];
+            active[slot] = true;
             m_currentlyUsedSpecialPowersButtons=MAX(m_currentlyUsedSpecialPowersButtons,slot+1);
             if(GadgetButtonGetData(m_specialPowerShortcutButtons[slot])!=entry)
                 setControlCommand(m_specialPowerShortcutButtons[slot],entry);
-            m_specialPowerShortcutButtons[slot]->winHide(FALSE);
-            m_specialPowerShortcutButtonParents[slot]->winHide(FALSE);
+            if (m_specialPowerShortcutButtons[slot]->winIsHidden())
+                m_specialPowerShortcutButtons[slot]->winHide(FALSE);
+            if (m_specialPowerShortcutButtonParents[slot]->winIsHidden())
+                m_specialPowerShortcutButtonParents[slot]->winHide(FALSE);
             GadgetButtonSetAltSound(m_specialPowerShortcutButtons[slot],"GUIGenShortcutClick");
         };
         auto skillButton=[&](Int skill,const char *name,const char *icon)->const CommandButton *
@@ -3561,9 +3556,27 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
             add(findCommandButton("Command_SpySatelliteScanFromShortcut"));
         if(operationSalvageExtractionHasBase(player))
             add(skillButton(17,"SalvageShortcutExtraction","SSChinookDrop"));
+        for (Int slot = 0; slot < MAX_SPECIAL_POWER_SHORTCUTS; ++slot)
+        {
+            if (active[slot])
+                continue;
+            if (m_specialPowerShortcutButtons[slot] && !m_specialPowerShortcutButtons[slot]->winIsHidden())
+                m_specialPowerShortcutButtons[slot]->winHide(TRUE);
+            if (m_specialPowerShortcutButtonParents[slot] && !m_specialPowerShortcutButtonParents[slot]->winIsHidden())
+                m_specialPowerShortcutButtonParents[slot]->winHide(TRUE);
+        }
         return;
     }
 #endif
+	for( i = 0; i < MAX_SPECIAL_POWER_SHORTCUTS; ++i )
+	{
+		if (m_specialPowerShortcutButtons[i])
+			m_specialPowerShortcutButtons[i]->winHide(TRUE);
+		if (m_specialPowerShortcutButtonParents[i])
+			m_specialPowerShortcutButtonParents[i]->winHide(TRUE);
+
+	}
+
     // get command set
 	if(player->getPlayerTemplate()->getSpecialPowerShortcutCommandSet().isEmpty() )
 		return;

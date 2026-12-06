@@ -42,7 +42,8 @@
 //
 //-----------------------------------------------------------------------------
 
-#include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "PreRTS.h"
+#include "Common/SalvageBattlefield.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #define DEFINE_SCIENCE_AVAILABILITY_NAMES
 
@@ -3893,7 +3894,7 @@ bool operationSalvageCampaignPreview()
 		AsciiString map=TheGlobalData->m_mapName;
 		if(TheGameState && TheGameState->isInSaveDirectory(map))
 			map=TheGameState->getSaveGameInfo()->pristineMapName;
-		return map.endsWithNoCase("Maps\\MD_USA05\\MD_USA05.map");
+		return findSalvageBattlefield(map) != nullptr;
 	}
 	// A local preview flag must never alter an online match or a normal campaign.
 	if (!TheGameLogic || !TheGlobalData || !TheGameLogic->isInSinglePlayerGame() ||
@@ -3907,9 +3908,8 @@ bool operationSalvageCampaignPreview()
 	for (const char *c = base; *c; ++c)
 		if (*c == '/' || *c == '\\')
 			base = c + 1;
-	return (name.compareNoCase("MD_USA05.map") == 0 ||
-		name.compareNoCase("MD_GLA03.map") == 0 ||
-		name.compareNoCase("MD_GLA05.map") == 0) &&
+	return (findSalvageBattlefield(TheGlobalData->m_mapName) ||
+		name.compareNoCase("MD_GLA03.map") == 0) &&
 		name.compareNoCase(base) == 0;
 #else
 	return false;

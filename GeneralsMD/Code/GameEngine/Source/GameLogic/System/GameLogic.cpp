@@ -78,6 +78,7 @@
 #include "GameClient/InGameUI.h"
 #include "GameClient/LoadScreen.h"
 #include "GameClient/MapUtil.h"
+#include "Common/SalvageBattlefield.h"
 #include "GameClient/Mouse.h"
 #include "GameClient/ParticleSys.h"
 #include "GameClient/TerrainVisual.h"
@@ -746,7 +747,7 @@ static Object *salvagePreviewSpawn(const char *type, const char *name, Player *o
 static bool operationSalvageHardPreview()
 {
 	return operationSalvageCampaignPreview() &&
-		(TheGameLogic->isInLanGame() || TheGlobalData->m_mapName.endsWithNoCase("MD_USA05.map"));
+		(TheGameLogic->isInLanGame() || findSalvageBattlefield(TheGlobalData->m_mapName));
 }
 
 // Only the isolated terrain preview uses this route state. It is rebuilt
@@ -844,18 +845,23 @@ extern ScienceType operationSalvageSkillId(Int);
 extern bool operationSalvageHeroDowned(const Object *);
 struct SalvageExtraction { ObjectID aircraft=INVALID_ID,target=INVALID_ID,base=INVALID_ID; UnsignedInt ready=0,deadline=0; Int phase=0; Coord3D pickup={}; };
 static SalvageExtraction salvageExtraction[3];
-static Object *salvageExtractionBase(const Player *p)
+static Object *salvageExtractionBase(const Player *p, bool anyEligibleBase = false)
 {
     Object *best=nullptr;
     for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
         if(o->isKindOf(KINDOF_COMMANDCENTER) && !o->isEffectivelyDead() && !o->isDestroyed() &&
            !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) && !o->testStatus(OBJECT_STATUS_SOLD) &&
-           (o->getControllingPlayer()==p || p->getRelationship(o->getTeam())==ALLIES) &&
-           (!best || o->getID()<best->getID()))best=o;
+           (o->getControllingPlayer()==p || p->getRelationship(o->getTeam())==ALLIES))
+        {
+            if (anyEligibleBase)
+                return o;
+            if (!best || o->getID() < best->getID())
+                best = o;
+        }
     return best;
 }
 bool operationSalvageExtractionHasBase(const Player *p)
-{ return p && TheGameLogic && operationSalvageSkillRole(p)>=0 && salvageExtractionBase(p)!=nullptr; }
+{ return p && TheGameLogic && operationSalvageSkillRole(p)>=0 && salvageExtractionBase(p, true)!=nullptr; }
 static bool salvageExtractionReserved(const Object *o)
 {
     for(const auto &m:salvageExtraction)if(m.aircraft!=INVALID_ID && m.target==o->getID())return true;
@@ -1261,7 +1267,9 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 	}
 	// Twelve dispersed squads take longer, connected road routes rather
 	// than converging on the center of a single short segment.
-	while(chosen.size()<16)
+	const auto *battlefield = findSalvageBattlefield(TheGlobalData->m_mapName);
+	const auto routeLimit = battlefield ? battlefield->patrolRouteLimit : 16;
+	while(chosen.size()<static_cast<size_t>(routeLimit))
 	{
 		Int seed=-1;Real bestScore=-1;
 		for(Int i=0;i<(Int)nodes.size();++i)
@@ -1396,7 +1404,7 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 // (the minimap inverts world Y). Search deterministically and retain native
 // collision, water, terrain and infantry-connectivity checks.
 static bool salvagePreviewRadarSite(const Region3D &extent, Object *anchor,
-    Player *neutral, Player *enemy, const Coord3D &enemyBase, Coord3D &site,Real &angle)
+    Player *neutral, Player *enemy, const Coord3D &enemyBase, Coord3D &site,Real &angle, bool usaLayout)
 {
     const auto &army=salvageEnemyArmy(enemy);
     const ThingTemplate *tower=TheThingFactory->findTemplate("SovietRadioBuilding");
@@ -1409,8 +1417,8 @@ static bool salvagePreviewRadarSite(const Region3D &extent, Object *anchor,
     // The previous station sat on the far light line, not the centre.
     const Real midSum=(3630.0f+3939.0f)*0.5f;
     const Real midDiff=(1210.0f+1634.0f)*0.5f;
-    const Coord3D desired={(midSum-midDiff)*0.5f,(midSum+midDiff)*0.5f,0};
-    const Real fenceAngle=0.7853981634f;
+    const Coord3D desired = usaLayout ? Coord3D{(midSum-midDiff)*0.5f,(midSum+midDiff)*0.5f,0} : site;
+    const Real fenceAngle = usaLayout ? 0.7853981634f : angle;
     auto legal=[&](Coord3D &p,const ThingTemplate *t,Player *owner)
     {
         if(TheTerrainLogic->isUnderwater(p.x,p.y))return false;
@@ -1435,8 +1443,8 @@ static bool salvagePreviewRadarSite(const Region3D &extent, Object *anchor,
                 {
                     if(ring && x!=-ring && x!=ring && y!=-ring && y!=ring)continue;
                     Coord3D p={desired.x+12.0f*x,desired.y+12.0f*y,0};
-                    if(p.x<extent.lo.x+205 || p.x>extent.lo.x+w*0.42f ||
-                       p.y<extent.lo.y+h*0.58f || p.y>extent.hi.y-205 ||
+                    if(p.x<extent.lo.x+205 || p.x>(usaLayout ? extent.lo.x+w*0.42f : extent.hi.x-205) ||
+                       p.y<(usaLayout ? extent.lo.y+h*0.58f : extent.lo.y+205) || p.y>extent.hi.y-205 ||
                        salvageRoadDistance(p,*anchor->getPosition())<separation*separation ||
                        salvageRoadDistance(p,enemyBase)<420.0f*420.0f || !legal(p,tower,neutral))continue;
                     if(!TheAI->pathfinder()->clientSafeQuickDoesPathExist(anchor->getAI()->getLocomotorSet(),anchor->getPosition(),&p))continue;
@@ -1553,6 +1561,149 @@ static void salvageGLABridgeDefenses(Player *enemy,Object *anchor,const Coord3D 
     }
 }
 
+// The opening vehicle is scripted and temporary. Its name, cargo and orders
+// are stored by the normal object snapshot; the route points use Salvage's
+// existing checkpoint data.
+static void salvageStartHeroInsertion(const Coord3D &drop, Object *const heroes[3], Object *anchor)
+{
+    Player *owner = anchor->getControllingPlayer();
+    const char *type = "GLAVehicleBattleBus";
+    const ThingTemplate *busTemplate = TheThingFactory->findTemplate(type);
+    if (!busTemplate)
+        return;
+
+    const Coord3D approach = {drop.x, drop.y - 260.0f, 0};
+    Coord3D desired = approach;
+    Real bestDistance = 250.0f * 250.0f;
+    for (MapObject *road = MapObject::getFirstMapObject(); road; road = road->getNext())
+    {
+        MapObject *end = road->getNext();
+        if (!road->getFlag(FLAG_ROAD_POINT1) || !end || !end->getFlag(FLAG_ROAD_POINT2))
+            continue;
+        const Coord3D &a = *road->getLocation(), &b = *end->getLocation();
+        const Real dx = b.x - a.x, dy = b.y - a.y;
+        const Real length = dx * dx + dy * dy;
+        if (length < 1.0f)
+            continue;
+        const Real fraction = std::clamp(((approach.x - a.x) * dx + (approach.y - a.y) * dy) / length, 0.0f, 1.0f);
+        const Coord3D candidate = {a.x + fraction * dx, a.y + fraction * dy, 0};
+        const Real x = candidate.x - drop.x, y = candidate.y - drop.y;
+        const Real fromDrop = x * x + y * y;
+        const Real score = (x * x + (y + 260.0f) * (y + 260.0f));
+        if (fromDrop >= 150.0f * 150.0f && score < bestDistance)
+        {
+            bestDistance = score;
+            desired = candidate;
+        }
+    }
+
+    Coord3D start, stop;
+    if (!salvagePreviewFindSpot(desired, busTemplate, owner, start, anchor) ||
+        !salvagePreviewFindSpot(drop, busTemplate, owner, stop, anchor))
+        return;
+    const Real angle = (Real)WWMath::Atan2(stop.y - start.y, stop.x - start.x);
+    Object *bus = placeObjectAtPosition(0, AsciiString(type), start, owner, owner->getPlayerTemplate(), &angle);
+    if (!bus)
+        return;
+    auto *ai = bus->getAI();
+    auto *contain = bus->getContain();
+    if (!ai || !contain || !TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+        ai->getLocomotorSet(), &start, &stop))
+    {
+        TheGameLogic->destroyObject(bus);
+        return;
+    }
+
+    Int passengerCount = 0;
+    for (Object *hero : {heroes[0], heroes[1], heroes[2]})
+    {
+        if (hero && contain->isValidContainerFor(hero, TRUE))
+        {
+            contain->addToContain(hero);
+            if (hero->getContainedBy() == bus)
+                ++passengerCount;
+        }
+    }
+    if (passengerCount == 0)
+    {
+        TheGameLogic->destroyObject(bus);
+        return;
+    }
+
+    // Boarding frees the infantry footprints at the planned drop-off.
+    Coord3D closerStop;
+    if (salvagePreviewFindSpot(drop, busTemplate, owner, closerStop, nullptr) &&
+        TheAI->pathfinder()->clientSafeQuickDoesPathExist(ai->getLocomotorSet(), &start, &closerStop))
+        stop = closerStop;
+
+    bus->setName(AsciiString("salvage_insertion_bus_arriving"));
+    bus->setStatus(MAKE_OBJECT_STATUS_MASK(OBJECT_STATUS_UNSELECTABLE));
+    bus->getBodyModule()->setIndestructible(TRUE);
+    salvagePreviewRemember("salvage_insertion_stop", stop);
+    salvagePreviewRemember("salvage_insertion_departure", start);
+    ai->aiMoveToPosition(&stop, CMD_FROM_SCRIPT);
+    if (std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+    {
+        AsciiString path = TheGlobalData->getPath_UserData();
+        path.concat("salvage-insertion.tsv");
+        if (FILE *trace = fopen(path.str(), "w"))
+        {
+            fprintf(trace, "boarded\t%d\tstart\t%.1f\t%.1f\tplanned_stop\t%.1f\t%.1f\n",
+                passengerCount, (double)start.x, (double)start.y, (double)stop.x, (double)stop.y);
+            fclose(trace);
+        }
+    }
+}
+
+static void salvageHeroInsertionTick()
+{
+    const UnsignedInt frame = TheGameLogic->getFrame();
+    if (frame > 16 * LOGICFRAMES_PER_SECOND || !operationSalvageCampaignPreview())
+        return;
+    Coord3D stop, departure;
+    if (!operationSalvagePoint(AsciiString("salvage_insertion_stop"), stop) ||
+        !operationSalvagePoint(AsciiString("salvage_insertion_departure"), departure))
+        return;
+
+    for (Object *bus = TheGameLogic->getFirstObject(); bus; bus = bus->getNextObject())
+    {
+        const AsciiString &name = bus->getName();
+        const bool arriving = name.compareNoCase("salvage_insertion_bus_arriving") == 0;
+        if (!arriving && name.compareNoCase("salvage_insertion_bus_departing") != 0)
+            continue;
+        auto *ai = bus->getAI();
+        auto *contain = bus->getContain();
+        const auto distanceSquared = [&](const Coord3D &point)
+        {
+            const Real x = bus->getPosition()->x - point.x, y = bus->getPosition()->y - point.y;
+            return x*x + y*y;
+        };
+        if (arriving && (distanceSquared(stop) <= 25.0f * 25.0f || frame >= 9 * LOGICFRAMES_PER_SECOND))
+        {
+            ai->aiEvacuateInstantly(FALSE, CMD_FROM_SCRIPT);
+            if (contain->getContainCount() != 0)
+                contain->removeAllContained(FALSE);
+            if (std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+            {
+                AsciiString path = TheGlobalData->getPath_UserData();
+                path.concat("salvage-insertion.tsv");
+                if (FILE *trace = fopen(path.str(), "a"))
+                {
+                    fprintf(trace, "unloaded\t%u\t%.1f\t%.1f\tremaining\t%d\n", frame,
+                        (double)bus->getPosition()->x, (double)bus->getPosition()->y, contain->getContainCount());
+                    fclose(trace);
+                }
+            }
+            bus->setName(AsciiString("salvage_insertion_bus_departing"));
+            ai->aiMoveToPosition(&departure, CMD_FROM_SCRIPT);
+        }
+        else if (!arriving && (distanceSquared(departure) <= 35.0f * 35.0f ||
+            frame >= 16 * LOGICFRAMES_PER_SECOND))
+            TheGameLogic->destroyObject(bus);
+        return;
+    }
+}
+
 static void operationSalvagePopulateCampaignPreview()
 {
 	salvagePreviewPoints.clear();
@@ -1598,13 +1749,21 @@ static void operationSalvagePopulateCampaignPreview()
     // and TechOilRefinery at (586.8,1342.6). Start on the landward
     // apron between them, not on the dock or inside the refinery.
     // Keep the original corridor origin for existing patrol/base layout.
-    const bool pierStart=map.endsWithNoCase("MD_USA05.map");
-    Coord3D heroStart=pierStart?Coord3D{495.0f,1342.0f,0}:start;
+    const auto *battlefield = findSalvageBattlefield(map);
+    const bool pierStart = battlefield && battlefield->usaPier;
+    Coord3D heroStart = start;
+    if (battlefield)
+    {
+        heroStart = {battlefield->heroX, battlefield->heroY, 0};
+        if (!pierStart)
+            end = {battlefield->hqX, battlefield->hqY, 0};
+    }
 
 	// Keep the three heroes close enough to cooperate immediately.
 	static const char *heroTypes[]={"AmericaInfantryColonelBurton","ChinaInfantryBlackLotus","Demo_GLAInfantryJarmenKell"};
 	static const char *heroNames[]={"salvage_hero_burton","salvage_hero_lotus","salvage_hero_kell"};
 	Object *burton=nullptr; // first actual hero is the native terrain connectivity anchor.
+	Object *insertionHeroes[3] = {};
 	Coord3D pos=heroStart;
 	for(Int hero=0;hero<3;++hero)
 	{
@@ -1619,14 +1778,56 @@ static void operationSalvagePopulateCampaignPreview()
         }
 		else if(burton){if(hero==1)pos.x+=hard?35:75;else if(hard)pos.y+=35;else pos.x-=75;}
 		Object *unit=salvagePreviewSpawn(heroTypes[hero],heroNames[hero],heroOwners[hero],pos,burton);
+		insertionHeroes[hero] = unit;
 		if(unit && !burton){burton=unit;if(!pierStart)heroStart=start=*unit->getPosition();}
 	}
 	if(!burton)return;
 	salvagePreviewRemember("InitialCameraPosition",*burton->getPosition());
 
-	Real mainAngle=hard?salvageRoadAlignedAngle(end,0.0f):0.0f;
-    Object *hq=salvagePreviewSpawn(army.hq,"salvage_enemy_hq",enemy,end,burton,hard?&mainAngle:nullptr);
+	const Real baseAngle = battlefield ? battlefield->baseAngle : 0.0f;
+	Real mainAngle=hard?salvageRoadAlignedAngle(end,baseAngle):0.0f;
+    Object *hq = nullptr;
+    // On new maps try the surveyed alternate before searching far from the HQ.
+    if (battlefield && !pierStart)
+    {
+        const auto *hqTemplate = TheThingFactory->findTemplate(army.hq);
+        if (hqTemplate && !salvageDefenseSite(end, hqTemplate, enemy, burton, mainAngle) &&
+            battlefield->alternateHqX != 0)
+        {
+            Coord3D alternate = {battlefield->alternateHqX, battlefield->alternateHqY, 0};
+            const Real angle = salvageRoadAlignedAngle(alternate, baseAngle);
+            if (salvageDefenseSite(alternate, hqTemplate, enemy, burton, angle))
+            {
+                end = alternate;
+                mainAngle = angle;
+            }
+        }
+    }
+    hq=salvagePreviewSpawn(army.hq,"salvage_enemy_hq",enemy,end,burton,hard?&mainAngle:nullptr);
+	if (!hq && battlefield && battlefield->alternateHqX != 0)
+	{
+		end = {battlefield->alternateHqX, battlefield->alternateHqY, 0};
+		mainAngle = salvageRoadAlignedAngle(end, baseAngle);
+		hq = salvagePreviewSpawn(army.hq, "salvage_enemy_hq", enemy, end, burton, &mainAngle);
+	}
 	if (hq) end=*hq->getPosition();
+	if (std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+	{
+		AsciiString path = TheGlobalData->getPath_UserData();
+		path.concat("salvage-deployment.tsv");
+		if (FILE *trace = fopen(path.str(), "w"))
+		{
+			fprintf(trace, "map\trole\tx\ty\n");
+			for (Object *object = TheGameLogic->getFirstObject(); object; object = object->getNextObject())
+			{
+				const AsciiString name = object->getName();
+				if (name.startsWithNoCase("salvage_hero_") || object == hq)
+					fprintf(trace, "%s\t%s\t%.1f\t%.1f\n", map.str(), name.str(),
+						(double)object->getPosition()->x, (double)object->getPosition()->y);
+			}
+			fclose(trace);
+		}
+	}
 	pos=end;pos.x-=100;pos.y-=80;
 	salvagePreviewSpawn(army.builder,"salvage_enemy_dozer",enemy,pos,burton);
 	struct BuildSite { const char *name; Real x,y; };
@@ -1642,7 +1843,8 @@ static void operationSalvagePopulateCampaignPreview()
 		pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
 		salvagePreviewRemember(site.name,pos);
 	}
-	pos=salvageAlignedOffset(end,460,70,mainAngle);
+	pos=salvageAlignedOffset(end, battlefield ? battlefield->supplyForward : 460.0f,
+		battlefield ? battlefield->supplyLateral : 70.0f, mainAngle);
     salvagePreviewSpawn("SupplyDock","salvage_enemy_supply_dock",neutral,pos,burton,hard?&mainAngle:nullptr);
 
 	// Salvage is distributed along the corridor so the players earn their base.
@@ -1670,7 +1872,13 @@ static void operationSalvagePopulateCampaignPreview()
     {
         Coord3D radarPos={extent.lo.x+w*0.23f,extent.lo.y+h*0.82f,0};
         Real radarAngle=0.7853981634f;
-        const bool openSite=salvagePreviewRadarSite(extent,burton,neutral,enemy,end,radarPos,radarAngle);
+        if (battlefield && !pierStart)
+        {
+            radarPos = {battlefield->radarX, battlefield->radarY, 0};
+            radarAngle = salvageRoadAlignedAngle(radarPos, mainAngle);
+        }
+        const bool openSite=salvagePreviewRadarSite(extent,burton,neutral,enemy,end,radarPos,radarAngle,
+            !battlefield || pierStart);
         Object *station=nullptr;
         if(openSite)
         {
@@ -1700,7 +1908,8 @@ static void operationSalvagePopulateCampaignPreview()
         if(station)
         {
             radarPos=*station->getPosition();
-            salvageRadarFrontDefenses(station,enemy,burton,army.defense);
+            salvageRadarFrontDefenses(station,enemy,burton,
+                battlefield && !pierStart ? "AmericaPatriotBattery" : army.defense);
             const char *types[]={army.infantry,army.infantry,army.rocket,army.guard};
             static const Real offsets[][2]={{-80,-80},{80,80},{-80,80},{80,-80}};
             for(Int i=0;i<4;++i)
@@ -1719,7 +1928,7 @@ static void operationSalvagePopulateCampaignPreview()
 
     // USA05 has two river crossings. Only the GLA enemy receives toxin
     // tunnels, with two flanking the enemy-side end of each crossing.
-    if(hard && pierStart && !army.power)
+    if(hard && battlefield && !army.power)
         salvageGLABridgeDefenses(enemy,burton,end);
 
 	// Scouts patrol three lanes; guards defend three caches and the enemy HQ.
@@ -1729,7 +1938,8 @@ static void operationSalvagePopulateCampaignPreview()
 		salvagePreviewRoadPatrols(burton,enemy);
 		// A real enemy-operated dozer travels the road with two armed escorts.
 		// Choose a road node near the forward half of the approach.
-		Coord3D forward={start.x+(end.x-start.x)*0.58f,start.y+(end.y-start.y)*0.58f,0};
+		const Real forwardFraction = battlefield ? battlefield->forwardFraction : 0.58f;
+		Coord3D forward={start.x+(end.x-start.x)*forwardFraction,start.y+(end.y-start.y)*forwardFraction,0};
 		Int route=-1,node=0;Real best=1.0e20f;
 		for(Int r=0;r<(Int)salvageRoadRoutes.size();++r)
 			for(Int n=0;n<(Int)salvageRoadRoutes[r].size();++n)
@@ -1809,6 +2019,8 @@ static void operationSalvagePopulateCampaignPreview()
 			salvagePreviewRemember(name.str(),*guard->getPosition());
 		}
 	}
+	if (map.endsWithNoCase("Maps\\MD_CHI04\\MD_CHI04.map"))
+		salvageStartHeroInsertion(heroStart, insertionHeroes, burton);
 }
 
 static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, Player *pPlayer, const PlayerTemplate *pTemplate)
@@ -2697,7 +2909,15 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	{
 		TheSidesList->clear();
 		static const char *const names[] = {"", "PlyrCivilian", "SalvageCommander", "SalvageEnemy"};
-		static const char *const factions[] = {"", "FactionCivilian", "FactionAmerica", "FactionAmerica"};
+		const char *factions[] = {"", "FactionCivilian", "FactionAmerica", "FactionAmerica"};
+        if (!salvageNetwork && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+        {
+            const AsciiString faction(std::getenv("GENERALS_SALVAGE_TEST_ENEMY_FACTION"));
+            if (faction.compareNoCase("China") == 0)
+                factions[3] = "FactionChina";
+            else if (faction.compareNoCase("GLA") == 0)
+                factions[3] = "FactionGLA";
+        }
 		for (Int i=0; i<(salvageNetwork?2:4); ++i)
 		{
 			Dict d;
@@ -7921,6 +8141,7 @@ void GameLogic::update()
     auto salvageStamp=operationSalvagePerfStamp();
 	operationSalvageEnemyBaseTick();
     operationSalvagePerfRecord(5,salvageStamp);salvageStamp=operationSalvagePerfStamp();
+	salvageHeroInsertionTick();
 	operationSalvageExtractionTick();
 	operationSalvageReviveTick();
     const auto recruitStamp=operationSalvagePerfStamp();

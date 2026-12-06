@@ -33,6 +33,7 @@
 #include "Common/RandomValue.h"
 #include "GameClient/GameText.h"
 #include "GameClient/MapUtil.h"
+#include "Common/SalvageBattlefield.h"
 #include "Common/UserPreferences.h"
 #include "GameLogic/GameLogic.h"
 

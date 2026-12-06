@@ -719,7 +719,7 @@ static LANGameInfo *scoreGame(char token[33],unsigned &roster)
        !GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0) ||
        TheNetwork || TheGameLogic->isInGame())return nullptr;
     auto game=TheLAN->GetMyGame();
-    if(!game||!game->isGameInProgress()||!game->getMap().endsWithNoCase("MD_USA05.map"))return nullptr;
+    if(!game||!game->isGameInProgress()||!findSalvageBattlefield(game->getMap()))return nullptr;
     roster=0;
     for(int i=0;i<MAX_SLOTS;++i)
     {

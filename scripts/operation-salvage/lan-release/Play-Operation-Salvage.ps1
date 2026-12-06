@@ -108,7 +108,7 @@ if(!$NoShortcut){
   $shortcut.Save()
  }
 }
-Write-Host "USA 5 LAN package verified: $($manifest.sourceRevision.Substring(0,9))"
+Write-Host "Operation Salvage LAN package verified: $($manifest.sourceRevision.Substring(0,9))"
 Write-Host "Using installed game: $GameDirectory"
 Write-Host "Isolated settings: $profile"
 if($PrepareOnly){return}
@@ -133,9 +133,11 @@ do {
  try {
   $gamePid=$process.Id
   $process.WaitForExit()
+  $gameExitCode=$process.ExitCode
  }finally{$process.Dispose()}
  $failure=Get-ChildItem -LiteralPath $profile -File -Filter "private-resync-*-pid$gamePid.txt" -ErrorAction SilentlyContinue |
     Where-Object {$_.LastWriteTimeUtc -ge $started.AddSeconds(-2) -and (Select-String -LiteralPath $_.FullName -Pattern '^PRIVATE_LAN_RECOVERY_FAILED$' -Quiet)} |
     Select-Object -First 1
  if($failure){Write-Host 'Match recovery failed safely. Returning to the clean main menu.'}
+ elseif($gameExitCode -ne 0){throw ("Operation Salvage exited with code {0} (0x{0:X8})." -f $gameExitCode)}
 }while($failure)

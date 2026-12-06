@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([ValidateSet('Play','Repair','Check')][string]$Mode='Play',[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Offline,[string]$GameDirectory)
 $ErrorActionPreference='Stop'
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
@@ -44,66 +44,77 @@ try{
  }
  if(!$candidate){$candidate=$previous}
  if($candidate -notmatch '^[a-f0-9]{40}$'){throw 'No cached release. Connect to the public player repository and retry.'}
- $dir=Join-Path $packages $candidate
- $manifestPath=Join-Path $manifests ($candidate+'.json')
- $temp=Join-Path $root ('stage-'+[Guid]::NewGuid().ToString('N'))
- New-Item -ItemType Directory -Force $temp|Out-Null
- try{
-  $legacy=$null
-  if($online){
-   Progress-Stage 10 'Fetching release manifest'
-   $incoming=Join-Path $temp 'manifest.json'
-   Get-RemoteFile $candidate 'manifest.json' $incoming
-   $manifest=Read-Manifest $incoming
-   Copy-Item -LiteralPath $incoming -Destination $manifestPath -Force
-  }elseif(!(Test-Path $manifestPath)){
-   # Migrate verified archives from previous versions without downloading again.
-   $zip=Join-Path $root "archives\$candidate.zip"
-   if(!(Test-Path $zip)){throw 'No trusted cached manifest. Reconnect to GitHub.'}
-   Add-Type -AssemblyName System.IO.Compression.FileSystem
-   $legacy=Join-Path $temp 'legacy'
-   [IO.Compression.ZipFile]::ExtractToDirectory($zip,$legacy)
-   if(!(Test-Path (Join-Path $legacy 'manifest.json'))){$legacy=(Get-ChildItem $legacy -Directory|Select-Object -First 1).FullName}
-   $manifest=Read-Manifest (Join-Path $legacy 'manifest.json')
-   Copy-Item (Join-Path $legacy 'manifest.json') $manifestPath
-  }else{$manifest=Read-Manifest $manifestPath}
-  New-Item -ItemType Directory -Force $dir|Out-Null
-  $entries=@($manifest.files.PSObject.Properties);$i=0;$downloads=0;$reused=0;$fixed=0
-  foreach($entry in $entries){
-   $i++;$name=$entry.Name;$hash=$entry.Value.ToUpperInvariant()
-   Progress-Stage (20+[int](65*$i/$entries.Count)) "Validating $name"
-   $dest=Join-Path $dir $name;$object=Join-Path $objects $hash
-   if(!(Hash-Matches $object $hash)){
-    $source=$null
-    foreach($p in @($dest,$(if($previous -match '^[a-f0-9]{40}$'){Join-Path (Join-Path $packages $previous) $name}),$(if($legacy){Join-Path $legacy $name}))){
-     if($p -and (Hash-Matches $p $hash)){$source=$p;break}
+ while($true){
+  try{
+   $dir=Join-Path $packages $candidate
+   $manifestPath=Join-Path $manifests ($candidate+'.json')
+   $temp=Join-Path $root ('stage-'+[Guid]::NewGuid().ToString('N'))
+   New-Item -ItemType Directory -Force $temp|Out-Null
+   try{
+    $legacy=$null
+    if($online){
+     Progress-Stage 10 'Fetching release manifest'
+     $incoming=Join-Path $temp 'manifest.json'
+     Get-RemoteFile $candidate 'manifest.json' $incoming
+     $manifest=Read-Manifest $incoming
+
+    }elseif(!(Test-Path $manifestPath)){
+     # Migrate verified archives from previous versions without downloading again.
+     $zip=Join-Path $root "archives\$candidate.zip"
+     if(!(Test-Path $zip)){throw 'No trusted cached manifest. Reconnect to GitHub.'}
+     Add-Type -AssemblyName System.IO.Compression.FileSystem
+     $legacy=Join-Path $temp 'legacy'
+     [IO.Compression.ZipFile]::ExtractToDirectory($zip,$legacy)
+     if(!(Test-Path (Join-Path $legacy 'manifest.json'))){$legacy=(Get-ChildItem $legacy -Directory|Select-Object -First 1).FullName}
+     $manifest=Read-Manifest (Join-Path $legacy 'manifest.json')
+     Copy-Item (Join-Path $legacy 'manifest.json') $manifestPath
+    }else{$manifest=Read-Manifest $manifestPath}
+    New-Item -ItemType Directory -Force $dir|Out-Null
+    $entries=@($manifest.files.PSObject.Properties);$i=0;$downloads=0;$reused=0;$fixed=0
+    foreach($entry in $entries){
+     $i++;$name=$entry.Name;$hash=$entry.Value.ToUpperInvariant()
+     Progress-Stage (20+[int](65*$i/$entries.Count)) "Validating $name"
+     $dest=Join-Path $dir $name;$object=Join-Path $objects $hash
+     if(!(Hash-Matches $object $hash)){
+      $source=$null
+      foreach($p in @($dest,$(if($previous -match '^[a-f0-9]{40}$'){Join-Path (Join-Path $packages $previous) $name}),$(if($legacy){Join-Path $legacy $name}))){
+       if($p -and (Hash-Matches $p $hash)){$source=$p;break}
+      }
+      if($source){Copy-Item -LiteralPath $source -Destination $object -Force;$reused++}
+      else{
+       if(!$online){throw "Missing verified cache for $name. Reconnect to GitHub to repair."}
+       Write-Host "Downloading changed or missing file: $name"
+       $download=Join-Path $temp ($name+'.partial')
+       Get-RemoteFile $candidate $name $download
+       if(!(Hash-Matches $download $hash)){throw "Downloaded checksum mismatch: $name"}
+       Move-Item -LiteralPath $download -Destination $object -Force;$downloads++
+      }
+     }
+     if(!(Hash-Matches $dest $hash)){Copy-Item -LiteralPath $object -Destination $dest -Force;$fixed++}
     }
-    if($source){Copy-Item -LiteralPath $source -Destination $object -Force;$reused++}
-    else{
-     if(!$online){throw "Missing verified cache for $name. Reconnect to GitHub to repair."}
-     Write-Host "Downloading changed or missing file: $name"
-     $download=Join-Path $temp ($name+'.partial')
-     Get-RemoteFile $candidate $name $download
-     if(!(Hash-Matches $download $hash)){throw "Downloaded checksum mismatch: $name"}
-     Move-Item -LiteralPath $download -Destination $object -Force;$downloads++
+     $expected=@($entries.Name)+@('manifest.json')
+    foreach($extra in Get-ChildItem -LiteralPath $dir -Force|Where-Object {$_.Name -notin $expected}){
+     $backup=Join-Path $root ('quarantine\'+[Guid]::NewGuid().ToString('N'))
+     New-Item -ItemType Directory -Force $backup|Out-Null
+     Move-Item -LiteralPath $extra.FullName -Destination $backup
+     Write-Host "Quarantined $($extra.Name)"
     }
-   }
-   if(!(Hash-Matches $dest $hash)){Copy-Item -LiteralPath $object -Destination $dest -Force;$fixed++}
+    Progress-Stage 90 'Final integrity verification'
+    foreach($entry in $entries){if(!(Hash-Matches (Join-Path $dir $entry.Name) $entry.Value)){throw "Invalid file: $($entry.Name)"}}
+    if($online){Copy-Item -LiteralPath $incoming -Destination $manifestPath -Force}
+   Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $dir 'manifest.json') -Force
+   Set-Content -LiteralPath $last -Value $candidate -Encoding ASCII
+    Progress-Stage 100 'Package verified'
+    Write-Host "Verified release $($candidate.Substring(0,9)); $downloads downloaded, $fixed restored, $reused reused from existing files."
+   }finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Recurse -Force}}
+   break
+  }catch{
+   if(!$online -or $previous -notmatch '^[a-f0-9]{40}$'){throw}
+   Write-Warning "Update verification failed: $($_.Exception.Message). Trying the last verified release."
+   $candidate=$previous
+   $online=$false
   }
-  Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $dir 'manifest.json') -Force
-  $expected=@($entries.Name)+@('manifest.json')
-  foreach($extra in Get-ChildItem -LiteralPath $dir -Force|Where-Object {$_.Name -notin $expected}){
-   $backup=Join-Path $root ('quarantine\'+[Guid]::NewGuid().ToString('N'))
-   New-Item -ItemType Directory -Force $backup|Out-Null
-   Move-Item -LiteralPath $extra.FullName -Destination $backup
-   Write-Host "Quarantined $($extra.Name)"
-  }
-  Progress-Stage 90 'Final integrity verification'
-  foreach($entry in $entries){if(!(Hash-Matches (Join-Path $dir $entry.Name) $entry.Value)){throw "Invalid file: $($entry.Name)"}}
-  Set-Content -LiteralPath $last -Value $candidate -Encoding ASCII
-  Progress-Stage 100 'Package verified'
-  Write-Host "Verified release $($candidate.Substring(0,9)); $downloads downloaded, $fixed restored, $reused reused from existing files."
- }finally{if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Recurse -Force}}
+ }
  if($Mode -eq 'Check'){return}
  $args2=@{ProfileRoot=$profile;GameDirectory=$GameDirectory;NoShortcut=$true;PrepareOnly=($Mode -eq 'Repair');Windowed=$Windowed;Classic=$Classic;SafeMenu=$SafeMenu}
  & (Join-Path $dir 'Play-Operation-Salvage.ps1') @args2

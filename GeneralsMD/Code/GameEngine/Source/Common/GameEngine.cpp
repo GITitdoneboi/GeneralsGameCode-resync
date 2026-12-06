@@ -127,6 +127,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameClient/TerrainRoads.h"
 #include "GameClient/MetaEvent.h"
 #include "GameClient/MapUtil.h"
+#include "Common/SalvageBattlefield.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/GlobalLanguage.h"
 #include "GameClient/Drawable.h"
@@ -771,9 +772,8 @@ void GameEngine::init()
             GetEnvironmentVariableA("GENERALS_SALVAGE_SOLO_PREVIEW",salvagePreview,sizeof(salvagePreview)) &&
             (AsciiString(salvagePreview).endsWithNoCase("operation_salvage_test.map") ||
              (GetEnvironmentVariableA("GENERALS_SALVAGE_CAMPAIGN_PREVIEW",nullptr,0) &&
-              (AsciiString(salvagePreview).compareNoCase("Maps\\MD_USA05\\MD_USA05.map")==0 ||
-               AsciiString(salvagePreview).compareNoCase("Maps\\MD_GLA03\\MD_GLA03.map")==0 ||
-               AsciiString(salvagePreview).compareNoCase("Maps\\MD_GLA05\\MD_GLA05.map")==0))))
+              (findSalvageBattlefield(AsciiString(salvagePreview)) ||
+               AsciiString(salvagePreview).compareNoCase("Maps\\MD_GLA03\\MD_GLA03.map")==0))))
             TheWritableGlobalData->m_initialFile=salvagePreview;
         // This allows us to run a map from the command line
 		if (TheGlobalData->m_initialFile.isEmpty() == FALSE)
@@ -6714,6 +6714,23 @@ static void runPrivateLanGuiSmoke()
             if(testSlot==0){
                 if(GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)){
                     extern bool privateLanLobbyOptedIn();
+                    char mapPath[128] = {};
+                    if (GetEnvironmentVariableA("GENERALS_SALVAGE_TEST_BATTLEFIELD", mapPath, sizeof(mapPath)))
+                    {
+                        AsciiString key(mapPath);
+                        key.toLower();
+                        const auto entry = TheMapCache->find(key);
+                        if (!findSalvageBattlefield(key) || entry == TheMapCache->end())
+                        {
+                            testWrite("gui-live-setup-error.txt", "SALVAGE_BATTLEFIELD_MISSING");
+                            stage = 7;
+                            return;
+                        }
+                        game->setMap(AsciiString(mapPath));
+                        game->setMapCRC(entry->second.m_CRC);
+                        game->setMapSize(entry->second.m_filesize);
+                        game->getSlot(0)->setMapAvailability(true);
+                    }
                     auto *ai=game->getLANSlot(3);
                     // Test the actual host-only army dropdown, not a direct slot mutation.
                     char requested[32]={};
@@ -6732,7 +6749,8 @@ static void runPrivateLanGuiSmoke()
                     }
                     int factionIndex=ai->getPlayerTemplate();
                     const PlayerTemplate *pt=factionIndex>=0?ThePlayerTemplateStore->getNthPlayerTemplate(factionIndex):nullptr;
-                    bool valid=game->getMap().endsWithNoCase("MD_USA05.map") &&
+                    bool valid=(mapPath[0] ? game->getMap().compareNoCase(mapPath)==0 :
+                        game->getMap().compareNoCase(salvageBattlefields[0].path)==0) &&
                         game->getStartingCash().countMoney()==0 &&
                         game->getSuperweaponRestriction()==SUPERWEAPON_RESTRICTION_NONE &&
                         game->getCameraHeight()==700 && privateLanLobbyOptedIn() &&
