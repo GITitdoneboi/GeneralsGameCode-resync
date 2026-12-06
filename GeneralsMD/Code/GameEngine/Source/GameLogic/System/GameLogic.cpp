@@ -1213,11 +1213,28 @@ static bool salvageRecoverTravel(Object *unit,const Coord3D *goal=nullptr)
     salvageTravelTrace(unit,"retry",pos,state.attempts);
     return false;
 }
+static Int salvageRoadPatrolCapacity(const std::vector<Coord3D> &points)
+{
+	Real length = 0;
+	for (size_t i = 0; i < points.size(); ++i)
+	{
+		if (TheTerrainLogic->getLayerForDestination(&points[i]) != LAYER_GROUND)
+			return 1; // Keep bridge decks clear of opposing patrol traffic.
+		if (i > 0) length += Sqrt(salvageRoadDistance(points[i - 1], points[i]));
+	}
+	const Real spacing = 145.0f;
+	return (std::min)(10, 1 + (Int)(length / spacing));
+}
+
 static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 {
     const auto &army=salvageEnemyArmy(enemy);
 	salvageRoadRoutes.clear();salvageRoadAgents.clear();
 	std::vector<SalvageRoadNode> nodes;
+	const bool chinaFive = TheGlobalData->m_mapName.endsWithNoCase("Maps\\MD_CHI05\\MD_CHI05.map");
+	auto isDirtRoad = [](const AsciiString &type) {
+		return type.compareNoCase("GravelRoad") == 0 || type.startsWithNoCase("Dirt");
+	};
 	Pathfinder *path=TheAI->pathfinder();
 	const auto &loco=anchor->getAI()->getLocomotorSet();
 	Region3D extent;TheTerrainLogic->getExtent(&extent);
@@ -1236,6 +1253,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 	{
 		MapObject *next=m->getNext();
 		if(!m->getFlag(FLAG_ROAD_POINT1)||!next||!next->getFlag(FLAG_ROAD_POINT2))continue;
+		if (chinaFive && m->getName().compareNoCase("TrainTrack") == 0) continue;
 		const Coord3D &a=*m->getLocation(),&b=*next->getLocation();
 		const Real length=(Real)Sqrt(salvageRoadDistance(a,b));
 		if(length<20)continue;
@@ -1258,6 +1276,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 	// Only authored road edges and genuinely coincident nodes are linked. No proximity shortcuts.
 	std::vector<bool> used(nodes.size(),false);
 	std::vector<Int> chosen;
+	std::vector<bool> triedDirt(nodes.size(), false);
 	FILE *trace=nullptr;
 	if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
 	{
@@ -1265,16 +1284,157 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 		trace=fopen(filename.str(),"w");
 		if(trace)fprintf(trace,"route\tpoint\tx\ty\troad_type\n");
 	}
-	// Twelve dispersed squads take longer, connected road routes rather
-	// than converging on the center of a single short segment.
+	auto addRoute = [&](const std::vector<Coord3D> &points, bool bridgeRoute) {
+		const Int route = (Int)salvageRoadRoutes.size();
+        salvageRoadRoutes.push_back(points);
+		const Int membersPerRoute = salvageRoadPatrolCapacity(points);
+		for(Int member=0;member<membersPerRoute;++member)
+		{
+			const char *type=bridgeRoute ? army.infantry : member==0 && route%4==0?army.light:
+				member==0 && route%4==1?army.tank:
+				member==1?army.rocket:army.infantry;
+			const Int spawnIndex=member*((Int)points.size()-1)/(std::max)(1, membersPerRoute-1);
+			AsciiString name;name.format("salvage_scout_road%d_%d",route,member+1);
+			Object *unit=salvagePreviewSpawn(type,name.str(),enemy,points[spawnIndex],anchor);
+			if(unit)
+			{
+				unit->setVisionRange((std::max)(unit->getVisionRange(),280.0f));
+                unit->setShroudClearingRange((std::max)(unit->getShroudClearingRange(),300.0f));
+                const Int dir=spawnIndex+1<(Int)points.size()?1:-1;
+				salvageRoadAgents.push_back({unit->getID(),route,spawnIndex+dir,dir,*unit->getPosition(),0,false});
+			}
+		}
+	};
+	// Give each usable crossing its own route and reserve the road approaches.
+	for (Bridge *bridge = TheTerrainLogic->getFirstBridge(); bridge; bridge = bridge->getNext())
+	{
+		const BridgeInfo &info = *bridge->peekBridgeInfo();
+		const Real length = Sqrt(salvageRoadDistance(info.from, info.to));
+		if (length < 20.0f || info.bridgeWidth <= 0 || info.curDamageState == BODY_RUBBLE ||
+			bridge->getLayer() == LAYER_GROUND)
+			continue;
+		const Real dx = (info.to.x - info.from.x) / length;
+		const Real dy = (info.to.y - info.from.y) / length;
+		Coord3D middle = {(info.from.x + info.to.x) * 0.5f, (info.from.y + info.to.y) * 0.5f, 0};
+		middle.z = bridge->getBridgeHeight(&middle, nullptr);
+		Coord3D banks[2] = {info.from, info.to};
+		bool usable = true;
+		for (Int side = 0; side < 2; ++side)
+		{
+			const Real offset = side == 0 ? -45.0f : 45.0f;
+			auto &bank = banks[side];
+			bank.x += offset * dx;
+			bank.y += offset * dy;
+			bank.z = TheTerrainLogic->getGroundHeight(bank.x, bank.y);
+			usable = usable && bank.x > extent.lo.x + 30 && bank.x < extent.hi.x - 30 &&
+				bank.y > extent.lo.y + 30 && bank.y < extent.hi.y - 30 &&
+				salvageRoadDistance(bank, *anchor->getPosition()) >= 240.0f * 240.0f &&
+				!TheTerrainLogic->isUnderwater(bank.x, bank.y) &&
+				path->clientSafeQuickDoesPathExist(loco, &middle, &bank) &&
+				path->clientSafeQuickDoesPathExist(loco, &bank, &middle);
+		}
+		if (!usable || TheTerrainLogic->getLayerForDestination(&middle) != bridge->getLayer())
+			continue;
+
+		const Int route = (Int)salvageRoadRoutes.size();
+		std::vector<Coord3D> points = {banks[0], middle, banks[1]};
+		for (Int side = 0; side < 2; ++side)
+		{
+			const Coord3D &bank = banks[side];
+			Int nearest = -1;
+			Real best = 145.0f * 145.0f;
+			for (Int j = 0; j < (Int)nodes.size(); ++j)
+			{
+				const Coord3D &pos = nodes[j].pos;
+				const Real outward = ((pos.x - bank.x) * dx + (pos.y - bank.y) * dy) * (side ? 1 : -1);
+				const Real distance = salvageRoadDistance(pos, bank);
+				if (used[j] || nodes[j].edges.empty() || outward < -10.0f || distance < 15.0f * 15.0f ||
+					distance >= best || !path->isGroundPathPassable(false, bank, LAYER_GROUND, pos, 1))
+					continue;
+				nearest = j;
+				best = distance;
+			}
+			if (nearest < 0) continue;
+			Int current = nearest;
+			for (Int step = 0; step < 3; ++step)
+			{
+				const Coord3D &pos = nodes[current].pos;
+				if (side == 0) points.insert(points.begin(), pos);
+				else points.push_back(pos);
+				used[current] = true;
+				Int further = -1;
+				Real farthest = salvageRoadDistance(pos, bank);
+				for (Int j : nodes[current].edges)
+				{
+					const Real distance = salvageRoadDistance(nodes[j].pos, bank);
+					if (!used[j] && distance > farthest)
+					{
+						further = j;
+						farthest = distance;
+					}
+				}
+				if (further < 0) break;
+				current = further;
+			}
+		}
+		for (Int point = 0; point < (Int)points.size(); ++point)
+		{
+			const auto &pos = points[point];
+			if (trace) fprintf(trace, "%d\t%u\t%.1f\t%.1f\t%s\n", route, (unsigned)point,
+				(double)pos.x, (double)pos.y, TheTerrainLogic->getLayerForDestination(&pos) == bridge->getLayer() ? "bridge_deck" : "bridge_approach");
+			for (Int j = 0; j < (Int)nodes.size(); ++j)
+				if (salvageRoadDistance(pos, nodes[j].pos) < 90.0f * 90.0f)
+					used[j] = true;
+		}
+		addRoute(points, true);
+	}
+	// Iron Gorge's farm tracks are painted onto the terrain, with no road objects to sample.
+	if (chinaFive)
+	{
+		const std::vector<Coord3D> farmRoutes[] = {
+			{{2495, 2780, 0}, {2505, 2840, 0}, {2455, 2870, 0}, {2490, 2900, 0},
+			 {2575, 2915, 0}, {2665, 2910, 0}, {2735, 2875, 0}, {2810, 2870, 0},
+			 {2855, 2915, 0}, {2860, 3015, 0}, {2860, 3100, 0}, {2850, 3140, 0},
+			 {2765, 3140, 0}, {2695, 3140, 0}, {2695, 3180, 0}, {2660, 3230, 0}},
+			{{2120, 3540, 0}, {2215, 3510, 0}, {2300, 3500, 0}, {2335, 3455, 0},
+			 {2325, 3400, 0}, {2300, 3355, 0}, {2230, 3345, 0}},
+		};
+		for (auto points : farmRoutes)
+		{
+			for (auto &point : points)
+				point.z = TheTerrainLogic->getGroundHeight(point.x, point.y);
+			bool reachable = true;
+			for (size_t i = 0; i < points.size(); ++i)
+			{
+				const auto &point = points[i];
+				if (TheTerrainLogic->isUnderwater(point.x, point.y) ||
+					!path->clientSafeQuickDoesPathExist(loco, anchor->getPosition(), &point) ||
+					(i > 0 && !path->isGroundPathPassable(false, points[i - 1], LAYER_GROUND, point, 1)))
+				{
+					reachable = false;
+					break;
+				}
+			}
+			if (!reachable) continue;
+			const Int route = (Int)salvageRoadRoutes.size();
+			if (trace)
+				for (size_t i = 0; i < points.size(); ++i)
+					fprintf(trace, "%d\t%u\t%.1f\t%.1f\tfarm_track\n", route, (unsigned)i,
+						(double)points[i].x, (double)points[i].y);
+			addRoute(points, false);
+		}
+	}
 	const auto *battlefield = findSalvageBattlefield(TheGlobalData->m_mapName);
 	const auto routeLimit = battlefield ? battlefield->patrolRouteLimit : 16;
+	// Reserve the first half of China 5's route budget for dirt corridors when available.
+	bool dirtOnly = chinaFive;
 	while(chosen.size()<static_cast<size_t>(routeLimit))
 	{
+		if (chosen.size() >= static_cast<size_t>(routeLimit / 2)) dirtOnly = false;
 		Int seed=-1;Real bestScore=-1;
 		for(Int i=0;i<(Int)nodes.size();++i)
 		{
-			if(used[i]||nodes[i].edges.empty())continue;
+			if(used[i]||nodes[i].edges.empty() || (dirtOnly && (triedDirt[i] || !isDirtRoad(nodes[i].type))))continue;
 			const Real fromStart=salvageRoadDistance(nodes[i].pos,*anchor->getPosition());
 			if(fromStart<300.0f*300.0f)continue;
 			Real score=chosen.empty()?1.0e20f-fromStart:fromStart;
@@ -1286,8 +1446,12 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 			}
 			if(score>bestScore){seed=i;bestScore=score;}
 		}
-		if(seed<0)break;
-		used[seed]=true;
+		if (seed < 0)
+		{
+			if (!dirtOnly) break;
+			dirtOnly = false;
+			continue;
+		}
 		std::vector<Int> parent(nodes.size(),-1),depth(nodes.size(),-1),queue;
 		queue.push_back(seed);depth[seed]=0;
 		Int end=seed;Real farthest=0;
@@ -1295,12 +1459,17 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 		{
 			const Int index=queue[q];
 			const Real d=salvageRoadDistance(nodes[index].pos,nodes[seed].pos);
-			if(depth[index]>=5 && d>farthest && d>=300.0f*300.0f){end=index;farthest=d;}
+			if(depth[index]>=(dirtOnly ? 3 : 5) && d>farthest && d>=(dirtOnly ? 160.0f*160.0f : 300.0f*300.0f)){end=index;farthest=d;}
 			if(depth[index]>=20)continue;
-			for(Int j:nodes[index].edges)if(depth[j]<0 && !used[j])
+			for(Int j:nodes[index].edges)if(depth[j]<0 && !used[j] && (!dirtOnly || isDirtRoad(nodes[j].type)))
 			{depth[j]=depth[index]+1;parent[j]=index;queue.push_back(j);}
 		}
-		if(end==seed)continue;
+		if (end == seed)
+		{
+			if (dirtOnly) triedDirt[seed] = true;
+			else used[seed] = true;
+			continue;
+		}
 		std::vector<Int> chain;
 		for(Int i=end;i>=0;i=parent[i])chain.push_back(i);
 		std::vector<Coord3D> points;
@@ -1315,23 +1484,8 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
         for(Int i:chain)
             for(Int j=0;j<(Int)nodes.size();++j)
                 if(salvageRoadDistance(nodes[i].pos,nodes[j].pos)<45.0f*45.0f)used[j]=true;
-        salvageRoadRoutes.push_back(points);chosen.push_back(seed);
-		for(Int member=0;member<3;++member)
-		{
-			const char *type=member==0 && route%4==0?army.light:
-				member==0 && route%4==1?army.tank:
-				member==1?army.rocket:army.infantry;
-			const Int spawnIndex=member*((Int)points.size()-1)/3;
-			AsciiString name;name.format("salvage_scout_road%d_%d",route,member+1);
-			Object *unit=salvagePreviewSpawn(type,name.str(),enemy,points[spawnIndex],anchor);
-			if(unit)
-			{
-				unit->setVisionRange((std::max)(unit->getVisionRange(),280.0f));
-                unit->setShroudClearingRange((std::max)(unit->getShroudClearingRange(),300.0f));
-                const Int dir=spawnIndex+1<(Int)points.size()?1:-1;
-				salvageRoadAgents.push_back({unit->getID(),route,spawnIndex+dir,dir,*unit->getPosition(),0,false});
-			}
-		}
+        addRoute(points, false);
+        chosen.push_back(seed);
 	}
 	if(trace)fclose(trace);
 }
@@ -1384,6 +1538,7 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 				const Real dot=dx*ex+dy*ey,cross=dx*ey-dy*ex;
 				if(dot>0 && cross*cross<0.03f*(dx*dx+dy*dy)*(ex*ex+ey*ey) &&
 					salvageRoadDistance(a,p)<250.0f*250.0f &&
+					TheTerrainLogic->getLayerForDestination(&middle)==LAYER_GROUND &&
 					TheAI->pathfinder()->isGroundPathPassable(false,a,LAYER_GROUND,p,1))
 				{order.back()=p;continue;}
 			}
@@ -1675,10 +1830,105 @@ static void salvageStartHeroInsertion(const Coord3D &drop, Object *const heroes[
     }
 }
 
+// Stock hero templates lack CAN_RAPPEL. Enable it only for the scripted opening.
+bool operationSalvageInsertionCanRappel(const Object *hero)
+{
+    if (!hero || !TheGameLogic || TheGameLogic->getFrame() > 24 * LOGICFRAMES_PER_SECOND ||
+        !hero->isKindOf(KINDOF_HERO) || !hero->getName().startsWithNoCase("salvage_hero_"))
+        return false;
+
+    Coord3D landing;
+    if (!operationSalvagePoint(AsciiString("salvage_chinook_drop"), landing))
+        return false;
+    if (const Object *transport = hero->getContainedBy())
+        return transport->getName().compareNoCase("salvage_insertion_chinook") == 0;
+    // Native combat drop detaches the passenger before entering its rappel state.
+    const Coord3D &pos = *hero->getPosition();
+    return pos.z > landing.z + 4.0f && salvageRoadDistance(pos, landing) < 200.0f * 200.0f;
+}
+
+static void salvageStartChinookInsertion(Coord3D drop, Object *const heroes[3], Object *anchor)
+{
+    Player *owner = anchor->getControllingPlayer();
+    const auto *type = TheThingFactory->findTemplate(AsciiString("AirF_AmericaVehicleChinook"));
+    if (!type)
+        return;
+    Object *chinook = TheThingFactory->newObject(type, owner->getDefaultTeam());
+    if (!chinook)
+        return;
+    auto *ai = chinook->getAI();
+    auto *contain = chinook->getContain();
+    if (!ai || !contain)
+    {
+        TheGameLogic->destroyObject(chinook);
+        return;
+    }
+    Coord3D approach = {drop.x + 510.0f, drop.y - 120.0f, 0};
+    approach.z = TheTerrainLogic->getGroundHeight(approach.x, approach.y) + 110.0f;
+    chinook->setPosition(&approach);
+    chinook->setOrientation((Real)WWMath::Atan2(drop.y - approach.y, drop.x - approach.x));
+    chinook->setName(AsciiString("salvage_insertion_chinook_approach"));
+    chinook->setStatus(MAKE_OBJECT_STATUS_MASK(OBJECT_STATUS_UNSELECTABLE));
+    chinook->getBodyModule()->setIndestructible(TRUE);
+
+    for (Object *hero : {heroes[0], heroes[1], heroes[2]})
+        if (hero && contain->isValidContainerFor(hero, TRUE))
+            contain->addToContain(hero);
+    if (!contain->getContainCount())
+    {
+        TheGameLogic->destroyObject(chinook);
+        return;
+    }
+
+    salvagePreviewRemember("salvage_chinook_drop", drop);
+    salvagePreviewRemember("salvage_insertion_stop", drop);
+    salvagePreviewRemember("salvage_insertion_departure", approach);
+    ai->aiMoveToPosition(&drop, CMD_FROM_SCRIPT);
+}
+
+static void salvageChinookInsertionTick(Object *chinook, const Coord3D &drop, const Coord3D &departure,
+    UnsignedInt frame, bool departing)
+{
+    if (departing)
+    {
+        if (salvageRoadDistance(*chinook->getPosition(), departure) < 45.0f * 45.0f ||
+            frame >= 36 * LOGICFRAMES_PER_SECOND)
+            TheGameLogic->destroyObject(chinook);
+        return;
+    }
+
+    auto *contain = chinook->getContain();
+    if (chinook->getName().compareNoCase("salvage_insertion_chinook_approach") == 0 &&
+        salvageRoadDistance(*chinook->getPosition(), drop) < 30.0f * 30.0f)
+    {
+        chinook->setName(AsciiString("salvage_insertion_chinook"));
+        chinook->getAI()->aiCombatDrop(nullptr, drop, CMD_FROM_SCRIPT);
+        return;
+    }
+    if (frame >= 24 * LOGICFRAMES_PER_SECOND && contain->getContainCount())
+    {
+        // If the scripted flight fails, return any riders to legal ground.
+        const ContainedItemsList *items = contain->getContainedItemsList();
+        const std::vector<Object *> riders(items->begin(), items->end());
+        contain->removeAllContained(FALSE);
+        for (Object *hero : riders)
+        {
+            Coord3D landing;
+            if (salvagePreviewFindSpot(drop, hero->getTemplate(), hero->getControllingPlayer(), landing))
+                hero->setPosition(&landing);
+        }
+    }
+    if (contain->getContainCount() || chinook->isDisabledByType(DISABLED_HELD))
+        return;
+
+    chinook->setName(AsciiString("salvage_insertion_chinook_departing"));
+    chinook->getAI()->aiMoveToPosition(&departure, CMD_FROM_SCRIPT);
+}
+
 static void salvageHeroInsertionTick()
 {
     const UnsignedInt frame = TheGameLogic->getFrame();
-    if (frame > 16 * LOGICFRAMES_PER_SECOND || !operationSalvageCampaignPreview())
+    if (frame > 36 * LOGICFRAMES_PER_SECOND || !operationSalvageCampaignPreview())
         return;
     Coord3D stop, departure;
     if (!operationSalvagePoint(AsciiString("salvage_insertion_stop"), stop) ||
@@ -1688,6 +1938,12 @@ static void salvageHeroInsertionTick()
     for (Object *bus = TheGameLogic->getFirstObject(); bus; bus = bus->getNextObject())
     {
         const AsciiString &name = bus->getName();
+        if (name.startsWithNoCase("salvage_insertion_chinook"))
+        {
+            salvageChinookInsertionTick(bus, stop, departure, frame,
+                name.compareNoCase("salvage_insertion_chinook_departing") == 0);
+            return;
+        }
         const bool pier = name.startsWithNoCase("salvage_insertion_hovercraft_");
         const bool arriving = name.compareNoCase("salvage_insertion_bus_arriving") == 0 ||
             name.compareNoCase("salvage_insertion_hovercraft_arriving") == 0;
@@ -1899,7 +2155,8 @@ static void operationSalvagePopulateCampaignPreview()
 	}
 	pos=salvageAlignedOffset(end, battlefield ? battlefield->supplyForward : 460.0f,
 		battlefield ? battlefield->supplyLateral : 70.0f, mainAngle);
-    salvagePreviewSpawn("SupplyDock","salvage_enemy_supply_dock",neutral,pos,burton,hard?&mainAngle:nullptr);
+    if (!battlefield || !battlefield->useConfiguredMainSupply)
+        salvagePreviewSpawn("SupplyDock","salvage_enemy_supply_dock",neutral,pos,burton,hard?&mainAngle:nullptr);
     if (battlefield)
     {
         Int index = 0;
@@ -1943,7 +2200,7 @@ static void operationSalvagePopulateCampaignPreview()
         if (battlefield && !pierStart)
         {
             radarPos = {battlefield->radarX, battlefield->radarY, 0};
-            radarAngle = salvageRoadAlignedAngle(radarPos, mainAngle);
+            radarAngle = salvageRoadAlignedAngle(radarPos, mainAngle) + battlefield->radarAngleOffset;
         }
         const bool openSite=salvagePreviewRadarSite(extent,burton,neutral,enemy,end,radarPos,radarAngle,
             !battlefield || pierStart);
@@ -2004,8 +2261,7 @@ static void operationSalvagePopulateCampaignPreview()
 	if (hard)
 	{
 		salvagePreviewRoadPatrols(burton,enemy);
-		// A real enemy-operated dozer travels the road with two armed escorts.
-		// Choose a road node near the forward half of the approach.
+		// Choose a connected road near the approach for the forward outpost.
 		const Real forwardFraction = battlefield ? battlefield->forwardFraction : 0.58f;
 		Coord3D forward={start.x+(end.x-start.x)*forwardFraction,start.y+(end.y-start.y)*forwardFraction,0};
 		Int route=-1,node=0;Real best=1.0e20f;
@@ -2015,22 +2271,7 @@ static void operationSalvagePopulateCampaignPreview()
 				const Real d=salvageRoadDistance(forward,salvageRoadRoutes[r][n]);
 				if(d<best){best=d;route=r;node=n;}
 			}
-		if(route>=0)
-		{
-			forward=salvageRoadRoutes[route][node];
-			Object *dozer=salvagePreviewSpawn(army.builder,"salvage_scout_dozer_1",enemy,forward,burton);
-			if(dozer)
-			{
-				const Int dir=node+1<(Int)salvageRoadRoutes[route].size()?1:-1;
-				salvageRoadAgents.push_back({dozer->getID(),route,node,dir,*dozer->getPosition(),0,false});
-				for(Int i=0;i<2;++i)
-				{
-					Coord3D escortPos=*dozer->getPosition();escortPos.x+=(i?45:-45);
-					AsciiString name;name.format("salvage_escort_dozer_%d",i+1);
-					salvagePreviewSpawn(i?army.rocket:army.infantry,name.str(),enemy,escortPos,burton);
-				}
-			}
-		}
+		if (route >= 0) forward = salvageRoadRoutes[route][node];
 		// Forward construction is terrain-checked at actual build time.
 		pos=forward;pos.x+=180;pos.y+=120;salvagePreviewRemember("salvage_enemy_forward_power",pos);
 		pos=forward;pos.x+=260;pos.y+=220;salvagePreviewRemember("salvage_enemy_forward_barracks",pos);
@@ -2089,6 +2330,8 @@ static void operationSalvagePopulateCampaignPreview()
 	}
 	if (pierStart || map.endsWithNoCase("Maps\\MD_CHI04\\MD_CHI04.map"))
 		salvageStartHeroInsertion(heroStart, insertionHeroes, burton, pierStart);
+	else if (map.endsWithNoCase("Maps\\MD_CHI05\\MD_CHI05.map"))
+		salvageStartChinookInsertion(*burton->getPosition(), insertionHeroes, burton);
 }
 
 static void placeNetworkBuildingsForPlayer(Int slotNum, const GameSlot *pSlot, Player *pPlayer, const PlayerTemplate *pTemplate)
@@ -6982,10 +7225,32 @@ static void operationSalvageExpansionSearchTick()
         {salvageExpansionNextAttempt=frame+10*LOGICFRAMES_PER_SECOND;continue;}
         salvageClearRecovery(builder);builder->getAI()->aiIdle(CMD_FROM_AI);
         site.builder=builder->getID();site.foundation=INVALID_ID;site.stage=0;
-        site.deadline=frame+90*LOGICFRAMES_PER_SECOND;site.targetChosen=TRUE;
+        // Plan for an effective 20 world units/sec, below the stock dozer's
+        // top speed, plus time to turn, detour, and begin construction.
+        const Real travelDistance = Sqrt(salvageRoadDistance(*builder->getPosition(), site.target));
+        const UnsignedInt travelSeconds = (std::max)(90u,
+            static_cast<UnsignedInt>(std::ceil(travelDistance / 20.0f)) + 20u);
+        site.deadline = frame + travelSeconds * LOGICFRAMES_PER_SECOND;
+        site.targetChosen = TRUE;
         salvageExpansionSites.push_back(site);
         const Int working=(Int)salvageExpansionSites.size()-1;
         salvageExpansionTrace(working,salvageExpansionSites[working],"site_selected");
+        if (std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+        {
+            AsciiString path = TheGlobalData->getPath_UserData();
+            path.concat("salvage-expansion-dispatch.tsv");
+            if (FILE *file = fopen(path.str(), "a"))
+            {
+                fseek(file, 0, SEEK_END);
+                if (ftell(file) == 0)
+                    fprintf(file, "frame\tsite\tbuilder\tdock\tx\ty\tdistance\ttravel_seconds\tdeadline\n");
+                fprintf(file, "%u\t%d\t%u\t%u\t%.1f\t%.1f\t%.1f\t%u\t%u\n",
+                    frame, working, (unsigned)site.builder, (unsigned)site.dock,
+                    (double)site.target.x, (double)site.target.y, (double)travelDistance,
+                    travelSeconds, site.deadline);
+                fclose(file);
+            }
+        }
         operationSalvageAdvanceExpansion(working,owner);
         return;
     }
@@ -7975,6 +8240,15 @@ static void operationSalvageReinforcementTick()
 			unit->getControllingPlayer()->getPlayerType()==PLAYER_COMPUTER)
 			++assigned[agent.route];
 	}
+	std::vector<Int> limits;
+	for (const auto &route : salvageRoadRoutes)
+		limits.push_back(salvageRoadPatrolCapacity(route));
+	Coord3D searchDestination;
+	if (!operationSalvagePoint(AsciiString("InitialCameraPosition"), searchDestination))
+		searchDestination = salvageRoadRoutes.front().front();
+	Player *searchOwner = nullptr;
+	Int searchGroupSize = 0;
+	Coord3D searchTarget = searchDestination;
 	for(Object *unit=TheGameLogic->getFirstObject();unit;unit=unit->getNextObject())
 	{
 		Player *owner=unit->getControllingPlayer();
@@ -7989,6 +8263,7 @@ static void operationSalvageReinforcementTick()
 		Int bestRoute=-1,bestNode=0;Real bestScore=1.0e20f;
 		for(Int route=0;route<(Int)salvageRoadRoutes.size();++route)
 		{
+			if (assigned[route] >= limits[route]) continue;
 			const auto &points=salvageRoadRoutes[route];
 			Int closest=0;Real nearest=1.0e20f;
 			for(Int node=0;node<(Int)points.size();++node)
@@ -8008,7 +8283,41 @@ static void operationSalvageReinforcementTick()
 				ai->getLocomotorSet(),unit->getPosition(),&points[closest]))continue;
 			bestScore=score;bestRoute=route;bestNode=closest;
 		}
-		if(bestRoute<0)continue;
+		if (bestRoute < 0)
+		{
+			// Send at most one three-unit group per pass. Idle survivors can fill patrol vacancies later.
+			if (searchGroupSize >= 3 || (searchOwner && searchOwner != owner)) continue;
+			if (!searchOwner)
+			{
+				Real nearestHero = 1.0e20f;
+				for (Object *hero = TheGameLogic->getFirstObject(); hero; hero = hero->getNextObject())
+				{
+					if (!hero->getName().startsWithNoCase("salvage_hero_") ||
+						!operationSalvageParticipant(hero->getControllingPlayer()) ||
+						hero->isDestroyed() || hero->isEffectivelyDead() || hero->isContained() ||
+						operationSalvageHeroDowned(hero) ||
+						hero->getShroudedStatus(owner->getPlayerIndex()) != OBJECTSHROUD_CLEAR ||
+						(hero->testStatus(OBJECT_STATUS_STEALTHED) && !hero->testStatus(OBJECT_STATUS_DETECTED)))
+						continue;
+					const Real distance = salvageRoadDistance(*unit->getPosition(), *hero->getPosition());
+					if (distance < nearestHero && TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+						ai->getLocomotorSet(), unit->getPosition(), hero->getPosition()))
+					{
+						nearestHero = distance;
+						searchTarget = *hero->getPosition();
+					}
+				}
+			}
+			if (salvageRoadDistance(*unit->getPosition(), searchTarget) > 45.0f * 45.0f &&
+				TheAI->pathfinder()->clientSafeQuickDoesPathExist(ai->getLocomotorSet(), unit->getPosition(), &searchTarget))
+			{
+				ai->aiAttackMoveToPosition(&searchTarget, NO_MAX_SHOTS_LIMIT, CMD_FROM_SCRIPT);
+				searchOwner = owner;
+				++searchGroupSize;
+			}
+			else if (!searchOwner) searchTarget = searchDestination;
+			continue;
+		}
 		AsciiString name;name.format("salvage_scout_reinforce_%u",(unsigned)unit->getID());
 		unit->setName(name);
         unit->setVisionRange((std::max)(unit->getVisionRange(),280.0f));

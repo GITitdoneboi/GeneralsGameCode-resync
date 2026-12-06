@@ -370,7 +370,7 @@ static void simplifySalvageMainMenu(bool setup=false)
 		GadgetButtonSetText(buttonMultiPlayer,UnicodeString(L"PLAY"));
 		GadgetButtonSetText(buttonOptions,UnicodeString(L"SETTINGS"));
 		GadgetButtonSetText(buttonExit,UnicodeString(L"EXIT"));
-		buttonMultiPlayer->winSetTooltip(UnicodeString(L"Host or join Operation Salvage - USA 5. Play solo or with up to two friends."));
+		buttonMultiPlayer->winSetTooltip(UnicodeString(L"Host or join Operation Salvage and choose a battlefield. Play solo or with up to two friends."));
 	}
 	// Positions in the clear right-hand area of the supplied artwork.
 	Int x,y,w,h;parentMainMenu->winGetScreenPosition(&x,&y);parentMainMenu->winGetSize(&w,&h);

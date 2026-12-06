@@ -500,7 +500,8 @@ void AIRappelState::loadPostProcess()
 StateReturnType AIRappelState::onEnter()
 {
 	Object* obj = getMachineOwner();
-	if (!obj->isKindOf(KINDOF_CAN_RAPPEL))
+	extern bool operationSalvageInsertionCanRappel(const Object *);
+	if (!obj->isKindOf(KINDOF_CAN_RAPPEL) && !operationSalvageInsertionCanRappel(obj))
 		return STATE_FAILURE;
 
 	//AIUpdateInterface* ai = obj->getAI();

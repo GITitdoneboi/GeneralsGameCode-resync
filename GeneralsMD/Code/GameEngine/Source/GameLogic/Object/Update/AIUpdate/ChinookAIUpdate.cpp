@@ -91,6 +91,8 @@ static Real calcDistSqr(const Coord3D& a, const Coord3D& b)
 }
 
 //-------------------------------------------------------------------------------------------------
+extern bool operationSalvageInsertionCanRappel(const Object *);
+
 static Object* getPotentialRappeller(Object* obj)
 {
 	const ContainedItemsList* items = obj->getContain() ? obj->getContain()->getContainedItemsList() : nullptr;
@@ -99,7 +101,7 @@ static Object* getPotentialRappeller(Object* obj)
 		for (ContainedItemsList::const_iterator it = items->begin(); it != items->end(); ++it )
 		{
 			Object* rider = *it;
-			if (rider->isKindOf(KINDOF_CAN_RAPPEL))
+			if (rider->isKindOf(KINDOF_CAN_RAPPEL) || operationSalvageInsertionCanRappel(rider))
 			{
 				return rider;
 			}
@@ -1057,7 +1059,8 @@ AIFreeToExitType ChinookAIUpdate::getAiFreeToExit(const Object* exiter) const
 {
 #if RETAIL_COMPATIBLE_CRC
 	 if (m_flightStatus == CHINOOK_LANDED ||
-				(m_flightStatus == CHINOOK_DOING_COMBAT_DROP && exiter->isKindOf(KINDOF_CAN_RAPPEL)))
+				(m_flightStatus == CHINOOK_DOING_COMBAT_DROP &&
+                (exiter->isKindOf(KINDOF_CAN_RAPPEL) || operationSalvageInsertionCanRappel(exiter))))
 #else
 	if (m_flightStatus == CHINOOK_LANDED)
 #endif
