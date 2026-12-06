@@ -8,7 +8,7 @@ foreach($f in $m.files.PSObject.Properties){
 }
 $stage=Join-Path $env:TEMP ('salvage-publish-'+[Guid]::NewGuid())
 try{
- & git clone --depth 1 --single-branch --branch salvage-player-release https://github.com/GITitdoneboi/GeneralsGameCode-resync.git $stage
+ & git clone --depth 1 --single-branch --branch salvage-player-release https://github.com/GITitdoneboi/Operation-Salvage.git $stage
  if($LASTEXITCODE){throw 'Clone failed'}
  & git -C $stage config core.autocrlf false
  & git -C $stage rm -r -- .
@@ -23,4 +23,5 @@ try{
  & git -C $stage push origin HEAD:refs/heads/salvage-player-release
  if($LASTEXITCODE){throw 'Publish failed'}
 }finally{if(Test-Path $stage){Remove-Item -LiteralPath $stage -Recurse -Force}}
+
 

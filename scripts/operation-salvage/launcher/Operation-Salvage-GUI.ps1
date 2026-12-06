@@ -1,0 +1,78 @@
+﻿param([switch]$Repair,[switch]$SmokeTest)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+[Windows.Forms.Application]::EnableVisualStyles()
+$root=Join-Path $env:LOCALAPPDATA 'OperationSalvageLauncher'
+$profile=Join-Path $env:LOCALAPPDATA 'OperationSalvageLAN\087f551ca'
+New-Item -ItemType Directory -Force $root|Out-Null
+$form=New-Object Windows.Forms.Form
+$form.Text='Operation Salvage | Launcher'; $form.ClientSize=New-Object Drawing.Size(760,570)
+$form.MinimumSize=New-Object Drawing.Size(776,609); $form.StartPosition='CenterScreen'
+$form.BackColor=[Drawing.Color]::FromArgb(24,27,29); $form.ForeColor=[Drawing.Color]::Gainsboro
+$form.Font=New-Object Drawing.Font('Segoe UI',10)
+function Label($text,$x,$y,$w,$h){$c=New-Object Windows.Forms.Label;$c.Text=$text;$c.SetBounds($x,$y,$w,$h);$form.Controls.Add($c);$c}
+function Button($text,$x,$y,$w,$h){$c=New-Object Windows.Forms.Button;$c.Text=$text;$c.SetBounds($x,$y,$w,$h);$c.FlatStyle='Flat';$c.BackColor=[Drawing.Color]::FromArgb(51,57,60);$c.ForeColor=[Drawing.Color]::White;$form.Controls.Add($c);$c}
+$heading=Label 'OPERATION SALVAGE' 22 18 700 42
+$heading.Font=New-Object Drawing.Font('Segoe UI Semibold',25)
+$sub=Label 'LAN CO-OP  //  UPDATE & INTEGRITY' 24 65 700 24
+$sub.ForeColor=[Drawing.Color]::FromArgb(164,188,161)
+$status=Label 'Checking for updates...' 24 108 710 25
+$bar=New-Object Windows.Forms.ProgressBar;$bar.SetBounds(24,139,710,22);$form.Controls.Add($bar)
+$version=Label 'Installed release: checking' 24 168 710 25
+$play=Button 'PLAY' 24 205 155 43;$play.BackColor=[Drawing.Color]::FromArgb(66,101,66)
+$check=Button 'Check for updates' 190 205 172 43
+$fix=Button 'Verify / repair' 373 205 160 43
+$base=Button 'Original game files...' 544 205 190 43
+$display=New-Object Windows.Forms.ComboBox;$display.DropDownStyle='DropDownList';$display.SetBounds(24,263,260,27);[void]$display.Items.AddRange(@('Fullscreen (default)','Windowed','Compatibility mode','Safe menu'));$display.SelectedIndex=0;$form.Controls.Add($display)
+$offline=New-Object Windows.Forms.CheckBox;$offline.Text='Offline mode';$offline.SetBounds(308,263,180,27);$form.Controls.Add($offline)
+$log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.SetBounds(24,310,710,234);$log.BackColor=[Drawing.Color]::FromArgb(15,18,20);$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Anchor='Top,Bottom,Left,Right';$form.Controls.Add($log)
+$script:job=$null;$script:mode='';$script:outFile=$null;$script:errFile=$null;$script:seen=0;$script:errSeen=0
+function Log($s){$log.AppendText($s+[Environment]::NewLine)}
+function SetBusy($busy){foreach($c in @($play,$check,$fix,$base,$display,$offline)){$c.Enabled=!$busy}}
+function Start-Task($mode){
+ if($script:job){return}
+ $script:mode=$mode;SetBusy $true;$bar.Value=0;$bar.Style='Marquee';$status.Text='Starting '+$mode.ToLower()+'...'
+ $id=[Guid]::NewGuid().ToString('N');$script:outFile=Join-Path $root "$id.out";$script:errFile=Join-Path $root "$id.err";$script:seen=0;$script:errSeen=0
+ $worker=Join-Path $PSScriptRoot 'Operation-Salvage-Launcher.ps1'
+ $args="-NoProfile -ExecutionPolicy Bypass -File "+'"'+$worker+'"'+" -Mode $mode"
+ if($offline.Checked){$args+=' -Offline'}
+ switch($display.SelectedIndex){1{$args+=' -Windowed'}2{$args+=' -Classic'}3{$args+=' -SafeMenu'}}
+ try{$script:job=Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $script:outFile -RedirectStandardError $script:errFile -PassThru}
+ catch{Log $_.Exception.Message;$status.Text='Could not start worker';SetBusy $false}
+}
+function Read-Log($path,[ref]$seen){
+ if(!(Test-Path $path)){return}
+ try{$lines=@(Get-Content -LiteralPath $path -ErrorAction Stop)}catch{return}
+ for($i=$seen.Value;$i -lt $lines.Count;$i++){
+  $line=$lines[$i]
+  if($line -match '^PROGRESS\|(\d+)\|(.*)$'){
+   $n=[Math]::Min(100,[int]$Matches[1]);$status.Text=$Matches[2]
+   if($n -eq 5 -or $n -eq 10){$bar.Style='Marquee'}else{$bar.Style='Continuous';$bar.Value=$n}
+  }else{Log $line}
+ }
+ $seen.Value=$lines.Count
+}
+$timer=New-Object Windows.Forms.Timer;$timer.Interval=250
+$timer.Add_Tick({
+ if(!$script:job){return}
+ Read-Log $script:outFile ([ref]$script:seen);Read-Log $script:errFile ([ref]$script:errSeen)
+ $script:job.Refresh()
+ if($script:job.HasExited){
+  Read-Log $script:outFile ([ref]$script:seen);Read-Log $script:errFile ([ref]$script:errSeen)
+  $code=$script:job.ExitCode;$script:job.Dispose();$script:job=$null;$bar.Style='Continuous'
+  if($code -eq 0){$bar.Value=100;$status.Text=if($script:mode -eq 'Play'){'Game closed'}else{'Ready - validation successful'}}
+  else{$bar.Value=0;$status.Text='Action failed - see details below'}
+  $marker=Join-Path $root 'verified-release.txt';if(Test-Path $marker){$v=(Get-Content $marker -Raw).Trim();$version.Text='Installed release: '+$v.Substring(0,[Math]::Min(9,$v.Length))}
+  SetBusy $false
+  if($SmokeTest){$status.Text|Set-Content (Join-Path $root 'gui-smoke-test.txt');$form.Close()}
+ }
+})
+$play.Add_Click({Start-Task 'Play'});$check.Add_Click({Start-Task 'Check'});$fix.Add_Click({Start-Task 'Repair'})
+$base.Add_Click({
+ $b=Join-Path $PSScriptRoot 'Original-Game-Repair.ps1'
+ & $b
+})
+$form.Add_FormClosing({param($sender,$e) if($script:job){$e.Cancel=$true;[void][Windows.Forms.MessageBox]::Show('Wait for the current operation or close the game first.','Operation Salvage')}})
+$form.Add_Shown({$timer.Start();if($SmokeTest){$offline.Checked=$true};if($Repair){Start-Task 'Repair'}else{Start-Task 'Check'}})
+[void]$form.ShowDialog();$timer.Stop();$timer.Dispose();$form.Dispose()
+
