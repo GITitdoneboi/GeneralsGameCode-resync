@@ -35,9 +35,21 @@ function Start-Task($mode){
  $id=[Guid]::NewGuid().ToString('N');$script:outFile=Join-Path $root "$id.out";$script:errFile=Join-Path $root "$id.err";$script:seen=0;$script:errSeen=0
  $worker=Join-Path $PSScriptRoot 'Operation-Salvage-Launcher.ps1'
  $args="-NoProfile -ExecutionPolicy Bypass -File "+'"'+$worker+'"'+" -Mode $mode"
+ if($mode -ne 'Check'){
+  $remember=Join-Path $profile 'game-directory.txt'
+  $game=if(Test-Path $remember){(Get-Content $remember -Raw).Trim()}else{''}
+  if(!$game -or !(Test-Path (Join-Path $game 'INIZH.big'))){
+   $dialog=New-Object Windows.Forms.FolderBrowserDialog
+   $dialog.Description='Select the Zero Hour installation containing INIZH.big'
+   try{if($dialog.ShowDialog() -ne 'OK'){SetBusy $false;return};$game=$dialog.SelectedPath}finally{$dialog.Dispose()}
+   if(!(Test-Path (Join-Path $game 'INIZH.big'))){[void][Windows.Forms.MessageBox]::Show('Choose the folder containing INIZH.big.');SetBusy $false;return}
+  }
+  $args+=' -GameDirectory "'+$game+'"'
+ }
+
  if($offline.Checked){$args+=' -Offline'}
  switch($display.SelectedIndex){1{$args+=' -Windowed'}2{$args+=' -Classic'}3{$args+=' -SafeMenu'}}
- try{$script:job=Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $script:outFile -RedirectStandardError $script:errFile -PassThru}
+ try{$script:job=Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $script:outFile -RedirectStandardError $script:errFile -PassThru; $null=$script:job.Handle}
  catch{Log $_.Exception.Message;$status.Text='Could not start worker';SetBusy $false}
 }
 function Read-Log($path,[ref]$seen){
@@ -59,7 +71,7 @@ $timer.Add_Tick({
  $script:job.Refresh()
  if($script:job.HasExited){
   Read-Log $script:outFile ([ref]$script:seen);Read-Log $script:errFile ([ref]$script:errSeen)
-  $code=$script:job.ExitCode;$script:job.Dispose();$script:job=$null;$bar.Style='Continuous'
+  $script:job.WaitForExit();$code=$script:job.ExitCode;$script:job.Dispose();$script:job=$null;$bar.Style='Continuous'
   if($code -eq 0){$bar.Value=100;$status.Text=if($script:mode -eq 'Play'){'Game closed'}else{'Ready - validation successful'}}
   else{$bar.Value=0;$status.Text='Action failed - see details below'}
   $marker=Join-Path $root 'verified-release.txt';if(Test-Path $marker){$v=(Get-Content $marker -Raw).Trim();$version.Text='Installed release: '+$v.Substring(0,[Math]::Min(9,$v.Length))}
@@ -75,4 +87,6 @@ $base.Add_Click({
 $form.Add_FormClosing({param($sender,$e) if($script:job){$e.Cancel=$true;[void][Windows.Forms.MessageBox]::Show('Wait for the current operation or close the game first.','Operation Salvage')}})
 $form.Add_Shown({$timer.Start();if($SmokeTest){$offline.Checked=$true};if($Repair){Start-Task 'Repair'}else{Start-Task 'Check'}})
 [void]$form.ShowDialog();$timer.Stop();$timer.Dispose();$form.Dispose()
+
+
 

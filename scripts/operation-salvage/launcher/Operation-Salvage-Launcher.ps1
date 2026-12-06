@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Play','Repair','Check')][string]$Mode='Play',[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Offline)
+param([ValidateSet('Play','Repair','Check')][string]$Mode='Play',[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Offline,[string]$GameDirectory)
 $ErrorActionPreference='Stop'
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
 $root=Join-Path $env:LOCALAPPDATA 'OperationSalvageLauncher'
@@ -90,8 +90,9 @@ try{
   if(Test-Path -LiteralPath $download){Remove-Item -LiteralPath $download -Force}
  }
  if($Mode -eq 'Check'){return}
- $args2=@{ProfileRoot=$profile;NoShortcut=$true;PrepareOnly=($Mode -eq 'Repair');Windowed=$Windowed;Classic=$Classic;SafeMenu=$SafeMenu}
+ $args2=@{ProfileRoot=$profile;GameDirectory=$GameDirectory;NoShortcut=$true;PrepareOnly=($Mode -eq 'Repair');Windowed=$Windowed;Classic=$Classic;SafeMenu=$SafeMenu}
  & (Join-Path $dir 'Play-Operation-Salvage.ps1') @args2
 }finally{if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()}
+
 
 
