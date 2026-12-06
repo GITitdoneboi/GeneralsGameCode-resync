@@ -1018,10 +1018,7 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 		return false;
 	}
 
-	extern bool operationSalvageAmmoActive(const Object *,Int);
-    const bool emp = isOwnerBlackLotus && operationSalvageAmmoActive(obj,14) &&
-        objectToCapture->isKindOf(KINDOF_VEHICLE) && !objectToCapture->isKindOf(KINDOF_AIRCRAFT);
-    if( objectToCapture->isKindOf( KINDOF_IMMUNE_TO_CAPTURE ) && !emp )
+    if( objectToCapture->isKindOf( KINDOF_IMMUNE_TO_CAPTURE ) )
 	{
 		return false;
 	}
@@ -1056,11 +1053,10 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 		return FALSE;
 	}
 
-	// Manual tranquilizer and EMP use the native target-command route, never auto attacks.
+	// Tranquilizer and conversion shots use the native target-command route.
 	const bool tranquilize = commandSource != CMD_FROM_AI && isOwnerBlackLotus && operationSalvageParticipant(obj->getControllingPlayer()) &&
 		obj->getName().startsWithNoCase("salvage_hero_lotus") &&
-		((objectToCapture->isKindOf(KINDOF_INFANTRY) && !objectToCapture->isKindOf(KINDOF_HERO)) ||
-        emp) &&
+		(objectToCapture->isKindOf(KINDOF_INFANTRY) && !objectToCapture->isKindOf(KINDOF_HERO)) &&
 		!objectToCapture->isContained() && !objectToCapture->isDestroyed() &&
         !objectToCapture->isDisabled() && objectToCapture->getAI() && !obj->isDisabled() && !obj->isContained() &&
 		obj->getRelationship(objectToCapture) == ENEMIES;
@@ -1107,7 +1103,7 @@ Bool ActionManager::canCaptureBuilding( const Object *obj, const Object *objectT
 	// if it's garrisoned already, we cannot capture it.
 	// (unless it's just stealth-garrisoned.)
 	ContainModuleInterface *contain = objectToCapture->getContain();
-	if (!emp && contain != nullptr && contain->isGarrisonable())
+	if (contain != nullptr && contain->isGarrisonable())
 	{
 		Int containCount = contain->getContainCount();
 		Int stealthContainCount = contain->getStealthUnitsContained();
@@ -1654,9 +1650,10 @@ Bool ActionManager::canDoSpecialPowerAtLocation( const Object *obj, const Coord3
 Bool ActionManager::canDoSpecialPowerAtObject( const Object *obj, const Object *target, CommandSourceType commandSource, const SpecialPowerTemplate *spTemplate, UnsignedInt commandOptions, Bool checkSourceRequirements )
 {
     extern bool operationSalvageSkillUnlocked(const Object *,Int);
+    if(obj && spTemplate && obj->getName().startsWithNoCase("salvage_hero_kell") && spTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES && obj->getControllingPlayer()->getRankLevel()<4)return false;
     if(obj && target && spTemplate && obj->getName().startsWithNoCase("salvage_hero_burton") &&
        (spTemplate->getSpecialPowerType()==SPECIAL_TIMED_CHARGES || spTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES) &&
-       (!operationSalvageSkillUnlocked(obj,2) ||
+       ((spTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES && !operationSalvageSkillUnlocked(obj,2)) ||
         (target->isKindOf(KINDOF_VEHICLE) && !operationSalvageSkillUnlocked(obj,3))))return false;
 
 	if (checkSourceRequirements)

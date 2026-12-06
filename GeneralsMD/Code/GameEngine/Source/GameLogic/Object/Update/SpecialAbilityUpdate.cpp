@@ -185,6 +185,7 @@ Options:
 // Manual infantry incapacitation reuses the native serialized capture target
 // and readiness timer, but never transfers ownership or starts hacking FX.
 extern bool operationSalvageAmmoActive(const Object *,Int);
+extern void operationSalvageConvertShot(Object *,Object *);
 extern bool operationSalvageEjectHackedDriver(Object *,Object *);
 static bool salvageInfantryTranquilizer(const Object *lotus,
     const SpecialAbilityUpdateModuleData *data, const Object *target)
@@ -200,7 +201,7 @@ static bool salvageTranquilizerValid(const Object *lotus,const Object *target)
 {
     return target && !target->isEffectivelyDead() && !target->isDestroyed() &&
         !target->isContained() && !target->isDisabled() && target->getAI() &&
-        (!target->isKindOf(KINDOF_VEHICLE) || operationSalvageAmmoActive(lotus,14)) &&
+        target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO) &&
         lotus->getRelationship(target)==ENEMIES;
 }
 
@@ -554,6 +555,18 @@ Bool SpecialAbilityUpdate::initiateIntentToDoSpecialPower( const SpecialPowerTem
       !getMySPM() || !getMySPM()->isReady()))
       return FALSE;
 
+  // Enforce the same promotion restrictions in the simulation, not only the UI.
+  extern bool operationSalvageSkillUnlocked(const Object *,Int);
+  const Object *hero=getObject();
+  if(operationSalvageOpeningEnabled() && hero->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageParticipant(hero->getControllingPlayer()) && spTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES && hero->getControllingPlayer()->getRankLevel()<4)return FALSE;
+  if(operationSalvageOpeningEnabled() && hero->getName().startsWithNoCase("salvage_hero_burton") &&
+     operationSalvageParticipant(hero->getControllingPlayer()) &&
+     (spTemplate->getSpecialPowerType()==SPECIAL_TIMED_CHARGES || spTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES))
+  {
+    if(spTemplate->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES && !operationSalvageSkillUnlocked(hero,2))return FALSE;
+    if(targetObj && targetObj->isKindOf(KINDOF_VEHICLE) && !operationSalvageSkillUnlocked(hero,3))return FALSE;
+  }
+
   //Clear target values
   m_targetID = INVALID_ID;
   m_targetPos.zero();
@@ -670,16 +683,6 @@ Bool SpecialAbilityUpdate::isPowerCurrentlyInUse( const CommandButton *command )
 }
 
 //-------------------------------------------------------------------------------------------------
-// No infantry changes team in the replacement ability.
-extern bool operationSalvageTranquilized(const Object *target);
-const Object *operationSalvageRecruiter(const Object *target)
-{
-    if(!operationSalvageTranquilized(target))return nullptr;
-    for(const Object *lotus=TheGameLogic->getFirstObject();lotus;lotus=lotus->getNextObject())
-        if(lotus->getName().startsWithNoCase("salvage_hero_lotus") &&
-           operationSalvageParticipant(lotus->getControllingPlayer()))return lotus;
-    return nullptr;
-}
 
 void SpecialAbilityUpdate::interruptSalvageCapture()
 {
@@ -1429,13 +1432,6 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
               }
           }
       }
-      if(tranqTarget->isKindOf(KINDOF_VEHICLE))
-      {
-          operationSalvageEjectHackedDriver(object,tranqTarget);
-          tranqTarget->setDisabledUntil(DISABLED_EMP,TheGameLogic->getFrame()+20*LOGICFRAMES_PER_SECOND);
-          power->setReadyFrame(TheGameLogic->getFrame()+LOGICFRAMES_PER_SECOND);
-          return;
-      }
       // Successful nonlethal takedowns award the normal target-based XP and rank points.
       // Award before neutralizing the target; no kill credit or cash bounty.
       if(Player *owner=object->getControllingPlayer())
@@ -1443,6 +1439,12 @@ void SpecialAbilityUpdate::triggerAbilityEffect()
       ExperienceTracker *xp=object->getExperienceTracker();
       if(xp && xp->isAcceptingExperiencePoints() && tranqTarget->getExperienceTracker())
           xp->addExperiencePoints(tranqTarget->getExperienceTracker()->getExperienceValue(object));
+      if(operationSalvageAmmoActive(object,14))
+      {
+          operationSalvageConvertShot(object,tranqTarget);
+          power->setReadyFrame(TheGameLogic->getFrame()+LOGICFRAMES_PER_SECOND/2);
+          return;
+      }
       tranqTarget->getAI()->aiIdle(CMD_FROM_SCRIPT);
       tranqTarget->setTemporaryTeam(ThePlayerList->getNeutralPlayer()->getDefaultTeam());
       // The second native disabled flag is an authoritative, serialized marker.

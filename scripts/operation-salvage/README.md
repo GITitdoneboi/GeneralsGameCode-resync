@@ -56,7 +56,7 @@ Evidence: build/resume-lobby-tests/20261203-161611-Export-f73ca6d3
 - Fresh scenario starts slot 0 with Burton, slot 1 with Lotus, slot 2 with
   Jarmen, with no standard starting buildings or dozers.
 - Three eligible human commanders use one serialized treasury, initially
-  zero; destroying hostile units pays 33% of their purchase cost to the shared treasury through the native bounty path. Structures retain the stock 20% bounty.
+  zero; hostile infantry grant no cash bounty, while other hostile non-structure units pay 75% of their purchase cost to the shared treasury through the native bounty path. Structures retain the stock 20% bounty. Native GLA-style salvage crates retain their existing drop and pickup rules, including cash rewards.
   Paid production/construction cancellation can still refund.
 - Ordinary income is suppressed, including collection, sales and script
   cash. Shared wallet balance and bounty rates enter the simulation CRC.
@@ -344,7 +344,7 @@ adjustments. Build succeeded; actual visual feel needs interactive testing.
   with the native EMP disable effect, neutral ownership and no damage for 15 seconds.
   A visible one-second recharge bar appears above Lotus; the dart is manual only. Right-click a collapsed soldier separately to approach and recruit them over two seconds for 25 XP. Unrecruited soldiers recover their original allegiance.
   Vehicle capture remains crew-only.
-- Jarmen's charge/trap setup is instant; timed demolition charges use a ten-second fuse.
+- Jarmen's charge/trap setup is instant; timed demolition charges use a five-second fuse.
   Lotus's vehicle-disable preparation is 1.5 seconds.
 - The ten-second revival is unchanged, with a progress bar but no text.
   Rescue does not force either hero to become detected; ordinary detection and interruption by hostile hits still apply.
@@ -386,7 +386,7 @@ includes a real guest selection, queue and cancel test on the host barracks.
 
 Radar is aligned with the fenced northwest compound. Burton's garrison targeting
 and damage use the same extended range. His timed demolition charges plant
-immediately and detonate after ten seconds. A qualifying enemy ground vehicle
+immediately and detonate after five seconds. A qualifying enemy ground vehicle
 becomes unmanned with at most 10% hull health, ready for infantry boarding.
 Native crush-capable enemy vehicles can down exposed heroes. A surviving hero
 can still revive teammates; a total hero wipe triggers the stock defeat screen

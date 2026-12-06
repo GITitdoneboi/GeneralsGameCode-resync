@@ -73,6 +73,7 @@
 #include "W3DDevice/GameClient/W3DGUICallbacks.h"
 #include "GameClient/Image.h"
 #include "GameClient/DisplayString.h"
+#include "GameClient/DisplayStringManager.h"
 #include "GameClient/GameFont.h"
 #include "Common/FileSystem.h"
 #include "Common/GlobalData.h"
@@ -205,6 +206,43 @@ static void W3DSalvageBackdropDraw(GameWindow *window, WinInstanceData *instData
 		TheDisplay->drawImage(header,hx,hy,hx+hw,hy+hh,0xFFFFFFFF,Display::DRAW_IMAGE_ALPHA);
 	}
 	TheDisplay->drawLine(x,h*270/1000,w*96/100,h*270/1000,2,GameMakeColor(196,150,91,230));
+    // Current build additions, below PLAY / SETTINGS / EXIT.
+    if(TheDisplayStringManager && TheFontLibrary)
+    {
+        const wchar_t *const notes[]={
+            L"LATEST BUILD ADDITIONS",
+            L"Rocket infantry target vehicles first",
+            L"Conversion bolts recruit on hit",
+            L"Recruits seek cover; Lotus speed +20%",
+            L"Skills sorted by rank",
+            L"Self-powered radar defenses",
+            L"GLA toxin tunnels at bridges",
+            L"USA / China / GLA Hard AI",
+            L"Height-aware garrison fire"
+        };
+        const Int left=w*69/100,right=w*94/100,top=h*62/100;
+        const Int step=h*36/1000;
+        TheDisplay->drawLine(left,top-h/65,right,top-h/65,1,GameMakeColor(145,129,91,230));
+        DisplayString *line=TheDisplayStringManager->newDisplayString();
+        if(line)
+        {
+            for(Int i=0;i<sizeof(notes)/sizeof(notes[0]);++i)
+            {
+                Int pt=(std::max)(9,(std::min)(18,h/58));
+                line->setText(UnicodeString(notes[i]));
+                Int tw=0,th=0;
+                do {
+                    line->setFont(TheFontLibrary->getFont("Arial",pt,i==0));
+                    line->getSize(&tw,&th);
+                    if(tw<=right-left || pt<=8)break;
+                    --pt;
+                }while(true);
+                line->draw(left,top+i*step,i==0?GameMakeColor(230,190,125,255):
+                    GameMakeColor(230,232,228,255),GameMakeColor(9,13,17,255));
+            }
+            TheDisplayStringManager->freeDisplayString(line);
+        }
+    }
 }
 static void W3DSalvageButtonDraw(GameWindow *window, WinInstanceData *instData)
 {

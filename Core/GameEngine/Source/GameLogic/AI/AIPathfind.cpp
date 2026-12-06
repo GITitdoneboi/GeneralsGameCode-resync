@@ -9404,7 +9404,45 @@ struct ViewAttackBlockedStruct
 	const Object *victim;
 	const PathfindCell *victimCell;
 	Int		skipCount;
+#if RTS_ZEROHOUR
+    bool salvageGarrisonFire;
+    Coord3D fireOrigin;
+    Coord3D fireTarget;
+#endif
 };
+
+#if RTS_ZEROHOUR
+// Clip the shot segment to an obstacle's horizontal geometry bounds.
+// Use the lowest ray height across the entire intersected footprint,
+// not just the roof height at the obstacle's centre.
+static bool salvageClipShotAxis(Real origin,Real delta,Real low,Real high,Real &enter,Real &exit)
+{
+    if(delta==0.0f)
+        return origin>=low && origin<=high;
+    Real a=(low-origin)/delta;
+    Real b=(high-origin)/delta;
+    if(a>b){const Real swap=a;a=b;b=swap;}
+    if(a>enter)enter=a;
+    if(b<exit)exit=b;
+    return enter<=exit;
+}
+
+static bool salvageShotClearsBuilding(const ViewAttackBlockedStruct &shot,const Object *obstacle)
+{
+    Region2D bounds;
+    obstacle->getGeometryInfo().get2DBounds(*obstacle->getPosition(),obstacle->getOrientation(),bounds);
+    const Coord3D &a=shot.fireOrigin;
+    const Coord3D &b=shot.fireTarget;
+    Real enter=0.0f,exit=1.0f;
+    if(!salvageClipShotAxis(a.x,b.x-a.x,bounds.lo.x,bounds.hi.x,enter,exit) ||
+       !salvageClipShotAxis(a.y,b.y-a.y,bounds.lo.y,bounds.hi.y,enter,exit))
+        return false; // Preserve the native conservative obstacle-cell check.
+    const Real dz=b.z-a.z;
+    const Real lowest=a.z+dz*(dz>=0.0f?enter:exit);
+    const Real roof=obstacle->getPosition()->z+obstacle->getGeometryInfo().getMaxHeightAbovePosition();
+    return lowest>roof+0.5f;
+}
+#endif
 
 /*static*/ Int Pathfinder::attackBlockedByObstacleCallback(Pathfinder* pathfinder, PathfindCell* from, PathfindCell* to, Int to_x, Int to_y, void* userData)
 {
@@ -9441,6 +9479,17 @@ struct ViewAttackBlockedStruct
 
 		if (to->isObstacleTransparent())
 			return 0;
+#if RTS_ZEROHOUR
+        // Garrisoned Salvage infantry can shoot over a lower roof, but
+        // buildings that intersect the shot remain solid obstacles.
+        if(d->salvageGarrisonFire)
+        {
+            const Object *obstacle=TheGameLogic->findObjectByID(to->getObstacleID());
+            if(obstacle && obstacle->isKindOf(KINDOF_STRUCTURE) &&
+               salvageShotClearsBuilding(*d,obstacle))
+                return 0;
+        }
+#endif
 		//Kris: Added the check for victimCell because in China01 -- after the intro, NW of your
 		//base is a cream colored building that lies in a negative coord. When you order units to
 		//force attack it, it crashes.
@@ -9502,6 +9551,28 @@ Bool Pathfinder::isAttackViewBlockedByObstacle(const Object* attacker, const Coo
 		return false;
 	}
 
+    Coord3D firingPos=attackerPos;
+#if RTS_ZEROHOUR
+    const Object *container=attacker->getContainedBy();
+    ContainModuleInterface *contain=container?container->getContain():nullptr;
+    const bool salvageGarrisonFire=container && container->isKindOf(KINDOF_STRUCTURE) &&
+        contain && contain->isGarrisonable() && attacker->isKindOf(KINDOF_INFANTRY) &&
+        operationSalvageParticipant(attacker->getControllingPlayer());
+    const bool enclosed=salvageGarrisonFire && contain->isEnclosingContainerFor(attacker);
+    if(enclosed)
+    {
+        // Idle occupants are stored at the building centre. Predict the
+        // same available FIREPOINT that native range checks and aiming use.
+        const Coord3D &centre=*container->getPosition();
+        if(firingPos.x==centre.x && firingPos.y==centre.y && firingPos.z==centre.z)
+        {
+            Coord3D point;
+            if(contain->calcBestGarrisonPosition(&point,&victimPos))
+                firingPos=point;
+        }
+    }
+#endif
+
 // srj sez: this is a good start at taking terrain into account for attacks, but findAttackPath needs to be smartened also
 #define LOS_TERRAIN
 #ifdef LOS_TERRAIN
@@ -9521,9 +9592,9 @@ Bool Pathfinder::isAttackViewBlockedByObstacle(const Object* attacker, const Coo
 
 		Bool viewBlocked;
 		if (victim)
-			viewBlocked = !w->isClearGoalFiringLineOfSightTerrain(attacker, attackerPos, victim);
+			viewBlocked = !w->isClearGoalFiringLineOfSightTerrain(attacker, firingPos, victim);
 		else
-			viewBlocked = !w->isClearGoalFiringLineOfSightTerrain(attacker, attackerPos, victimPos);
+			viewBlocked = !w->isClearGoalFiringLineOfSightTerrain(attacker, firingPos, victimPos);
 
 		if (viewBlocked)
 		{
@@ -9536,6 +9607,20 @@ Bool Pathfinder::isAttackViewBlockedByObstacle(const Object* attacker, const Coo
 	ViewAttackBlockedStruct info;
 	info.obj = attacker;
 	info.victim = victim;
+#if RTS_ZEROHOUR
+    info.salvageGarrisonFire=salvageGarrisonFire;
+    if(salvageGarrisonFire)
+    {
+        info.fireOrigin=firingPos;
+        // Enclosed occupants use a model FIREPOINT (the muzzle location).
+        // Exposed occupants instead fire from their normal standing height.
+        if(!enclosed)
+            info.fireOrigin.z+=attacker->getGeometryInfo().getMaxHeightAbovePosition();
+        info.fireTarget=victimPos;
+        if(victim)
+            victim->getGeometryInfo().getCenterPosition(victimPos,info.fireTarget);
+    }
+#endif
 	PathfindLayerEnum layer = LAYER_GROUND;
 	if (victim) {
 		layer = victim->getLayer();
@@ -9554,7 +9639,7 @@ Bool Pathfinder::isAttackViewBlockedByObstacle(const Object* attacker, const Coo
 		}
 	}
 
-	Int ret = iterateCellsAlongLine(attackerPos, victimPos, layer, attackBlockedByObstacleCallback, &info);
+	Int ret = iterateCellsAlongLine(firingPos, victimPos, layer, attackBlockedByObstacleCallback, &info);
 	//CRCDEBUG_LOG(("Pathfinder::isAttackViewBlockedByObstacle() 4"));
 	return ret != 0;
 }

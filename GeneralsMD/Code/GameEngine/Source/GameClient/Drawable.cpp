@@ -2628,7 +2628,6 @@ void Drawable::setStealthLook(StealthLookType look)
 //-------------------------------------------------------------------------------------------------
 /** default draw is to just call the database defined draw */
 //-------------------------------------------------------------------------------------------------
-extern const Object *operationSalvageRecruiter(const Object *recruit);
 extern bool operationSalvageTranquilized(const Object *target);
 void Drawable::draw()
 {
@@ -2638,11 +2637,13 @@ void Drawable::draw()
     const bool salvageActive=operationSalvageActive();
     const Object *obj=getObject();
     const bool shared=salvageActive && operationSalvageIsSharedUnit(obj);
-    if(operationSalvageTranquilized(obj))
+    const bool tranquilized=salvageActive && operationSalvageTranquilized(obj);
+    if(tranquilized && getModelConditionFlags()!=MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING))
         replaceModelConditionFlags(MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING),FALSE);
 
-    // Native animated toxin puddle; cosmetic only, renewed while incapacitated.
-    if (salvageActive && operationSalvageTranquilized(obj) && TheParticleSystemManager)
+    // Native animated toxin puddle; cosmetic only. Avoid hidden emitters and
+    // overlapping full-lifetime particles (the template lives for 100 frames).
+    if (tranquilized && !m_hidden && !m_hiddenByStealth && !getFullyObscuredByShroud() && TheParticleSystemManager)
     {
         const UnsignedInt now = TheGameLogic->getFrame();
         if (m_salvageToxinNextFrame == 0 || now >= m_salvageToxinNextFrame)
@@ -2656,12 +2657,12 @@ void Drawable::draw()
                     sys->setPosition(&pos);
                     sys->setSizeMultiplier(0.35f);
                 }
-            m_salvageToxinNextFrame = now + 50;
+            m_salvageToxinNextFrame = now + 90;
         }
     }
     else m_salvageToxinNextFrame = 0;
     if(salvageActive && obj && obj->isKindOf(KINDOF_INFANTRY) && !shared)
-        setIndicatorColor(operationSalvageTranquilized(obj) ? GameMakeColor(255,255,255,255) :
+        setIndicatorColor(tranquilized ? GameMakeColor(255,255,255,255) :
             (TheGlobalData->m_timeOfDay==TIME_OF_DAY_NIGHT ? obj->getNightIndicatorColor() : obj->getIndicatorColor()));
 	// Shared units use ONLY the reservation colour, never the owning colour
 	// first. W3DModelDraw is a no-op when the selected colour is unchanged.

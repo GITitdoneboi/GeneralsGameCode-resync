@@ -2492,12 +2492,16 @@ void Player::doBountyForKill(const Object* killer, const Object* victim)
 		return;
 
 	Int costToBuild = victim->getTemplate()->calcCostToBuild(victim->getControllingPlayer());
-    const bool salvageUnit=operationSalvageParticipant(this) && !victim->isKindOf(KINDOF_STRUCTURE);
+    const bool salvage=operationSalvageParticipant(this);
+    // Infantry still grant experience through the separate kill/XP path,
+    // but never credit the shared treasury for a kill.
+    if(salvage && victim->isKindOf(KINDOF_INFANTRY))return;
+    const bool salvageUnit=salvage && !victim->isKindOf(KINDOF_STRUCTURE);
 #if RETAIL_COMPATIBLE_CRC
-	Int bounty = salvageUnit ? Int((Int64(costToBuild)*33+99)/100) : REAL_TO_INT_CEIL(costToBuild * m_cashBountyPercent);
+	Int bounty = salvageUnit ? Int((Int64(costToBuild)*75+99)/100) : REAL_TO_INT_CEIL(costToBuild * m_cashBountyPercent);
 #else
 	// TheSuperHackers @bugfix Stubbjax 20/02/2026 Subtract epsilon to ensure bounty is rounded up correctly.
-	Int bounty = salvageUnit ? Int((Int64(costToBuild)*33+99)/100) : WWMath::Ceil((costToBuild * m_cashBountyPercent) - WWMATH_EPSILON);
+	Int bounty = salvageUnit ? Int((Int64(costToBuild)*75+99)/100) : WWMath::Ceil((costToBuild * m_cashBountyPercent) - WWMATH_EPSILON);
 #endif
 
 	if( bounty )
@@ -2525,6 +2529,24 @@ Bool Player::hasPrereqsForScience(ScienceType t) const
 
 //=============================================================================
 /// returns TRUE if the player gained/lost levels as a result.
+static Int skillPointsForRank(const Player *player,Int level)
+{
+    const RankInfo *rank=TheRankInfoStore->getRankInfo(level);
+    if(!rank)return INT_MAX;
+    // Salvage starts at Rank 1; these are cumulative promotion thresholds.
+    if(operationSalvageParticipant(player))
+    {
+        switch(level)
+        {
+            case 2: return 500;
+            case 3: return 1500;
+            case 4: return 3000;
+            case 5: return 6000;
+        }
+    }
+    return rank->m_skillPointsNeeded;
+}
+
 Bool Player::addSkillPoints(Int delta)
 {
 	delta = REAL_TO_INT_CEIL(m_skillPointsModifier * INT_TO_REAL(delta));
@@ -2533,7 +2555,7 @@ Bool Player::addSkillPoints(Int delta)
 		return false;
 
 	Int levelCap = min( TheGameLogic->getRankLevelLimit(), TheRankInfoStore->getRankLevelCount() );
-	Int pointCap = TheRankInfoStore->getRankInfo(levelCap)->m_skillPointsNeeded; // Cap at lowest point of cap level, not highest.
+	Int pointCap = skillPointsForRank(this,levelCap); // Cap at lowest point of cap level, not highest.
 
 	Bool levelGained = FALSE;
 	m_skillPoints = min( pointCap, (m_skillPoints + delta) );
@@ -2736,8 +2758,7 @@ void Player::resetRank()
 {
 	m_rankLevel = 1;
 	m_skillPoints = 0;
-	const RankInfo* nextRank = TheRankInfoStore->getRankInfo(m_rankLevel+1);
-	m_levelUp = nextRank ? nextRank->m_skillPointsNeeded : INT_MAX;
+	m_levelUp = skillPointsForRank(this,m_rankLevel+1);
 	m_levelDown = 0;
 	m_sciences.clear();
 	m_sciencePurchasePoints = getPlayerTemplate() ? getPlayerTemplate()->getIntrinsicSciencePurchasePoints() : 0;
@@ -2784,20 +2805,20 @@ Bool Player::setRankLevel(Int newLevel)
 			if (m_sciencePurchasePoints < 0)
 				m_sciencePurchasePoints = 0;
 
-			if (m_skillPoints < rank->m_skillPointsNeeded)
-				m_skillPoints = rank->m_skillPointsNeeded;
+			const Int threshold=skillPointsForRank(this,i);
+			if (m_skillPoints < threshold)
+				m_skillPoints = threshold;
 
 			for (ScienceVec::const_iterator it = rank->m_sciencesGranted.begin(); it != rank->m_sciencesGranted.end(); ++it)
 			{
 				addScience(*it);
 			}
 
-			m_levelDown = rank->m_skillPointsNeeded;
+			m_levelDown = threshold;
 		}
 	}
 
-	const RankInfo* nextRank = TheRankInfoStore->getRankInfo(newLevel + 1);
-	m_levelUp = nextRank ? nextRank->m_skillPointsNeeded : INT_MAX;
+	m_levelUp = skillPointsForRank(this,newLevel+1);
 	m_rankLevel = newLevel;
 
 	DEBUG_ASSERTCRASH(m_skillPoints >= m_levelDown && m_skillPoints < m_levelUp, ("hmm, wrong"));
@@ -3948,6 +3969,10 @@ void Player::operationSalvageStartEconomy()
 {
 	m_money.setStartingCash(0);
 	m_cashBountyPercent = 0.20f; // Existing maximum GLA bounty tier.
+    // Player initialization resets rank before assigning human slots.
+    // Recalculate once the synchronized Salvage participants are known.
+    m_levelUp=skillPointsForRank(this,m_rankLevel+1);
+    m_levelDown=skillPointsForRank(this,m_rankLevel);
 }
 
 void operationSalvageInitializeEconomy()

@@ -245,7 +245,9 @@ void SalvageCrateCollide::doMoney( Object *other )
 
 	if( money > 0 )
 	{
-		other->getControllingPlayer()->getMoney()->deposit( money );
+		// Native salvage pickups are earned credits, not passive income.
+        // Preserve stock crate creation, eligibility, upgrade and cash amounts.
+        other->getControllingPlayer()->getMoney()->deposit( money, TRUE, TRUE, TRUE );
 		other->getControllingPlayer()->getScoreKeeper()->addMoneyEarned( money );
 
 		//Display cash income floating over the crate.  Position is me, everything else is them.

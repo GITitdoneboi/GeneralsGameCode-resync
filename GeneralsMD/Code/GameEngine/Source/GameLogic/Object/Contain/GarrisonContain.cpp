@@ -282,7 +282,8 @@ Int GarrisonContain::findConditionIndex()
 Bool GarrisonContain::calcBestGarrisonPosition( Coord3D *sourcePos, const Coord3D *targetPos )
 {
 	// sanity
-	if( !sourcePos || !targetPos )
+	if( !sourcePos || !targetPos || !m_garrisonPointsInitialized ||
+        m_garrisonPointsInUse >= MAX_GARRISON_POINTS )
 		return FALSE;
 
 #ifdef DEBUG_CRASHING

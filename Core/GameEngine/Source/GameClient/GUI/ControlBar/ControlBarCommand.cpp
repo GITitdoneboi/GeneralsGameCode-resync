@@ -320,7 +320,7 @@ void ControlBar::populateCommand( Object *obj )
                 button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
                 button->m_science.push_back(operationSalvageSkillId(15));
                 if (TheMappedImageCollection)
-                    button->setButtonImage(TheMappedImageCollection->findImageByName("SASentryUpgr"));
+                    button->setButtonImage(TheMappedImageCollection->findImageByName("SNECMAttack"));
                 button->friend_addToList(&m_commandButtons);
                 kellAmmoButton=button;
             }
@@ -1102,12 +1102,11 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
             obj->getControllingPlayer()!=localPlayer ||
             !operationSalvageParticipant(localPlayer)) return COMMAND_HIDDEN;
         const Int seconds=operationSalvageAmmoSeconds(localPlayer,15);
-        UnicodeString label;
-        if (seconds==-1) label.set(L"Rank 4");
-        else if (seconds<-1) label.format(L"Active %ds",-seconds-2);
-        else if (seconds>0) label.format(L"Wait %ds",seconds);
-        else label.set(L"Anti-Tank");
-        if (win) GadgetButtonSetText(win,label);
+        extern Int operationSalvageAmmoPercentReady(const Player *,Int);
+        if (win) GadgetButtonSetText(win,seconds<-1?L"Active":L"");
+        const Int percent=operationSalvageAmmoPercentReady(localPlayer,15);
+        if(percent>=0 && percent<100)
+            GadgetButtonDrawInverseClock(applyToWin,percent,m_buildUpClockColor);
         if (obj->isEffectivelyDead() || obj->isDestroyed() ||
             obj->testScriptStatusBit(OBJECT_STATUS_SCRIPT_DISABLED) ||
             obj->isDisabledByType(DISABLED_SCRIPT_DISABLED)) return COMMAND_RESTRICTED;
@@ -1128,11 +1127,12 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
         if (!obj->isLocallyCommandable()) return COMMAND_RESTRICTED;
     }
     const SpecialPowerTemplate *salvagePower=command->getSpecialPowerTemplate();
+    if(obj->getName().startsWithNoCase("salvage_hero_kell") && salvagePower && salvagePower->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES && obj->getControllingPlayer()->getRankLevel()<4)return COMMAND_RESTRICTED;
     if(obj->getName().startsWithNoCase("salvage_hero_lotus") && salvagePower &&
        salvagePower->getSpecialPowerType()==SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK &&
        !operationSalvageSkillUnlocked(obj,11) && !operationSalvageSkillUnlocked(obj,10))return COMMAND_RESTRICTED;
     if(obj->getName().startsWithNoCase("salvage_hero_burton") && salvagePower &&
-       (salvagePower->getSpecialPowerType()==SPECIAL_TIMED_CHARGES || salvagePower->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES) &&
+       salvagePower->getSpecialPowerType()==SPECIAL_REMOTE_CHARGES &&
        !operationSalvageSkillUnlocked(obj,2))return COMMAND_RESTRICTED;
     if(obj->getName().startsWithNoCase("salvage_hero_kell") && command->getCommandType()==GUI_COMMAND_FIRE_WEAPON)
     {

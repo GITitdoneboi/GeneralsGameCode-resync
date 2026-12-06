@@ -241,18 +241,23 @@ void PopulatePlayerTemplateComboBox(Int comboBox, GameWindow *comboArray[], Game
 	MultiplayerColorDefinition *def = TheMultiplayerSettings->getColor(PLAYERTEMPLATE_RANDOM);
 	if(GetEnvironmentVariableA("GENERALS_SALVAGE_LAN_PREVIEW",nullptr,0))
 	{
-		const bool ai=myGame && myGame->getSlot(comboBox) && myGame->getSlot(comboBox)->isAI();
-		Int entry=GadgetComboBoxAddEntry(comboArray[comboBox],UnicodeString(ai?L"Choose army":L"Choose hero"),def->getColor());
-		GadgetComboBoxSetItemData(comboArray[comboBox],entry,(void*)PLAYERTEMPLATE_RANDOM);
+		const bool ai=comboBox==3 || (myGame && myGame->getSlot(comboBox) && myGame->getSlot(comboBox)->isAI());
+        Int entry;
+        if(!ai)
+        {
+            entry=GadgetComboBoxAddEntry(comboArray[comboBox],UnicodeString(L"Choose hero"),def->getColor());
+            GadgetComboBoxSetItemData(comboArray[comboBox],entry,(void*)PLAYERTEMPLATE_RANDOM);
+        }
 		static const char *factions[]={"FactionAmerica","FactionChina","FactionGLA"};
 		static const wchar_t *names[]={L"Colonel Burton",L"Black Lotus",L"Jarmen Kell"};
-		for(Int hero=0;hero<(ai?1:3);++hero)
+		static const wchar_t *armies[]={L"Enemy USA",L"Enemy China",L"Enemy GLA"};
+		for(Int hero=0;hero<3;++hero)
 			for(Int c=0;c<numPlayerTemplates;++c)
 			{
 				const PlayerTemplate *pt=ThePlayerTemplateStore->getNthPlayerTemplate(c);
 				if(pt && pt->getName().compareNoCase(factions[hero])==0)
 				{
-					entry=GadgetComboBoxAddEntry(comboArray[comboBox],UnicodeString(ai?L"Enemy USA":names[hero]),def->getColor());
+					entry=GadgetComboBoxAddEntry(comboArray[comboBox],UnicodeString(ai?armies[hero]:names[hero]),def->getColor());
 					GadgetComboBoxSetItemData(comboArray[comboBox],entry,(void*)c);break;
 				}
 			}

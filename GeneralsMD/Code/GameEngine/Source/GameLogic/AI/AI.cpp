@@ -695,6 +695,21 @@ Object *AI::findClosestEnemy( const Object *me, Real range, UnsignedInt qualifie
 		filters[numFilters++] = optionalFilter;
 	}
 
+    // Rocket infantry prefer an attackable vehicle during automatic target
+    // acquisition, without overriding explicit player attack orders.
+    const AsciiString &unitType=me->getTemplate()->getName();
+    if(operationSalvageOpeningEnabled() && me->isKindOf(KINDOF_INFANTRY) &&
+       (unitType.endsWithNoCase("InfantryMissileDefender") ||
+        unitType.endsWithNoCase("InfantryTankHunter") ||
+        unitType.endsWithNoCase("InfantryTunnelDefender")))
+    {
+        PartitionFilterAcceptByKindOf vehicleFilter(MAKE_KINDOF_MASK(KINDOF_VEHICLE),KINDOFMASK_NONE);
+        filters[numFilters]=&vehicleFilter;
+        filters[numFilters+1]=nullptr;
+        Object *vehicle=ThePartitionManager->getClosestObject(me,range,FROM_BOUNDINGSPHERE_2D,filters);
+        if(vehicle && (!info || info==TheScriptEngine->getDefaultAttackInfo() ||
+                       info->getPriority(vehicle->getTemplate())>0))return vehicle;
+    }
 	filters[numFilters] = nullptr;
 
 	if (info == nullptr || info == TheScriptEngine->getDefaultAttackInfo())

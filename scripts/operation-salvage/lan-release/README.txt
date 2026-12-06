@@ -17,8 +17,9 @@ No divergent save files, unrelated files, or credentials are requested or sent.
    separate settings profile; the original installation is not modified.
 3. Connect all computers to the same LAN (or a suitable LAN VPN).
 4. Choose Multiplayer > Network. One player creates the game; USA 5,
-   three human slots (including the host), and a Brutal USA enemy
-   are configured automatically.
+   three human slots (including the host), and a Brutal enemy
+   are configured automatically. The host can select USA, China or GLA
+   in the enemy army dropdown; the opponent remains Brutal.
 5. Each of 1-3 human players selects ONE different hero: Colonel Burton, Black Lotus,
    or Jarmen Kell. Human and enemy teams are assigned automatically.
 6. Accept and start. Starting cash is locked at zero, superweapons are disabled (both lobby controls hidden),
@@ -50,7 +51,7 @@ No divergent save files, unrelated files, or credentials are requested or sent.
    Her Rank 2 Vehicle Hacking skill ejects the driver, who retaliates for five seconds before trying to reclaim the vacant vehicle.
    Her vehicle-disable hack takes 1.5 seconds
    to activate. Jarmen can place timed or remote charges and booby traps without a setup
-   countdown; timed demolition has a 10-second fuse.
+   countdown; timed demolition has a 5-second fuse.
    Revive a downed teammate with the existing 10-second action (progress bar,
    no numerical counter). Reviving no longer reveals either hero; normal enemy detection still applies.
    A tranquilised enemy collapses, neutral and unharmed, with EMP effects for 30 seconds.
@@ -59,15 +60,18 @@ No divergent save files, unrelated files, or credentials are requested or sent.
    resets, and a player must give a fresh order.
    Garrison alerts, escorts, and base snipers make this a tougher test.
    Your minimap starts offline. Locate the guarded Radar Station in the northwest,
-   clear its USA detachment and garrison it with allied infantry or a hero.
+   clear its selected-faction detachment and garrison it with allied infantry or a hero.
    All players gain radar together; defending the station keeps it online.
    Vacating or destroying it switches radar off. Other radar producers do
    not bypass the objective.
    Burton automatically switches to his rifle in a garrison and returns fire
    against visible enemies in its extended range.
-   Destroying hostile units pays 33% of their purchase price into the shared
-   treasury. Destroyed structures retain the 20% reward; capture/disable alone pays nothing.
-   His charges plant immediately; timed demolition uses a 10-second fuse.
+   Destroying hostile infantry grants no cash bounty. Other hostile non-structure
+   units pay 75% of their purchase price into the shared treasury.
+   Destroyed structures retain the 20% reward; capture/disable alone pays nothing.
+   Native GLA-style salvage crates retain their existing drop and pickup rules,
+   including cash rewards.
+   His charges plant immediately; timed demolition uses a 5-second fuse. Remote demolition unlocks at Rank 4; vehicle demolition at Rank 3.
    Qualifying enemy vehicles survive the blast at 10% health or less with
    no crew, ready for infantry boarding. Enemy crush-capable vehicles can
    down exposed heroes. A surviving teammate can revive them. If no heroes
@@ -81,8 +85,11 @@ Start fresh matches with this version; earlier USA 5 checkpoints do not
 contain compatible crew and construction state. Recovery preserves the USA 5
 scenario and patrol routes. Cosmetic GenericDebris is suppressed in this
 LAN preview to avoid the destruction-debris synchronization fault.
-Enemy dozers seek reachable supply docks (not loose piles) and build compact,
-road-aligned outposts with a supply centre, power, barracks, defense and factory.
+Enemy dozers or workers seek reachable supply docks (not loose piles) and build compact,
+road-aligned outposts using their faction's supply centre, power where required,
+barracks, defense and factory. Patrols, radar guards, reinforcements and income
+use the selected faction's native units and buildings. China uses hackers for
+secondary income; GLA uses Black Markets and needs no power plants.
 Patrols recognize nearby player-built structures by their edges and return to roads.
 The main base continues building independently. Multiple dozers seek distinct outposts concurrently, without unit or
 base-count caps. Completed enemy barracks and factories continuously train

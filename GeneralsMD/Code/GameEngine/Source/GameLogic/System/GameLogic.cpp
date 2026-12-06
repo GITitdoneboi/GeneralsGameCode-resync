@@ -96,6 +96,7 @@
 #include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Module/DozerAIUpdate.h"
+#include "GameLogic/Module/SupplyTruckAIUpdate.h"
 #include "GameLogic/Module/StealthUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/SupplyWarehouseDockUpdate.h"
@@ -669,6 +670,67 @@ static bool salvagePreviewFindSpot(const Coord3D &desired, const ThingTemplate *
 	return false;
 }
 
+// The enemy faction comes from the synchronized player template, never a
+// local preference. Keep the same scenario roles and use native faction units.
+struct SalvageEnemyArmy
+{
+    const char *hq,*builder,*supply,*power,*barracks,*factory,*defense,*tech,*airfield,*income;
+    const char *collector,*infantry,*rocket,*guard,*tank,*light,*hacker;
+    Int collectorsPerSupply;
+};
+static const SalvageEnemyArmy &salvageEnemyArmy(const Player *owner)
+{
+    static const SalvageEnemyArmy usa={
+        "AmericaCommandCenter","AmericaVehicleDozer","AmericaSupplyCenter","AmericaPowerPlant",
+        "AmericaBarracks","AmericaWarFactory","AmericaPatriotBattery","AmericaStrategyCenter",
+        "AmericaAirfield","AmericaSupplyDropZone","AmericaVehicleChinook","AmericaInfantryRanger",
+        "AmericaInfantryMissileDefender","AmericaInfantryPathfinder","AmericaTankCrusader","AmericaVehicleHumvee",nullptr,2};
+    static const SalvageEnemyArmy china={
+        "ChinaCommandCenter","ChinaVehicleDozer","ChinaSupplyCenter","ChinaPowerPlant",
+        "ChinaBarracks","ChinaWarFactory","ChinaGattlingCannon","ChinaPropagandaCenter",
+        "ChinaAirfield",nullptr,"ChinaVehicleSupplyTruck","ChinaInfantryRedguard",
+        "ChinaInfantryTankHunter","ChinaInfantryTankHunter","ChinaTankBattleMaster","ChinaTankGattling","ChinaInfantryHacker",2};
+    static const SalvageEnemyArmy gla={
+        "GLACommandCenter","GLAInfantryWorker","GLASupplyStash",nullptr,
+        "GLABarracks","GLAArmsDealer","GLAStingerSite","GLAPalace",
+        nullptr,"GLABlackMarket","GLAInfantryWorker","GLAInfantryRebel",
+        "GLAInfantryTunnelDefender","GLAInfantryTunnelDefender","GLATankScorpion","GLAVehicleTechnical",nullptr,4};
+    if(owner && owner->getPlayerTemplate())
+    {
+        const AsciiString &faction=owner->getPlayerTemplate()->getName();
+        if(faction.compareNoCase("FactionChina")==0)return china;
+        if(faction.compareNoCase("FactionGLA")==0)return gla;
+    }
+    return usa;
+}
+static bool salvageArmyMatches(const AsciiString &type,const char *role)
+{
+    return role && type.compareNoCase(role)==0;
+}
+// Native build variations (e.g. all three GLA Technical chassis) are the
+// same production role and must count toward the army and reinforcement mix.
+static bool salvageArmyUnitMatches(const Object *unit,const char *role)
+{
+    if(!unit || !role)return false;
+    const ThingTemplate *actual=unit->getTemplate();
+    if(salvageArmyMatches(actual->getName(),role))return true;
+    return actual->isEquivalentTo(TheThingFactory->findTemplate(role));
+}
+// GLA workers serve two roles. Workers produced by the HQ (and the initial
+// construction/scout workers) build; stash workers remain supply gatherers.
+static bool salvageArmyBuilder(const Object *unit,const Player *owner)
+{
+    if(!unit || !owner)return false;
+    const auto &army=salvageEnemyArmy(owner);
+    if(!salvageArmyMatches(unit->getTemplate()->getName(),army.builder))return false;
+    if(army.power)return true;
+    const AsciiString &name=unit->getName();
+    if(name.startsWithNoCase("salvage_enemy_dozer") || name.startsWithNoCase("salvage_scout_dozer_"))return true;
+    Object *producer=TheGameLogic->findObjectByID(unit->getProducerID());
+    return producer && producer->getControllingPlayer()==owner &&
+        salvageArmyMatches(producer->getTemplate()->getName(),army.hq);
+}
+
 static Object *salvagePreviewSpawn(const char *type, const char *name, Player *owner, const Coord3D &desired, Object *anchor = nullptr,const Real *placementAngle=nullptr)
 {
 	Coord3D pos;
@@ -791,6 +853,18 @@ Int operationSalvageAmmoSeconds(const Player *p,Int skill)
     if(salvageAmmoActive[role]>now)return -2-Int((salvageAmmoActive[role]-now+LOGICFRAMES_PER_SECOND-1)/LOGICFRAMES_PER_SECOND);
     return salvageAmmoReady[role]>now?Int((salvageAmmoReady[role]-now+LOGICFRAMES_PER_SECOND-1)/LOGICFRAMES_PER_SECOND):0;
 }
+// Native button clock expects elapsed recharge percentage, not seconds.
+Int operationSalvageAmmoPercentReady(const Player *p,Int skill)
+{
+    const Int role=operationSalvageSkillRole(p);
+    if(role<0 || role>=3 || skill!=13+role || !p->hasScience(operationSalvageSkillId(skill)))return -1;
+    const UnsignedInt now=TheGameLogic->getFrame();
+    const UnsignedInt ready=salvageAmmoReady[role];
+    if(ready<=now)return 100;
+    const UnsignedInt duration=120*LOGICFRAMES_PER_SECOND;
+    const UnsignedInt remaining=ready-now;
+    return remaining>=duration ? 0 : Int((duration-remaining)*100/duration);
+}
 bool operationSalvageAmmoActive(const Object *hero,Int skill)
 {
     if(!hero || !hero->getName().startsWithNoCase("salvage_hero_"))return false;
@@ -801,7 +875,7 @@ bool operationSalvageActivateAmmo(const Player *p,Int skill)
     if(operationSalvageAmmoSeconds(p,skill)!=0)return false;
     const Int role=skill-13;
     const UnsignedInt now=TheGameLogic->getFrame();
-    salvageAmmoActive[role]=now+10*LOGICFRAMES_PER_SECOND;
+    salvageAmmoActive[role]=now+20*LOGICFRAMES_PER_SECOND;
     salvageAmmoReady[role]=now+120*LOGICFRAMES_PER_SECOND;
     return true;
 }
@@ -1061,6 +1135,7 @@ static bool salvageRecoverTravel(Object *unit,const Coord3D *goal=nullptr)
 }
 static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 {
+    const auto &army=salvageEnemyArmy(enemy);
 	salvageRoadRoutes.clear();salvageRoadAgents.clear();
 	std::vector<SalvageRoadNode> nodes;
 	Pathfinder *path=TheAI->pathfinder();
@@ -1161,9 +1236,9 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
         salvageRoadRoutes.push_back(points);chosen.push_back(seed);
 		for(Int member=0;member<3;++member)
 		{
-			const char *type=member==0 && route%4==0?"AmericaVehicleHumvee":
-				member==0 && route%4==1?"AmericaTankCrusader":
-				member==1?"AmericaInfantryMissileDefender":"AmericaInfantryRanger";
+			const char *type=member==0 && route%4==0?army.light:
+				member==0 && route%4==1?army.tank:
+				member==1?army.rocket:army.infantry;
 			const Int spawnIndex=member*((Int)points.size()-1)/3;
 			AsciiString name;name.format("salvage_scout_road%d_%d",route,member+1);
 			Object *unit=salvagePreviewSpawn(type,name.str(),enemy,points[spawnIndex],anchor);
@@ -1249,8 +1324,9 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 static bool salvagePreviewRadarSite(const Region3D &extent, Object *anchor,
     Player *neutral, Player *enemy, const Coord3D &enemyBase, Coord3D &site,Real &angle)
 {
+    const auto &army=salvageEnemyArmy(enemy);
     const ThingTemplate *tower=TheThingFactory->findTemplate("SovietRadioBuilding");
-    const ThingTemplate *guard=TheThingFactory->findTemplate("AmericaInfantryRanger");
+    const ThingTemplate *guard=TheThingFactory->findTemplate(army.infantry);
     if(!tower || !guard || !anchor || !anchor->getAI())return false;
     const Real w=extent.hi.x-extent.lo.x,h=extent.hi.y-extent.lo.y;
     // The front fenced clearing spans x+y=3630 (entrance fence) to
@@ -1304,6 +1380,105 @@ static bool salvagePreviewRadarSite(const Region3D &extent, Object *anchor,
     return false;
 }
 
+// Place a defense at a checked point without the unrestricted spawn spiral
+// that can move a turret to the wrong side of the objective.
+static bool salvageDefenseSite(Coord3D &pos,const ThingTemplate *templ,Player *owner,
+    Object *anchor,Real angle)
+{
+    Region3D extent;TheTerrainLogic->getExtent(&extent);
+    const Real radius=templ->getTemplateGeometryInfo().getBoundingCircleRadius();
+    if(pos.x<extent.lo.x+radius || pos.x>extent.hi.x-radius ||
+       pos.y<extent.lo.y+radius || pos.y>extent.hi.y-radius ||
+       TheTerrainLogic->isUnderwater(pos.x,pos.y))return false;
+    pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
+    const LegalBuildCode legal=TheBuildAssistant->isLocationLegalToBuild(&pos,templ,angle,
+        BuildAssistant::TERRAIN_RESTRICTIONS | BuildAssistant::NO_OBJECT_OVERLAP,nullptr,owner);
+    if(TheTerrainVisual)TheTerrainVisual->removeAllBibs();
+    return legal==LBC_OK && (!anchor || !anchor->getAI() ||
+        TheAI->pathfinder()->clientSafeQuickDoesPathExist(anchor->getAI()->getLocomotorSet(),anchor->getPosition(),&pos));
+}
+
+static void salvageRadarFrontDefenses(Object *station,Player *enemy,Object *anchor,const char *type)
+{
+    const ThingTemplate *templ=TheThingFactory->findTemplate(type);
+    if(!templ)return;
+    const Real angle=station->getOrientation();
+    const Coord3D centre=*station->getPosition();
+    const Real radius=templ->getTemplateGeometryInfo().getBoundingCircleRadius();
+    // Front is local -Y, toward the visible entrance, not the old -X side.
+    // Search as a symmetric pair; never relocate either turret behind the station.
+    for(Int depth=0;depth<9;++depth)
+        for(Int spread=0;spread<8;++spread)
+        {
+            const Real front=100.0f+depth*15.0f;
+            const Real lateral=(std::max)(65.0f,radius+20.0f)+spread*12.0f;
+            Coord3D left=salvageAlignedOffset(centre,-lateral,-front,angle);
+            Coord3D right=salvageAlignedOffset(centre,lateral,-front,angle);
+            if(!salvageDefenseSite(left,templ,enemy,anchor,angle) ||
+               !salvageDefenseSite(right,templ,enemy,anchor,angle))continue;
+            Coord3D posts[]={left,right};
+            for(Int i=0;i<2;++i)
+            {
+                Object *turret=placeObjectAtPosition(0,AsciiString(type),posts[i],enemy,enemy->getPlayerTemplate(),&angle);
+                if(!turret)continue;
+                AsciiString name;
+                if(turret->isKindOf(KINDOF_POWERED))
+                {
+                    // Initial creation registered the normal energy consumption.
+                    // Remove it before marking this permanent self-powered defense.
+                    enemy->getEnergy()->objectLeavingInfluence(turret);
+                    name.format("salvage_guard_radar_turret_selfpowered_%d",i);
+                    turret->setName(name);
+                    turret->clearDisabled(DISABLED_UNDERPOWERED);
+                }
+                else {name.format("salvage_guard_radar_turret_%d",i);turret->setName(name);}
+            }
+            return;
+        }
+}
+
+static void salvageGLABridgeDefenses(Player *enemy,Object *anchor,const Coord3D &enemyBase)
+{
+    const char *type="Chem_GLATunnelNetwork";
+    const ThingTemplate *templ=TheThingFactory->findTemplate(type);
+    if(!templ)return;
+    const Real radius=templ->getTemplateGeometryInfo().getBoundingCircleRadius();
+    Int bridgeIndex=0;
+    for(Bridge *bridge=TheTerrainLogic->getFirstBridge();bridge;bridge=bridge->getNext())
+    {
+        const BridgeInfo *info=bridge->peekBridgeInfo();
+        const bool fromEnemy=salvageRoadDistance(info->from,enemyBase)<salvageRoadDistance(info->to,enemyBase);
+        const Coord3D bank=fromEnemy?info->from:info->to;
+        const Coord3D other=fromEnemy?info->to:info->from;
+        const Real dx=bank.x-other.x,dy=bank.y-other.y;
+        const Real length=(Real)Sqrt(dx*dx+dy*dy);
+        if(length<50.0f || info->bridgeWidth<=0.0f)continue;
+        const Real ux=dx/length,uy=dy/length;
+        const Real angle=(Real)WWMath::Atan2(dy,dx);
+        // Both posts sit beyond the enemy end, outside the bridge/road width.
+        for(Int side=-1;side<=1;side+=2)
+        {
+            bool placed=false;
+            for(Int depth=0;depth<10 && !placed;++depth)
+                for(Int spread=0;spread<8 && !placed;++spread)
+                {
+                    const Real forward=radius+20.0f+depth*16.0f;
+                    const Real lateral=info->bridgeWidth*0.5f+radius+12.0f+spread*14.0f;
+                    Coord3D post={bank.x+ux*forward-uy*side*lateral,
+                                  bank.y+uy*forward+ux*side*lateral,0};
+                    if(!salvageDefenseSite(post,templ,enemy,anchor,angle))continue;
+                    Object *tunnel=placeObjectAtPosition(0,AsciiString(type),post,enemy,enemy->getPlayerTemplate(),&angle);
+                    if(tunnel)
+                    {
+                        AsciiString name;name.format("salvage_guard_bridge_toxin_%d_%d",bridgeIndex,side<0?0:1);
+                        tunnel->setName(name);placed=true;
+                    }
+                }
+        }
+        ++bridgeIndex;
+    }
+}
+
 static void operationSalvagePopulateCampaignPreview()
 {
 	salvagePreviewPoints.clear();
@@ -1330,6 +1505,7 @@ static void operationSalvagePopulateCampaignPreview()
 	if ((!heroOwners[0] && !heroOwners[1] && !heroOwners[2]) || !enemy || !neutral)
 		return;
 
+    const auto &army=salvageEnemyArmy(enemy);
 	Region3D extent;
 	TheTerrainLogic->getExtent(&extent);
 	const Real w=extent.hi.x-extent.lo.x, h=extent.hi.y-extent.lo.y;
@@ -1375,10 +1551,10 @@ static void operationSalvagePopulateCampaignPreview()
 	salvagePreviewRemember("InitialCameraPosition",*burton->getPosition());
 
 	Real mainAngle=hard?salvageRoadAlignedAngle(end,0.0f):0.0f;
-    Object *hq=salvagePreviewSpawn("AmericaCommandCenter","salvage_enemy_hq",enemy,end,burton,hard?&mainAngle:nullptr);
+    Object *hq=salvagePreviewSpawn(army.hq,"salvage_enemy_hq",enemy,end,burton,hard?&mainAngle:nullptr);
 	if (hq) end=*hq->getPosition();
 	pos=end;pos.x-=100;pos.y-=80;
-	salvagePreviewSpawn("AmericaVehicleDozer","salvage_enemy_dozer",enemy,pos,burton);
+	salvagePreviewSpawn(army.builder,"salvage_enemy_dozer",enemy,pos,burton);
 	struct BuildSite { const char *name; Real x,y; };
 	static const BuildSite sites[]={{"salvage_enemy_power",-200,10},
 		{"salvage_enemy_supply",230,0},{"salvage_enemy_barracks",-210,110},
@@ -1414,7 +1590,7 @@ static void operationSalvagePopulateCampaignPreview()
 		AsciiString name;name.format("salvage_capture_%s",item.name);
 		salvagePreviewSpawn(item.type,name.str(),neutral,pos,burton);
 	}
-    // A neutral communications station is contested by a dedicated USA
+    // A neutral communications station is contested by a dedicated enemy
     // detachment. The native placement search guarantees reachable ground.
     if(hard)
     {
@@ -1450,17 +1626,8 @@ static void operationSalvagePopulateCampaignPreview()
         if(station)
         {
             radarPos=*station->getPosition();
-            // Front entrance is toward decreasing x+y; flank it without blocking the middle.
-            const Real turretAngle=station->getOrientation();
-            for(Int side=-1;side<=1;side+=2)
-            {
-                Coord3D post=radarPos;
-                post.x+=-78.0f+side*65.0f;
-                post.y+=-78.0f-side*65.0f;
-                AsciiString name;name.format("salvage_guard_radar_patriot_%d",side<0?0:1);
-                salvagePreviewSpawn("AmericaPatriotBattery",name.str(),enemy,post,burton,&turretAngle);
-            }
-            static const char *types[]={"AmericaInfantryRanger","AmericaInfantryRanger","AmericaInfantryMissileDefender","AmericaInfantryPathfinder"};
+            salvageRadarFrontDefenses(station,enemy,burton,army.defense);
+            const char *types[]={army.infantry,army.infantry,army.rocket,army.guard};
             static const Real offsets[][2]={{-80,-80},{80,80},{-80,80},{80,-80}};
             for(Int i=0;i<4;++i)
             {
@@ -1475,6 +1642,11 @@ static void operationSalvagePopulateCampaignPreview()
             }
         }
     }
+
+    // USA05 has two river crossings. Only the GLA enemy receives toxin
+    // tunnels, with two flanking the enemy-side end of each crossing.
+    if(hard && pierStart && !army.power)
+        salvageGLABridgeDefenses(enemy,burton,end);
 
 	// Scouts patrol three lanes; guards defend three caches and the enemy HQ.
 	static const char *lanes[]={"west","east","road"};
@@ -1494,7 +1666,7 @@ static void operationSalvagePopulateCampaignPreview()
 		if(route>=0)
 		{
 			forward=salvageRoadRoutes[route][node];
-			Object *dozer=salvagePreviewSpawn("AmericaVehicleDozer","salvage_scout_dozer_1",enemy,forward,burton);
+			Object *dozer=salvagePreviewSpawn(army.builder,"salvage_scout_dozer_1",enemy,forward,burton);
 			if(dozer)
 			{
 				const Int dir=node+1<(Int)salvageRoadRoutes[route].size()?1:-1;
@@ -1503,7 +1675,7 @@ static void operationSalvagePopulateCampaignPreview()
 				{
 					Coord3D escortPos=*dozer->getPosition();escortPos.x+=(i?45:-45);
 					AsciiString name;name.format("salvage_escort_dozer_%d",i+1);
-					salvagePreviewSpawn(i?"AmericaInfantryMissileDefender":"AmericaInfantryRanger",name.str(),enemy,escortPos,burton);
+					salvagePreviewSpawn(i?army.rocket:army.infantry,name.str(),enemy,escortPos,burton);
 				}
 			}
 		}
@@ -1527,12 +1699,12 @@ static void operationSalvagePopulateCampaignPreview()
 			salvagePreviewRemember(name.str(),patrol[leg]);
 		}
 		AsciiString scout;scout.format("salvage_scout_%s_1",lanes[i]);
-		salvagePreviewSpawn(i==2?"AmericaVehicleHumvee":"AmericaInfantryRanger",scout.str(),enemy,patrol[0],burton);
+		salvagePreviewSpawn(i==2?army.light:army.infantry,scout.str(),enemy,patrol[0],burton);
 		if (i!=2)
 		{
 			pos=patrol[0];pos.x+=45;
 			scout.format("salvage_scout_%s_2",lanes[i]);
-			salvagePreviewSpawn("AmericaInfantryRanger",scout.str(),enemy,pos,burton);
+			salvagePreviewSpawn(army.infantry,scout.str(),enemy,pos,burton);
 		}
 	}
 	if(hard)
@@ -1543,7 +1715,7 @@ static void operationSalvagePopulateCampaignPreview()
 		{
 			pos=end;pos.x+=posts[i][0];pos.y+=posts[i][1];pos.z=0;
 			AsciiString name;name.format("salvage_guard_sniper_%d",i);
-			Object *guard=salvagePreviewSpawn("AmericaInfantryPathfinder",name.str(),enemy,pos,burton);
+			Object *guard=salvagePreviewSpawn(army.guard,name.str(),enemy,pos,burton);
 			if(guard){name.format("salvage_guard_home_sniper_%d",i);salvagePreviewRemember(name.str(),*guard->getPosition());}
 		}
 	}
@@ -1553,9 +1725,9 @@ static void operationSalvagePopulateCampaignPreview()
 		pos.x=start.x+(end.x-start.x)*f+(i%2?130.0f:-130.0f)+(i<4?(i/2?220.0f:-220.0f):0.0f);
 		pos.y=start.y+(end.y-start.y)*f;pos.z=0;
 		AsciiString name;name.format("salvage_guard_%d",i);
-		const char *type=i==6 || (hard && i==9) ? "AmericaVehicleHumvee" :
-			i==7 || (hard && i==11) ? "AmericaTankCrusader" :
-			hard && i%3==2 ? "AmericaInfantryMissileDefender" : "AmericaInfantryRanger";
+		const char *type=i==6 || (hard && i==9) ? army.light :
+			i==7 || (hard && i==11) ? army.tank :
+			hard && i%3==2 ? army.rocket : army.infantry;
 		Object *guard=salvagePreviewSpawn(type,name.str(),enemy,pos,burton);
 		if (guard)
 		{
@@ -5162,7 +5334,6 @@ Real operationSalvageCaptureRadius(const Object *target)
 		(std::max)(40.0f,target->getGeometryInfo().getBoundingCircleRadius()+10.0f) : 40.0f;
 }
 
-extern const Object *operationSalvageRecruiter(const Object *recruit);
 bool operationSalvageTranquilized(const Object *target)
 {
     return target && target->isKindOf(KINDOF_INFANTRY) && !target->isKindOf(KINDOF_HERO) &&
@@ -5179,28 +5350,92 @@ bool operationSalvageCanRecruit(const Object *actor,const Object *target)
         actor->getControllingPlayer()->isPlayerActive() &&
         !actor->isEffectivelyDead() && !actor->isDestroyed() && !actor->isDisabled() && !actor->isContained();
 }
+// Issue one ordinary enter order on recruitment. Player commands can
+// override it; do not continually pull infantry back into buildings.
+static void salvageRecruitSeekGarrison(Object *soldier)
+{
+    AIUpdateInterface *ai=soldier->getAI();
+    if(!ai || !soldier->isKindOf(KINDOF_INFANTRY))return;
+    Object *best=nullptr;
+    Real bestDist=0.0f;
+    const Coord3D origin=*soldier->getPosition();
+    Region3D extent;TheTerrainLogic->getExtent(&extent);
+    for(Object *building=TheGameLogic->getFirstObject();building;building=building->getNextObject())
+    {
+        if(!building->isKindOf(KINDOF_STRUCTURE) || building->isDestroyed() ||
+           building->isEffectivelyDead())continue;
+        const ContainModuleInterface *contain=building->getContain();
+        if(!contain || !contain->isGarrisonable() ||
+           !contain->isValidContainerFor(soldier,TRUE))continue;
+        if(soldier->getRelationship(building)!=ALLIES &&
+           (building->getControllingPlayer()!=ThePlayerList->getNeutralPlayer() ||
+            contain->getContainCount()!=0))continue;
+        if(!TheActionManager->canEnterObject(soldier,building,CMD_FROM_PLAYER,CHECK_CAPACITY))continue;
+        const Real dist=ThePartitionManager->getDistanceSquared(soldier,building,FROM_BOUNDINGSPHERE_2D);
+        if(best && (dist>bestDist || (dist==bestDist && building->getID()>=best->getID())))continue;
+        const Coord3D centre=*building->getPosition();
+        const Real radius=building->getGeometryInfo().getBoundingCircleRadius()+12.0f;
+        const Real dx=origin.x-centre.x,dy=origin.y-centre.y,len=(Real)Sqrt(dx*dx+dy*dy);
+        const Real ux=len>0.1f?dx/len:1.0f,uy=len>0.1f?dy/len:0.0f;
+        const Real directions[5][2]={{ux,uy},{1,0},{-1,0},{0,1},{0,-1}};
+        bool reachable=false;
+        for(Int i=0;i<5 && !reachable;++i)
+        {
+            Coord3D approach={centre.x+radius*directions[i][0],centre.y+radius*directions[i][1],0};
+            if(approach.x<extent.lo.x || approach.x>extent.hi.x ||
+               approach.y<extent.lo.y || approach.y>extent.hi.y)continue;
+            approach.z=TheTerrainLogic->getGroundHeight(approach.x,approach.y);
+            reachable=TheAI->pathfinder()->clientSafeQuickDoesPathExist(ai->getLocomotorSet(),&origin,&approach);
+        }
+        if(reachable){best=building;bestDist=dist;}
+    }
+    if(best)ai->aiEnter(best,CMD_FROM_SCRIPT);
+}
+
+// Conversion ammunition skips neutral incapacitation and contact recruitment.
+void operationSalvageConvertShot(Object *lotus,Object *soldier)
+{
+    Player *owner=lotus->getControllingPlayer();
+    soldier->getAI()->aiIdle(CMD_FROM_SCRIPT);
+    soldier->setTeam(owner->getDefaultTeam());
+    soldier->getAI()->aiIdle(CMD_FROM_SCRIPT);
+    salvageRecruitSeekGarrison(soldier);
+    owner->addSkillPoints(25);
+}
+
 static void operationSalvageRecruitTick()
 {
     if(!operationSalvageOpeningEnabled())return;
     const UnsignedInt frame=TheGameLogic->getFrame();
+    // Local scratch only: rebuilt from synchronized objects every tick, including
+    // after checkpoint restore. Never scan the world separately for each body.
+    std::vector<Object *> recruiters;
+    for(Object *actor=TheGameLogic->getFirstObject();actor;actor=actor->getNextObject())
+    {
+        if(!actor->getName().startsWithNoCase("salvage_hero_lotus") ||
+           frame<actor->getSalvageRecruitReadyFrame())continue;
+        AIUpdateInterface *ai=actor->getAI();
+        if(!ai || ai->isMoving() || ai->getCurrentStateID()!=AI_ENTER)continue;
+        if(operationSalvageCanRecruit(actor,ai->getGoalObject()))
+            recruiters.push_back(actor);
+    }
     for(Object *target=TheGameLogic->getFirstObject();target;target=target->getNextObject())
     {
         if(!operationSalvageTranquilized(target))continue;
-        if(Drawable *draw=target->getDrawable())
-            draw->replaceModelConditionFlags(MAKE_MODELCONDITION_MASK(MODELCONDITION_DYING),FALSE);
+        const UnsignedInt deadline=target->getDisabledUntil(DISABLED_PARALYZED);
+        if(recruiters.empty() && !deadline)continue;
         Object *lotus=nullptr;
-        for(Object *actor=TheGameLogic->getFirstObject();actor;actor=actor->getNextObject())
+        for(Object *actor:recruiters)
         {
-            if(!operationSalvageCanRecruit(actor,target))continue;
             AIUpdateInterface *ai=actor->getAI();
             if(!ai || ai->isMoving() || ai->getCurrentStateID()!=AI_ENTER ||
-               ai->getGoalObject()!=target)continue;
+               ai->getGoalObject()!=target || frame<actor->getSalvageRecruitReadyFrame() ||
+               !operationSalvageCanRecruit(actor,target))continue;
             const Real dx=actor->getPosition()->x-target->getPosition()->x;
             const Real dy=actor->getPosition()->y-target->getPosition()->y;
             if(dx*dx+dy*dy<12.0f*12.0f && (!lotus || actor->getID()<lotus->getID()))
                 lotus=actor;
         }
-        const UnsignedInt deadline=target->getDisabledUntil(DISABLED_PARALYZED);
         if(!lotus)
         {
             if(deadline)target->clearDisabled(DISABLED_PARALYZED);
@@ -5223,6 +5458,8 @@ static void operationSalvageRecruitTick()
         target->clearDisabled(DISABLED_EMP);
         target->setTeam(owner->getDefaultTeam());
         target->getAI()->aiIdle(CMD_FROM_SCRIPT);
+        salvageRecruitSeekGarrison(target);
+        lotus->setSalvageRecruitReadyFrame(frame+2*LOGICFRAMES_PER_SECOND);
         lotus->getAI()->aiIdle(CMD_FROM_SCRIPT);
         owner->addSkillPoints(25);
     }
@@ -5253,7 +5490,7 @@ static void operationSalvageAlertEnemies(const Coord3D &position, const Player *
 		const Player *owner = enemy->getControllingPlayer();
 		if (!owner || owner->getPlayerType() != PLAYER_COMPUTER || enemy->isEffectivelyDead() ||
 			enemy->isDestroyed() || enemy->isContained() || enemy->isDisabled() ||
-			enemy->isKindOf(KINDOF_IMMOBILE) || operationSalvageRecruiter(enemy) ||
+			enemy->isKindOf(KINDOF_IMMOBILE) || operationSalvageTranquilized(enemy) ||
 			enemy->getName().startsWithNoCase("salvage_guard_sniper_") ||
 			!(enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_VEHICLE)) ||
 			commander->getRelationship(enemy->getTeam()) != ENEMIES)
@@ -5299,9 +5536,9 @@ bool operationSalvageEjectHackedDriver(Object *lotus,Object *vehicle)
     name.format("salvage_hack_driver_%u_%u_%u_%u",(unsigned)vehicle->getID(),
         (unsigned)lotus->getID(),(unsigned)owner->getPlayerIndex(),
         (unsigned)(TheGameLogic->getFrame()+attackFrames));
-    // USA 5's native vehicles have an implicit driver separate from passengers.
+    // The enemy's native vehicles have an implicit driver separate from passengers.
     // Spawn a real enemy infantryman adjacent to the vehicle before stripping ownership.
-    Object *driver=salvagePreviewSpawn("AmericaInfantryRanger",name.str(),owner,exit,lotus);
+    Object *driver=salvagePreviewSpawn(salvageEnemyArmy(owner).infantry,name.str(),owner,exit,lotus);
     if(!driver)
         return false; // No legal exit: retain the normal temporary vehicle disable.
     if(!driver->getAI())
@@ -5342,7 +5579,7 @@ static void operationSalvageHackedDriverTick()
             continue;
         // A temporarily neutral recruit may still return to his seat if
         // recruitment is cancelled. Preserve the original driver metadata.
-        if(operationSalvageRecruiter(driver))continue;
+        if(operationSalvageTranquilized(driver))continue;
         Player *owner=driver->getControllingPlayer();
         // Recruited/captured drivers are real friendly infantry, not returning crew.
         if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER ||
@@ -5363,7 +5600,7 @@ static void operationSalvageHackedDriverTick()
             if(ai && !ai->isAttacking())ai->aiIdle(CMD_FROM_SCRIPT);
             continue;
         }
-        if(driver->isContained() || driver->isDisabled() || operationSalvageRecruiter(driver))
+        if(driver->isContained() || driver->isDisabled() || operationSalvageTranquilized(driver))
             continue;
         Object *lotus=TheGameLogic->findObjectByID((ObjectID)lotusID);
         if(frame<returnAt && lotus && !lotus->isEffectivelyDead() && !lotus->isDestroyed() &&
@@ -5792,7 +6029,7 @@ static void operationSalvageHealingTick()
 
 static bool operationSalvageQueueUnit(Object *factory, const char *name)
 {
-	if (!factory || factory->isDisabled() ||
+	if (!factory || !name || factory->isDisabled() ||
 		factory->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))
 		return false;
 	ProductionUpdateInterface *production = factory->getProductionUpdateInterface();
@@ -5882,16 +6119,25 @@ static Int salvageExpansionLiveStructures(Int index,const Player *owner)
 static bool salvageExpansionReadyBuilder(Object *o,const Player *owner,bool requireIdle=true)
 {
     if(!salvageExpansionObjectAlive(o,owner) || o->isDisabled() ||
-       o->getTemplate()->getName().compareNoCase("AmericaVehicleDozer")!=0 ||
+       !salvageArmyBuilder(o,owner) ||
        o->getName().startsWithNoCase("salvage_scout_dozer_") || !o->getAI())return false;
     auto *tasks=o->getAI()->getDozerAIInterface();
-    return tasks && !tasks->isAnyTaskPending() && (!requireIdle || o->getAI()->isIdle());
+    if(!tasks || tasks->isAnyTaskPending())return false;
+    if(!requireIdle || o->getAI()->isIdle())return true;
+    // Dedicated GLA construction workers can be in their native supply
+    // state. Construction orders switch that state back to builder mode.
+    auto *supply=o->getAI()->getSupplyTruckAIInterface();
+    return !salvageEnemyArmy(owner).power && supply && supply->isCurrentlyFerryingSupplies();
 }
 
 // Stock AI-style resource selection: populated supply warehouses, no nearby
 // own center and no second builder claiming the same warehouse.
-static const char *const salvageExpansionTypes[]={"AmericaSupplyCenter","AmericaPowerPlant",
-    "AmericaBarracks","AmericaPatriotBattery","AmericaWarFactory"};
+static const char *salvageExpansionType(const Player *owner,Int stage)
+{
+    const auto &army=salvageEnemyArmy(owner);
+    const char *types[]={army.supply,army.power,army.barracks,army.defense,army.factory};
+    return stage>=0 && stage<5?types[stage]:nullptr;
+}
 static SupplyWarehouseDockUpdate *salvageSupplyDock(Object *o)
 {
     if(!o || o->isDestroyed() || o->isEffectivelyDead() || !o->isKindOf(KINDOF_STRUCTURE) ||
@@ -5903,7 +6149,7 @@ static bool salvageDockClaimed(Object *dock,Player *owner)
     const Real close=dock->getGeometryInfo().getBoundingCircleRadius()+230.0f;
     for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
         if(salvageExpansionObjectAlive(o,owner) &&
-           o->getTemplate()->getName().compareNoCase("AmericaSupplyCenter")==0 &&
+           salvageArmyMatches(o->getTemplate()->getName(),salvageEnemyArmy(owner).supply) &&
            salvageRoadDistance(*dock->getPosition(),*o->getPosition())<close*close)return true;
     for(const auto &site:salvageExpansionSites)
         if(site.dock==dock->getID() &&
@@ -5916,6 +6162,7 @@ static bool salvagePlotFits( const Coord3D &p,Int stage,const Coord3D *plots,
     const Real radius=plans[stage]->getTemplateGeometryInfo().getBoundingCircleRadius();
     for(Int i=0;i<stage;++i)
     {
+        if(!plans[i])continue; // GLA has no power plant.
         const Real clear=radius+plans[i]->getTemplateGeometryInfo().getBoundingCircleRadius()+22.0f;
         if(salvageRoadDistance(p,plots[i])<clear*clear)return false;
     }
@@ -5973,7 +6220,13 @@ static SalvageSearchResult salvageStepExpansionSearch(SalvageExpansionSearch &se
     Player *owner,Int &budget,SalvageExpansionSite &site,bool funded)
 {
     const ThingTemplate *plans[5]={};
-    for(Int i=0;i<5;++i){plans[i]=TheThingFactory->findTemplate(salvageExpansionTypes[i]);if(!plans[i])return SALVAGE_SEARCH_EXHAUSTED;}
+    for(Int i=0;i<5;++i)
+    {
+        const char *type=salvageExpansionType(owner,i);
+        if(!type)continue;
+        plans[i]=TheThingFactory->findTemplate(type);
+        if(!plans[i])return SALVAGE_SEARCH_EXHAUSTED;
+    }
     ObjectID checkedDock=INVALID_ID;
     Coord3D anchor={};
     Real angle=0,maxCenter=0,maxPlot=0,minCenter=0;
@@ -6037,6 +6290,8 @@ static SalvageSearchResult salvageStepExpansionSearch(SalvageExpansionSearch &se
         }
         static const Real preferred[5][2]={{0,0},{145,0},{70,-155},{-25,150},{235,150}};
         const Int stage=search.stage;
+        if(!plans[stage])
+        {search.plots[stage]=search.plots[0];++search.stage;search.plotCursor=0;continue;}
         const Coord3D origin=salvageAlignedOffset(search.plots[0],preferred[stage][0],preferred[stage][1],facing);
         if(search.plotCursor>=81)
         {
@@ -6114,7 +6369,14 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
     }
     auto *ai=builder->getAI();
     if(ai->getDozerAIInterface()->isAnyTaskPending())return;
-    const ThingTemplate *plan=TheThingFactory->findTemplate(salvageExpansionTypes[site.stage]);
+    const char *type=salvageExpansionType(owner,site.stage);
+    if(!type)
+    {
+        ++site.stage;site.targetChosen=FALSE;site.deadline=frame+70*LOGICFRAMES_PER_SECOND;
+        if(site.stage==5){salvageExpansionTrace(working,site,"base_established");site.builder=INVALID_ID;}
+        return;
+    }
+    const ThingTemplate *plan=TheThingFactory->findTemplate(type);
     if(!plan || TheBuildAssistant->canMakeUnit(builder,plan)!=CANMAKE_OK)return;
     if(!site.targetChosen)
     {
@@ -6305,6 +6567,7 @@ static bool salvageOilOrder(Object *ranger,Object *oil)
 }
 static Int salvageOilEconomy(Player *owner)
 {
+    const auto &army=salvageEnemyArmy(owner);
     std::vector<Object*> oils,rangers;
     const UnsignedInt frame=TheGameLogic->getFrame();
     Object *barracks=nullptr;
@@ -6312,12 +6575,12 @@ static Int salvageOilEconomy(Player *owner)
     {
         if(salvageOilTarget(o,owner))oils.push_back(o);
         if(!salvageExpansionObjectAlive(o,owner) || o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))continue;
-        if(o->getTemplate()->getName().compareNoCase("AmericaBarracks")==0 && o->getProductionUpdateInterface())
+        if(o->getTemplate()->getName().compareNoCase(army.barracks)==0 && o->getProductionUpdateInterface())
         {
             if(!barracks || o->getProductionUpdateInterface()->getProductionCount()<barracks->getProductionUpdateInterface()->getProductionCount())
                 barracks=o;
         }
-        if(o->getTemplate()->getName().compareNoCase("AmericaInfantryRanger")==0 && o->getAI() && !o->isContained() && !o->isDisabled())
+        if(o->getTemplate()->getName().compareNoCase(army.infantry)==0 && o->getAI() && !o->isContained() && !o->isDisabled())
             rangers.push_back(o);
     }
     const UpgradeTemplate *upgrade=TheUpgradeCenter->findUpgrade("Upgrade_InfantryCaptureBuilding");
@@ -6387,6 +6650,7 @@ static Int salvageOilEconomy(Player *owner)
 // prices, prerequisites, and energy. Limit the *search work*, not base size.
 static void salvageEconomyStatus(Player *owner,Int active)
 {
+    const auto &army=salvageEnemyArmy(owner);
     if(TheGameLogic->getFrame()%(30*LOGICFRAMES_PER_SECOND))return;
     Int zones=0,oil=0,centers=0,collectors=0;
     AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-economy-status.tsv");
@@ -6403,12 +6667,12 @@ static void salvageEconomyStatus(Player *owner,Int active)
                 salvageEconomyReserve+3500*active,owner->getEnergy()->getProduction()-owner->getEnergy()->getConsumption());
         if(!salvageExpansionObjectAlive(o,owner))continue;
         const auto &type=o->getTemplate()->getName();
-        if(type.compareNoCase("AmericaSupplyDropZone")==0 && !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))++zones;
+        if((salvageArmyMatches(type,army.income) || salvageArmyMatches(type,army.hacker)) && !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))++zones;
         else if(type.compareNoCase("TechOilDerrick")==0)++oil;
-        else if(type.compareNoCase("AmericaSupplyCenter")==0 && !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))++centers;
-        else if(type.compareNoCase("AmericaVehicleChinook")==0)++collectors;
+        else if(type.compareNoCase(army.supply)==0 && !o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))++centers;
+        else if(type.compareNoCase(army.collector)==0 && !salvageArmyBuilder(o,owner))++collectors;
     }
-    const char *roles[]={"dropzones","oil","centers","collectors"};
+    const char *roles[]={army.hacker?"hackers":army.power?"dropzones":"blackmarkets","oil","centers","collectors"};
     Int counts[]={zones,oil,centers,collectors};
     for(Int i=0;i<4;++i)fprintf(out,"%u\t%s\t0\t0\t0\t%d\t0\t%u\t%d\t%d\n",
         TheGameLogic->getFrame(),roles[i],counts[i],owner->getMoney()->countMoney(),salvageEconomyReserve+3500*active,
@@ -6418,35 +6682,36 @@ static void salvageEconomyStatus(Player *owner,Int active)
 
 static Int salvageDropZoneEconomy(Object *hq,Player *owner)
 {
+    const auto &army=salvageEnemyArmy(owner);
     const UnsignedInt frame=TheGameLogic->getFrame();
     auto &job=salvageEconomyJob;
-    const ThingTemplate *drop=TheThingFactory->findTemplate("AmericaSupplyDropZone");
-    const ThingTemplate *power=TheThingFactory->findTemplate("AmericaPowerPlant");
-    if(!drop || !power)return 0;
+    const ThingTemplate *drop=army.income?TheThingFactory->findTemplate(army.income):nullptr;
+    const ThingTemplate *power=army.power?TheThingFactory->findTemplate(army.power):nullptr;
+    if(!drop && !power)return 0;
     Int zones=0,centers=0,factories=0;
-    bool strategy=false,powerPending=false;
+    bool strategy=false,powerPending=false,hasPower=false;
     for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
     {
         if(!salvageExpansionObjectAlive(o,owner))continue;
         const auto &type=o->getTemplate()->getName();
         const bool building=o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION);
-        if(type.compareNoCase("AmericaStrategyCenter")==0 && !building)strategy=true;
-        else if(type.compareNoCase("AmericaSupplyDropZone")==0)++zones;
-        else if(type.compareNoCase("AmericaSupplyCenter")==0)++centers;
-        else if(type.compareNoCase("AmericaWarFactory")==0)++factories;
-        else if(type.compareNoCase("AmericaPowerPlant")==0 && building)powerPending=true;
+        if(type.compareNoCase(army.tech)==0 && !building)strategy=true;
+        else if(salvageArmyMatches(type,army.income))++zones;
+        else if(type.compareNoCase(army.supply)==0)++centers;
+        else if(type.compareNoCase(army.factory)==0)++factories;
+        else if(salvageArmyMatches(type,army.power)){hasPower=true;if(building)powerPending=true;}
     }
-    if(!strategy){job={};return 0;}
+    if(!strategy && (drop || !hasPower)){job={};return 0;}
     const Int surplus=owner->getEnergy()->getProduction()-owner->getEnergy()->getConsumption();
     // Scale secondary income with industry and outposts; surplus cash can
     // fund additional zones rather than imposing a hard building cap.
     const Int target=(std::max)(3,centers+factories);
-    const bool wantDrop=zones<target || owner->getMoney()->countMoney()>18000;
-    const bool wantPower=surplus<0 || (wantDrop && surplus<4);
+    const bool wantDrop=drop && strategy && (zones<target || owner->getMoney()->countMoney()>18000);
+    const bool wantPower=power && (surplus<0 || (wantDrop && surplus<4));
     if(!job.kind)
     {
         if(frame<job.retry || (!wantDrop && !wantPower))return 0;
-        if(wantPower && powerPending)return drop->calcCostToBuild(owner);
+        if(wantPower && powerPending)return drop?drop->calcCostToBuild(owner):0;
         Object *builder=nullptr;Real closest=1.0e20f;
         for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
             if(salvageExpansionReadyBuilder(o,owner) && !salvageExpansionAssigned(o->getID()))
@@ -6463,6 +6728,7 @@ static Int salvageDropZoneEconomy(Object *hq,Player *owner)
     if(!salvageExpansionReadyBuilder(builder,owner,false) || frame>=job.deadline)
     {salvageClearRecovery(builder);job={};job.retry=frame+10*LOGICFRAMES_PER_SECOND;return 0;}
     const ThingTemplate *plan=job.kind==1?power:drop;
+    if(!plan){job={};return 0;}
     const Int cost=plan->calcCostToBuild(owner);
     if(!job.targetChosen)
     {
@@ -6503,50 +6769,94 @@ static Int salvageDropZoneEconomy(Object *hq,Player *owner)
     if(Object *built=TheBuildAssistant->buildObjectNow(builder,plan,&p,job.angle,owner))
     {
         AsciiString name;name.format("salvage_enemy_economy_%u",(unsigned)built->getID());built->setName(name);
-        salvageEconomyTrace(job.kind==1?"power_construction":"dropzone_construction",built,owner);
+        salvageEconomyTrace(job.kind==1?"power_construction":army.power?"dropzone_construction":"blackmarket_construction",built,owner);
         job={};return 0;
     }
     job.targetChosen=FALSE;
     return cost;
 }
 
+static Int salvageHackerEconomy(Player *owner)
+{
+    const auto &army=salvageEnemyArmy(owner);
+    if(!army.hacker)return 0;
+    Int hackers=0,centers=0,factories=0;
+    bool tech=false;
+    Object *barracks=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(!salvageExpansionObjectAlive(o,owner) || o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))continue;
+        const auto &type=o->getTemplate()->getName();
+        if(salvageArmyMatches(type,army.hacker))
+        {
+            ++hackers;
+            if(o->getAI() && o->getAI()->isIdle() && !o->isDisabled() && !o->isContained())
+                o->getAI()->aiHackInternet(CMD_FROM_AI);
+        }
+        else if(salvageArmyMatches(type,army.tech))tech=true;
+        else if(salvageArmyMatches(type,army.supply))++centers;
+        else if(salvageArmyMatches(type,army.factory))++factories;
+        else if(salvageArmyMatches(type,army.barracks) && o->getProductionUpdateInterface() &&
+                !o->getProductionUpdateInterface()->getProductionCount() && !o->isDisabled())barracks=o;
+    }
+    if(!tech || hackers>=(std::max)(3,centers+factories))return 0;
+    const ThingTemplate *plan=TheThingFactory->findTemplate(army.hacker);
+    if(!plan)return 0;
+    if(barracks && operationSalvageQueueUnit(barracks,army.hacker))
+    {salvageEconomyTrace("hacker_production",barracks,owner);return 0;}
+    return plan->calcCostToBuild(owner);
+}
+
 // Every finished production facility recruits continuously, constrained by
 // native cost, production time, power and a working capital reserve for builders.
 static void operationSalvageArmyProduce(Player *owner,Int active)
 {
+    const auto &army=salvageEnemyArmy(owner);
     Int rangers=0,missiles=0,tanks=0,humvees=0;
     for(Object *unit=TheGameLogic->getFirstObject();unit;unit=unit->getNextObject())
         if(salvageExpansionObjectAlive(unit,owner))
         {
             const AsciiString &type=unit->getTemplate()->getName();
-            if(type.compareNoCase("AmericaInfantryRanger")==0)++rangers;
-            else if(type.compareNoCase("AmericaInfantryMissileDefender")==0)++missiles;
-            else if(type.compareNoCase("AmericaTankCrusader")==0)++tanks;
-            else if(type.compareNoCase("AmericaVehicleHumvee")==0)++humvees;
+            if(type.compareNoCase(army.infantry)==0)++rangers;
+            else if(type.compareNoCase(army.rocket)==0)++missiles;
+            else if(type.compareNoCase(army.tank)==0)++tanks;
+            else if(salvageArmyUnitMatches(unit,army.light))++humvees;
         }
     for(Object *factory=TheGameLogic->getFirstObject();factory;factory=factory->getNextObject())
     {
         if(!salvageExpansionObjectAlive(factory,owner) || factory->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))continue;
         const AsciiString &type=factory->getTemplate()->getName();
         const char *plan=nullptr;
-        if(type.compareNoCase("AmericaBarracks")==0)
-            plan=missiles*2<rangers?"AmericaInfantryMissileDefender":"AmericaInfantryRanger";
-        else if(type.compareNoCase("AmericaWarFactory")==0)
-            plan=humvees<tanks?"AmericaVehicleHumvee":"AmericaTankCrusader";
-        else if(type.compareNoCase("AmericaSupplyCenter")==0)
+        if(type.compareNoCase(army.barracks)==0)
+            plan=missiles*2<rangers?army.rocket:army.infantry;
+        else if(type.compareNoCase(army.factory)==0)
+            plan=humvees<tanks?army.light:army.tank;
+        else if(type.compareNoCase(army.supply)==0)
         {
             // Native supply collectors scale with each working supply center.
             // Replace lost collectors; do not waste money on empty excess queues.
             Int collectors=0;
             for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
-                if(salvageExpansionObjectAlive(o,owner) && o->getProducerID()==factory->getID() &&
-                   o->getTemplate()->getName().compareNoCase("AmericaVehicleChinook")==0)++collectors;
-            if(collectors<2)
+                if(salvageExpansionObjectAlive(o,owner) &&
+                   o->getTemplate()->getName().compareNoCase(army.collector)==0 &&
+                   o->getAI() && !salvageArmyBuilder(o,owner))
+                {
+                    auto *supplyAI=o->getAI()->getSupplyTruckAIInterface();
+                    if(o->getProducerID()!=factory->getID() &&
+                       (!supplyAI || supplyAI->getPreferredDockID()!=factory->getID()))continue;
+                    ++collectors;
+                    // GLA's worker starts in builder mode; dock it at its own
+                    // stash after the native production exit finishes.
+                    if(!army.power && supplyAI && o->getAI()->isIdle() &&
+                       !supplyAI->isCurrentlyFerryingSupplies() && !o->isDisabled())
+                        o->getAI()->aiDock(factory,CMD_FROM_PLAYER);
+                }
+            if(collectors<army.collectorsPerSupply)
             {
-                const ThingTemplate *collector=TheThingFactory->findTemplate("AmericaVehicleChinook");
+                const ThingTemplate *collector=TheThingFactory->findTemplate(army.collector);
                 const Int reserve=collectors==0?0:salvageEconomyReserve+3500*active;
                 if(collector && owner->getMoney()->countMoney()>=(UnsignedInt)(reserve+collector->calcCostToBuild(owner)))
-                    operationSalvageQueueUnit(factory,"AmericaVehicleChinook");
+                    operationSalvageQueueUnit(factory,army.collector);
             }
             continue;
         }
@@ -6559,9 +6869,9 @@ static void operationSalvageArmyProduce(Player *owner,Int active)
         const Int reserve=3500*active+salvageEconomyReserve+(surveyed?3500:0);
         if(owner->getMoney()->countMoney()<(UnsignedInt)(reserve+unitPlan->calcCostToBuild(owner)) ||
             !operationSalvageQueueUnit(factory,plan))continue;
-        if(type.compareNoCase("AmericaBarracks")==0)
-        {if(!strcmp(plan,"AmericaInfantryRanger"))++rangers;else ++missiles;}
-        else {if(!strcmp(plan,"AmericaVehicleHumvee"))++humvees;else ++tanks;}
+        if(type.compareNoCase(army.barracks)==0)
+        {if(!strcmp(plan,army.infantry))++rangers;else ++missiles;}
+        else {if(!strcmp(plan,army.light))++humvees;else ++tanks;}
         AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-production-trace.tsv");
         if(FILE *f=fopen(path.str(),"a"))
         {
@@ -6595,7 +6905,7 @@ static void operationSalvageEnemyBaseTick()
 		Player *owner = obj->getControllingPlayer();
 		if (owner && owner->getPlayerType() == PLAYER_COMPUTER && owner->isPlayerActive() &&
 			!obj->isEffectivelyDead() && !obj->isDestroyed() &&
-			obj->getTemplate()->getName().compareNoCase("AmericaCommandCenter") == 0)
+			salvageArmyMatches(obj->getTemplate()->getName(),salvageEnemyArmy(owner).hq))
 		{
 			hq = obj;
 			break;
@@ -6604,6 +6914,7 @@ static void operationSalvageEnemyBaseTick()
 	if (!hq)
 	{salvageExpansionSearches.clear();salvageEconomyJob={};salvageEconomyReserve=0;return;}
 	Player *owner = hq->getControllingPlayer();
+    const auto &army=salvageEnemyArmy(owner);
     if(frame==120 && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
     {
         AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-docks.tsv");
@@ -6619,23 +6930,45 @@ static void operationSalvageEnemyBaseTick()
         }
     }
 	struct Plan { const char *object; const char *waypoint; };
-	static const Plan plans[] = {
-		{"AmericaPowerPlant", "salvage_enemy_power"},
-		{"AmericaSupplyCenter", "salvage_enemy_supply"},
-		{"AmericaBarracks", "salvage_enemy_barracks"},
-		{"AmericaWarFactory", "salvage_enemy_factory"},
-		{"AmericaPowerPlant","salvage_enemy_power2"},
-		{"AmericaBarracks","salvage_enemy_barracks2"},
-		{"AmericaWarFactory","salvage_enemy_factory2"},
-		{"AmericaPatriotBattery","salvage_enemy_defense"},
-		{"AmericaStrategyCenter","salvage_enemy_strategy"},
-		{"AmericaAirfield","salvage_enemy_airfield"},
-		{"AmericaPowerPlant","salvage_enemy_forward_power"},
-		{"AmericaBarracks","salvage_enemy_forward_barracks"},
-		{"AmericaPatriotBattery","salvage_enemy_forward_defense"}
+	const Plan plans[] = {
+		{army.power, "salvage_enemy_power"},
+		{army.supply, "salvage_enemy_supply"},
+		{army.barracks, "salvage_enemy_barracks"},
+		{army.factory, "salvage_enemy_factory"},
+		{army.power,"salvage_enemy_power2"},
+		{army.barracks,"salvage_enemy_barracks2"},
+		{army.factory,"salvage_enemy_factory2"},
+		{army.defense,"salvage_enemy_defense"},
+		{army.tech,"salvage_enemy_strategy"},
+		{army.airfield,"salvage_enemy_airfield"},
+		{army.power,"salvage_enemy_forward_power"},
+		{army.barracks,"salvage_enemy_forward_barracks"},
+		{army.defense,"salvage_enemy_forward_defense"}
 	};
 	const bool hard=operationSalvageHardPreview();
-	const Int planCount=hard ? 10 : 4;
+    // Read-only QA trace of actual native objects and faction-specific production.
+    if(std::getenv("GENERALS_SALVAGE_TEST_ENEMY_FACTION") && frame%300==0)
+    {
+        AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-faction-trace.tsv");
+        if(FILE *f=fopen(path.str(),"a"))
+        {
+            fseek(f,0,SEEK_END);
+            if(ftell(f)==0)fprintf(f,"frame\tfaction\tid\tname\ttype\tbuilding\tqueue\tstate\tproducer\tcash\n");
+            for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            {
+                if(!salvageExpansionObjectAlive(o,owner) ||
+                    !(o->isKindOf(KINDOF_STRUCTURE) || o->isKindOf(KINDOF_INFANTRY) || o->isKindOf(KINDOF_VEHICLE)))continue;
+                auto *pu=o->getProductionUpdateInterface();
+                fprintf(f,"%u\t%s\t%u\t%s\t%s\t%d\t%d\t%d\t%u\t%u\n",frame,
+                    owner->getPlayerTemplate()->getName().str(),(unsigned)o->getID(),o->getName().str(),
+                    o->getTemplate()->getName().str(),o->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION),
+                    pu?(int)pu->getProductionCount():-1,o->getAI()?(int)o->getAI()->getCurrentStateID():-1,
+                    (unsigned)o->getProducerID(),owner->getMoney()->countMoney());
+            }
+            fclose(f);
+        }
+    }
+    const Int planCount=hard ? 10 : 4;
 	Object *buildings[sizeof(plans)/sizeof(plans[0])] = {};
 	Object *dozer = nullptr;
 	Int dozers = 0, rangers = 0, tanks = 0, chinooks = 0, missiles=0, humvees=0;
@@ -6646,12 +6979,12 @@ static void operationSalvageEnemyBaseTick()
 			continue;
 		const AsciiString &name = obj->getTemplate()->getName();
 		for (Int i = 0; i < planCount; ++i)
-			if (!buildings[i] && name.compareNoCase(plans[i].object) == 0 &&
+			if (!buildings[i] && salvageArmyMatches(name,plans[i].object) &&
 				(!hard || obj->getName().compareNoCase(plans[i].waypoint)==0))
 			{buildings[i] = obj;break;}
 		if (obj->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) && !obj->getName().startsWithNoCase("salvage_enemy_forward_dynamic_"))
 			building = true;
-		if (name.compareNoCase("AmericaVehicleDozer") == 0)
+		if (salvageArmyBuilder(obj,owner))
 		{
 			if(obj->getName().startsWithNoCase("salvage_scout_dozer_"))continue;
 			++dozers;
@@ -6659,30 +6992,31 @@ static void operationSalvageEnemyBaseTick()
 			if (tasks && !tasks->isAnyTaskPending() && !obj->isDisabled() && (!hard || obj->getAI()->isIdle()))
 				dozer = obj;
 		}
-		else if (name.compareNoCase("AmericaInfantryRanger") == 0) ++rangers;
-		else if (name.compareNoCase("AmericaTankCrusader") == 0) ++tanks;
-		else if (name.compareNoCase("AmericaVehicleChinook") == 0) ++chinooks;
-		else if (name.compareNoCase("AmericaInfantryMissileDefender") == 0) ++missiles;
-		else if (name.compareNoCase("AmericaVehicleHumvee") == 0) ++humvees;
+		else if (name.compareNoCase(army.infantry) == 0) ++rangers;
+		else if (name.compareNoCase(army.tank) == 0) ++tanks;
+		else if (name.compareNoCase(army.collector) == 0) ++chinooks;
+		else if (name.compareNoCase(army.rocket) == 0) ++missiles;
+		else if (salvageArmyUnitMatches(obj,army.light)) ++humvees;
 	}
     if(hard)
         for(Int i=0;i<planCount;++i)
             if(buildings[i])salvageBuildRetryFrame[i]=frame+(i>=10?60:30)*LOGICFRAMES_PER_SECOND;
 	Int activeExpansions=0;
-    if (!hard && dozers<1)operationSalvageQueueUnit(hq,"AmericaVehicleDozer");
+    if (!hard && dozers<1)operationSalvageQueueUnit(hq,army.builder);
 
     if(hard)
     {
-        const bool economyReady=buildings[0] && buildings[1] && buildings[2] &&
-            !buildings[0]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
+        const bool economyReady=(!army.power || (buildings[0] && !buildings[0]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))) &&
+            buildings[1] && buildings[2] &&
             !buildings[1]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION) &&
             !buildings[2]->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION);
         salvageEconomyReserve=salvageOilEconomy(owner);
         salvageEconomyReserve+=salvageDropZoneEconomy(hq,owner);
+        if(army.hacker)salvageEconomyReserve+=salvageHackerEconomy(owner);
         // Reach the native late-game economy prerequisite before spending
         // every supply delivery on troops. Construction itself still pays.
         if(!buildings[8])
-            if(const ThingTemplate *strategy=TheThingFactory->findTemplate("AmericaStrategyCenter"))
+            if(const ThingTemplate *strategy=TheThingFactory->findTemplate(army.tech))
                 salvageEconomyReserve+=strategy->calcCostToBuild(owner);
         const auto expansionStamp=operationSalvagePerfStamp();
         activeExpansions=operationSalvageExpansionTick(hq,owner,economyReady);
@@ -6690,8 +7024,8 @@ static void operationSalvageEnemyBaseTick()
         // A main builder plus a reserve and one builder for every project.
         if(dozers<activeExpansions+2)
         {
-            const ThingTemplate *builderPlan=TheThingFactory->findTemplate("AmericaVehicleDozer");
-            if(builderPlan && !operationSalvageQueueUnit(hq,"AmericaVehicleDozer") &&
+            const ThingTemplate *builderPlan=TheThingFactory->findTemplate(army.builder);
+            if(builderPlan && !operationSalvageQueueUnit(hq,army.builder) &&
                 hq->getProductionUpdateInterface() && !hq->getProductionUpdateInterface()->getProductionCount())
                 salvageEconomyReserve+=builderPlan->calcCostToBuild(owner);
         }
@@ -6714,7 +7048,7 @@ static void operationSalvageEnemyBaseTick()
 		for (Int step = 0; step < planCount; ++step)
 		{
 			const Int i=hard?priority[step]:step;
-			if (buildings[i] || (hard && frame<salvageBuildRetryFrame[i]) || (i>=10 && frame<90*LOGICFRAMES_PER_SECOND))
+			if (!plans[i].object || buildings[i] || (hard && frame<salvageBuildRetryFrame[i]) || (i>=10 && frame<90*LOGICFRAMES_PER_SECOND))
 				continue;
 			const ThingTemplate *plan = TheThingFactory->findTemplate(AsciiString(plans[i].object));
 			Coord3D origin;
@@ -6786,9 +7120,9 @@ static void operationSalvageEnemyBaseTick()
         salvageEconomyStatus(owner,activeExpansions);
         return;
     }
-    if(chinooks<1)operationSalvageQueueUnit(buildings[1],"AmericaVehicleChinook");
-    if(frame>=45*LOGICFRAMES_PER_SECOND && rangers<14)operationSalvageQueueUnit(buildings[2],"AmericaInfantryRanger");
-    if(frame>=90*LOGICFRAMES_PER_SECOND && tanks<4)operationSalvageQueueUnit(buildings[3],"AmericaTankCrusader");
+    if(chinooks<1)operationSalvageQueueUnit(buildings[1],army.collector);
+    if(frame>=45*LOGICFRAMES_PER_SECOND && rangers<14)operationSalvageQueueUnit(buildings[2],army.infantry);
+    if(frame>=90*LOGICFRAMES_PER_SECOND && tanks<4)operationSalvageQueueUnit(buildings[3],army.tank);
 }
 
 static void operationSalvageEngagementTick()
@@ -6910,6 +7244,35 @@ static void operationSalvageEngagementTick()
 
 // An occupied building is a persistent local threat. Only a real observer
 // can call nearby available patrols and mobile reserves toward the garrison.
+static void operationSalvageLotusAutoAttackTick()
+{
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(!operationSalvageOpeningEnabled() || (salvageAmmoActive[1]<=frame && frame%15))return;
+    for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
+    {
+        if(!hero->getName().startsWithNoCase("salvage_hero_lotus") ||
+           !operationSalvageParticipant(hero->getControllingPlayer()) ||
+           (!operationSalvageSkillUnlocked(hero,16) && !operationSalvageAmmoActive(hero,14)) || hero->isDisabled() ||
+           hero->isContained() || hero->isEffectivelyDead() || hero->isDestroyed() ||
+           !hero->getAI() || !hero->getAI()->isIdle())continue;
+        auto *power=hero->findSpecialPowerModuleInterface(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+        auto *ability=hero->findSpecialAbilityUpdate(SPECIAL_BLACKLOTUS_CAPTURE_BUILDING);
+        if(!power || !power->isReady() || !ability || ability->isActive())continue;
+        Object *best=nullptr; Real bestDist=140.0f*140.0f;
+        for(Object *enemy=TheGameLogic->getFirstObject();enemy;enemy=enemy->getNextObject())
+        {
+            if(!enemy->isKindOf(KINDOF_INFANTRY) || enemy->isKindOf(KINDOF_HERO) ||
+               enemy->isEffectivelyDead() || enemy->isDestroyed() || enemy->isDisabled() ||
+               enemy->isContained() || !enemy->getAI() || hero->getRelationship(enemy)!=ENEMIES ||
+               enemy->getShroudedStatus(hero->getControllingPlayer()->getPlayerIndex())!=OBJECTSHROUD_CLEAR ||
+               !TheActionManager->canCaptureBuilding(hero,enemy,CMD_FROM_SCRIPT))continue;
+            Real d=salvageRoadDistance(*hero->getPosition(),*enemy->getPosition());
+            if(d<bestDist || (best && d==bestDist && enemy->getID()<best->getID()))
+            {best=enemy;bestDist=d;}
+        }
+        if(best)hero->doSpecialPowerAtObject(power->getSpecialPowerTemplate(),best,0);
+    }
+}
 static void operationSalvageBurtonDefenseTick()
 {
     if(!operationSalvageOpeningEnabled() || TheGameLogic->getFrame()%15)return;
@@ -7035,9 +7398,10 @@ static void operationSalvageReinforcementTick()
 		if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayerActive() ||
 			!ai || !ai->isIdle() || unit->isEffectivelyDead() || unit->isDestroyed() ||
 			unit->isContained() || unit->isDisabled() || !unit->getName().isEmpty())continue;
-		const AsciiString &type=unit->getTemplate()->getName();
-		if(type.compareNoCase("AmericaInfantryRanger") && type.compareNoCase("AmericaInfantryMissileDefender") &&
-			type.compareNoCase("AmericaTankCrusader") && type.compareNoCase("AmericaVehicleHumvee"))continue;
+		const auto &army=salvageEnemyArmy(owner);
+        const AsciiString &type=unit->getTemplate()->getName();
+		if(type.compareNoCase(army.infantry) && type.compareNoCase(army.rocket) &&
+			type.compareNoCase(army.tank) && !salvageArmyUnitMatches(unit,army.light))continue;
 		Int bestRoute=-1,bestNode=0;Real bestScore=1.0e20f;
 		for(Int route=0;route<(Int)salvageRoadRoutes.size();++route)
 		{
@@ -7107,12 +7471,12 @@ static bool salvageRecoverFieldUnit(Object *unit)
     const AsciiString &name=unit->getName();
     const bool scout=name.startsWithNoCase("salvage_scout_");
     const bool guard=name.startsWithNoCase("salvage_guard_") || name.startsWithNoCase("salvage_escort_dozer_");
-    const bool dozer=unit->getTemplate()->getName().compareNoCase("AmericaVehicleDozer")==0;
+    const bool dozer=salvageArmyBuilder(unit,owner);
     if(!scout && !guard && !dozer){salvageClearRecovery(unit);return false;}
     if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !owner->isPlayerActive() ||
        !ai || unit->isDestroyed() || unit->isEffectivelyDead() || unit->isContained() ||
        unit->isDisabled() || unit->isKindOf(KINDOF_AIRCRAFT) || unit->isKindOf(KINDOF_IMMOBILE) ||
-       operationSalvageRecruiter(unit) || name.startsWithNoCase("salvage_guard_sniper_"))
+       operationSalvageTranquilized(unit) || name.startsWithNoCase("salvage_guard_sniper_"))
     {salvageClearRecovery(unit);return false;}
     if(dozer)
     {
@@ -7153,7 +7517,7 @@ static void operationSalvageScoutTick()
             Object *unit=TheGameLogic->findObjectByID(it->first);
             if(!unit || unit->isDestroyed() || unit->isEffectivelyDead() || unit->isContained() || unit->isDisabled() ||
                !unit->getControllingPlayer() || unit->getControllingPlayer()->getPlayerType()!=PLAYER_COMPUTER ||
-               operationSalvageRecruiter(unit))it=salvageTravelStates.erase(it);
+               operationSalvageTranquilized(unit))it=salvageTravelStates.erase(it);
             else ++it;
         }
 	const UnsignedInt phase = frame % 30;
@@ -7170,7 +7534,7 @@ static void operationSalvageScoutTick()
 			continue;
 		Player *enemy = scout->getControllingPlayer();
 		AIUpdateInterface *ai = scout->getAI();
-		if (!enemy || enemy->getPlayerType() != PLAYER_COMPUTER || !ai || scout->isDisabledByType(DISABLED_UNMANNED) || operationSalvageRecruiter(scout))
+		if (!enemy || enemy->getPlayerType() != PLAYER_COMPUTER || !ai || scout->isDisabledByType(DISABLED_UNMANNED) || operationSalvageTranquilized(scout))
 			continue;
 
 		Object *seen = nullptr;
@@ -7318,7 +7682,9 @@ void GameLogic::update()
 	operationSalvageEnemyBaseTick();
     operationSalvagePerfRecord(5,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageReviveTick();
+    const auto recruitStamp=operationSalvagePerfStamp();
 	operationSalvageRecruitTick();
+    operationSalvagePerfRecord(13,recruitStamp);
 	operationSalvageHealingTick();
     if(operationSalvageOpeningEnabled())
         for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
@@ -7333,6 +7699,7 @@ void GameLogic::update()
 	operationSalvageReinforcementTick();
 	operationSalvageEscortTick();
 	operationSalvageGarrisonAlertTick();
+    operationSalvageLotusAutoAttackTick();
     operationSalvageBurtonDefenseTick();
     operationSalvagePerfRecord(7,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageScoutTick();

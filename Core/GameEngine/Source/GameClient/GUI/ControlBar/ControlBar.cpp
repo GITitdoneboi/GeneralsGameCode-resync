@@ -179,7 +179,9 @@ Relationship ControlBar::getCurrentlyViewedPlayerRelationship(const Team* team)
 extern Int operationSalvageSkillRole(const Player *);
 extern ScienceType operationSalvageSkillId(Int);
 extern Int operationSalvageSkillIndex(ScienceType);
+extern Int operationSalvageSkillRank(const Player *,Int);
 extern Int operationSalvageAmmoSeconds(const Player *,Int);
+extern Int operationSalvageAmmoPercentReady(const Player *,Int);
 extern bool operationSalvageSkillUnlocked(const Object *,Int);
 extern bool operationSalvageSnipeUnlocked(const Object *);
 #endif
@@ -238,18 +240,22 @@ void ControlBar::populatePurchaseScience( Player* player )
     }
     if(salvageRole>=0)
     {
-        const Int first=salvageRole==0?2:salvageRole==1?8:5;
-        const Int skills[]={0,salvageRole==1?9:1,salvageRole==1?1:first,salvageRole==1?8:first+1,salvageRole==2?-1:first+2,salvageRole==0?-1:salvageRole==2?12:11,13+salvageRole};
-        GameWindow *slots[]={m_sciencePurchaseWindowsRank1[0],m_sciencePurchaseWindowsRank1[1],
-            m_sciencePurchaseWindowsRank3[0],m_sciencePurchaseWindowsRank3[1],m_sciencePurchaseWindowsRank8[0],m_sciencePurchaseWindowsRank3[2],m_sciencePurchaseWindowsRank8[1]};
-        const char *labels[]={"Repair","Fire Rate","Bldg Charge","Veh Charge","Aircraft",
-            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy","Incendiary","EMP Bolts","Anti-Tank"};
-        for(Int i=0;i<7;++i)
+        const char *labels[]={"Repair","Fire Rate","Remote Demo","Veh Charge","Aircraft",
+            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy","Incendiary","Conversion","Anti-Tank","Auto-Attack"};
+        Int nextSlot[3]={};
+        // Fill each rank group from left to right. Rank 2 always precedes
+        // rank 3 in the shared middle group, regardless of skill ID.
+        for(Int rank=1;rank<=4;++rank)
+        for(Int skill=0;skill<ARRAY_SIZE(labels);++skill)
         {
-            GameWindow *win=slots[i];
+            if(operationSalvageSkillRank(player,skill)!=rank)continue;
+            const Int group=rank==1?0:rank<=3?1:2;
+            const Int slot=nextSlot[group]++;
+            GameWindow *win=nullptr;
+            if(group==0 && slot<MAX_PURCHASE_SCIENCE_RANK_1)win=m_sciencePurchaseWindowsRank1[slot];
+            else if(group==1 && slot<MAX_PURCHASE_SCIENCE_RANK_3)win=m_sciencePurchaseWindowsRank3[slot];
+            else if(group==2 && slot<MAX_PURCHASE_SCIENCE_RANK_8)win=m_sciencePurchaseWindowsRank8[slot];
             if(!win)continue;
-            const Int skill=skills[i];
-            if(skill<0)continue;
             AsciiString buttonName;buttonName.format("SalvagePromotion%d",skill);
             const CommandButton *entry=findCommandButton(buttonName);
             if(!entry)
@@ -262,8 +268,8 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // Each skill references a specific installed cameo, rather than
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
-                    "SSRepair","SSGattling","SSTimedDemo","SSRemoteDemo","SSTowMissiles",
-                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SNSupplyTruck","SSPlaneLaserMissiles","SSBLDisable","SNGatTower","SNFirestorm","SSDetonateDemo","SASentryUpgr"
+                    "SSRepair","SSGattling","SSRemoteDemo","SSRemoteDemo","SNHelixUp01",
+                    "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SSDetox","SSPlaneLaserMissiles","SSVehicleHack","SNFrenzy01","SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
                 if(!icon && TheMappedImageCollection)
@@ -277,7 +283,7 @@ void ControlBar::populatePurchaseScience( Player* player )
             GadgetButtonSetText(win,label);
             win->winHide(FALSE);
             const ScienceType science=operationSalvageSkillId(skill);
-            win->winEnable(player->isCapableOfPurchasingScience(science) || (skill>=13 && operationSalvageAmmoSeconds(player,skill)==0));
+            win->winEnable(player->isCapableOfPurchasingScience(science) || (skill>=13 && skill<=15 && operationSalvageAmmoSeconds(player,skill)==0));
             if(player->hasScience(science))win->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
             else win->winClearStatus(WIN_STATUS_ALWAYS_COLOR);
         }
@@ -583,14 +589,19 @@ void ControlBar::updateContextPurchaseScience()
             ScienceType science=entry->getScienceVec()[0];
             const Int skill=operationSalvageSkillIndex(science);
             if(skill<0)return;
-            const Int seconds=skill>=13?operationSalvageAmmoSeconds(player,skill):-1;
+            const Int seconds=skill>=13 && skill<=15?operationSalvageAmmoSeconds(player,skill):-1;
             w->winEnable(player->isCapableOfPurchasingScience(science) || seconds==0);
-            if(skill>=13 && seconds!=-1)
+            if(skill>=13 && skill<=15 && seconds!=-1)
             {
+                const Int percent=operationSalvageAmmoPercentReady(player,skill);
+                w->winClearStatus(WIN_STATUS_NOT_READY);
+                if(percent>=0 && percent<100)
+                {
+                    w->winSetStatus(WIN_STATUS_NOT_READY);
+                    GadgetButtonDrawInverseClock(w,percent,m_buildUpClockColor);
+                }
                 UnicodeString label;
-                if(seconds<-1)label.format(L"Active %ds",-seconds-2);
-                else if(seconds>0)label.format(L"Wait %ds",seconds);
-                else label.set(L"Activate");
+                label.set(seconds<-1?L"Active":skill==13?L"Incendiary":skill==14?L"Conversion":L"Anti-Tank");
                 GadgetButtonSetText(w,label);
             }
             if(player->hasScience(science))w->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
@@ -3499,12 +3510,43 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
     if(operationSalvageRadarRequired(player))
     {
         const CommandButton *scan=findCommandButton("Command_SpySatelliteScanFromShortcut");
-        if(scan && m_specialPowerShortcutButtons[0] && m_specialPowerShortcutButtonParents[0])
+        const Int role=operationSalvageSkillRole(player);
+        Int scanSlot=0, ammoSlot=-1;
+        if(role>=0 && m_specialPowerShortcutButtons[0] && m_specialPowerShortcutButtons[1] &&
+           m_specialPowerShortcutButtonParents[0] && m_specialPowerShortcutButtonParents[1])
         {
-            setControlCommand(m_specialPowerShortcutButtons[0],scan);
-            m_specialPowerShortcutButtons[0]->winHide(FALSE);
-            m_specialPowerShortcutButtonParents[0]->winHide(FALSE);
-            GadgetButtonSetAltSound(m_specialPowerShortcutButtons[0],"GUIGenShortcutClick");
+            Int x0,y0,x1,y1;
+            m_specialPowerShortcutButtons[0]->winGetScreenPosition(&x0,&y0);
+            m_specialPowerShortcutButtons[1]->winGetScreenPosition(&x1,&y1);
+            ammoSlot=y0<y1?0:1;
+            scanSlot=1-ammoSlot;
+            m_currentlyUsedSpecialPowersButtons=MAX(m_currentlyUsedSpecialPowersButtons,2);
+            AsciiString name; name.format("SalvageShortcutAmmo%d",role);
+            const CommandButton *ammo=findCommandButton(name);
+            if(!ammo)
+            {
+                CommandButton *button=newInstance(CommandButton);
+                button->setName(name);
+                button->m_command=GUI_COMMAND_PURCHASE_SCIENCE;
+                button->m_commandButtonBorder=COMMAND_BUTTON_BORDER_UPGRADE;
+                button->m_science.push_back(operationSalvageSkillId(13+role));
+                static const char *const icons[]={"SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack"};
+                if(TheMappedImageCollection)
+                    button->setButtonImage(TheMappedImageCollection->findImageByName(icons[role]));
+                button->friend_addToList(&m_commandButtons);
+                ammo=button;
+            }
+            setControlCommand(m_specialPowerShortcutButtons[ammoSlot],ammo);
+            m_specialPowerShortcutButtons[ammoSlot]->winHide(FALSE);
+            m_specialPowerShortcutButtonParents[ammoSlot]->winHide(FALSE);
+            GadgetButtonSetAltSound(m_specialPowerShortcutButtons[ammoSlot],"GUIGenShortcutClick");
+        }
+        if(scan && m_specialPowerShortcutButtons[scanSlot] && m_specialPowerShortcutButtonParents[scanSlot])
+        {
+            setControlCommand(m_specialPowerShortcutButtons[scanSlot],scan);
+            m_specialPowerShortcutButtons[scanSlot]->winHide(FALSE);
+            m_specialPowerShortcutButtonParents[scanSlot]->winHide(FALSE);
+            GadgetButtonSetAltSound(m_specialPowerShortcutButtons[scanSlot],"GUIGenShortcutClick");
         }
         return;
     }
@@ -3830,7 +3872,22 @@ void ControlBar::updateSpecialPowerShortcut()
 
 		// is the command available
 
-		CommandAvailability availability = COMMAND_RESTRICTED;
+		#if !RTS_GENERALS
+        if(command->getName().startsWithNoCase("SalvageShortcutAmmo") && !command->getScienceVec().empty())
+        {
+            const Int skill=operationSalvageSkillIndex(command->getScienceVec()[0]);
+            const Int seconds=operationSalvageAmmoSeconds(ThePlayerList->getLocalPlayer(),skill);
+            win->winEnable(seconds==0);
+            if(seconds<-1 || seconds>0)
+            {
+                win->winSetStatus(WIN_STATUS_NOT_READY);
+                const Int percent=operationSalvageAmmoPercentReady(ThePlayerList->getLocalPlayer(),skill);
+                if(percent>=0 && percent<100)GadgetButtonDrawInverseClock(win,percent,m_buildUpClockColor);
+            }
+            continue;
+        }
+#endif
+CommandAvailability availability = COMMAND_RESTRICTED;
 
 		const SpecialPowerTemplate *spTemplate = command->getSpecialPowerTemplate();
 		Object *obj = nullptr;
@@ -3916,6 +3973,12 @@ void ControlBar::drawSpecialPowerShortcutMultiplierText()
 			continue;
 
 		#if !RTS_GENERALS
+        if(command->getName().startsWithNoCase("SalvageShortcutAmmo") && !command->getScienceVec().empty())
+        {
+            // Hero ammunition uses the stock cooldown sweep, not a text timer.
+            GadgetButtonSetText(win,L"");
+            continue;
+        }
         extern bool operationSalvageRadarRequired(const Player *);
         Player *satPlayer=ThePlayerList->getLocalPlayer();
         const SpecialPowerTemplate *sat=command->getSpecialPowerTemplate();

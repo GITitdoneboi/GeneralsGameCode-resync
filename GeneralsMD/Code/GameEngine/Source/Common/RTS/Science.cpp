@@ -45,8 +45,8 @@ struct SalvageSkill { const char *key; const wchar_t *name, *description; Int ro
 const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageRepair", L"Vehicle Repair", L"Automatically repair an allied vehicle by 5% of its maximum health per second while aboard. Rank 1.", -1,1,-1},
     {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Increases an allied vehicle's firing rate by 25% while this hero is aboard. Rank 2 for Lotus; rank 1 for Burton and Kell.", -1,1,-1},
-    {"SCIENCE_SalvageBuildingCharge", L"Building Demolition", L"Plant timed or remote demolition charges on enemy buildings. Rank 2.", 0,2,-1},
-    {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Demolition charges clear enemy crews and leave vehicles at 10% health or less, ready to capture. Requires Building Demolition. Rank 3.", 0,3,2},
+    {"SCIENCE_SalvageBuildingCharge", L"Remote Demolition", L"Unlock remotely detonated charges. Five-second timed charges are available from the start. Rank 4.", 0,4,-1},
+    {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Demolition charges clear enemy crews and leave vehicles at 10% health or less, ready to capture. Rank 3.", 0,3,-1},
     {"SCIENCE_SalvageAircraftRifle", L"Aircraft Targeting", L"Engage enemy aircraft with Colonel Burton's rifle. Rank 4.", 0,4,-1},
     {"SCIENCE_SalvageDriverSnipe", L"Driver Sniping", L"Snipe an enemy vehicle's driver to leave the vehicle available for capture. Rank 2.", 2,2,-1},
     {"SCIENCE_SalvageGarrisonSnipe", L"Garrison Sniping", L"Snipe enemy vehicle drivers from garrisoned buildings or allied vehicles. Requires Driver Sniping. Rank 3.", 2,3,5},
@@ -56,9 +56,10 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageAirHack", L"Aircraft Hacking", L"Hack enemy aircraft to disable their flight controls and bring them down. Rank 4.", 1,4,-1},
     {"SCIENCE_SalvageVehicleHack", L"Vehicle Hacking", L"Hack ground vehicles to eject enemy drivers and leave them available for infantry boarding. Rank 2.", 1,2,-1},
     {"SCIENCE_SalvageSniperFrenzy", L"Sniper Frenzy", L"Each consecutive infantry sniper shot increases firing speed by 10%, up to double speed. Resets when no eligible infantry remain in range. Rank 3.", 2,3,-1},
-    {"SCIENCE_SalvageIncendiary", L"Incendiary Ammunition", L"Activate for 10 seconds: rifle damage +50% and targets burn for 3 seconds. Recharge 120 seconds. Rank 4.",0,4,-1},
-    {"SCIENCE_SalvageEMP", L"EMP Bolts", L"Activate for 10 seconds: target ground vehicles with the crossbow, eject drivers and disable for 20 seconds. Recharge 120 seconds. Rank 4.",1,4,-1},
-    {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Activate for 10 seconds: rifle hits ground vehicles for 120 damage per shot (two hits destroy a standard Humvee). Recharge 120 seconds. Rank 4.",2,4,-1}
+    {"SCIENCE_SalvageIncendiary", L"Incendiary Ammunition", L"Activate for 20 seconds: rifle damage +50% and targets burn for 3 seconds. Recharge 120 seconds. Rank 4.",0,4,-1},
+    {"SCIENCE_SalvageEMP", L"Conversion Bolts", L"Activate for 20 seconds: shoot nearby enemy infantry every 0.5 seconds and immediately recruit them. No contact required. Recharge 120 seconds. Rank 4.",1,4,-1},
+    {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Activate for 20 seconds: rifle hits ground vehicles for 120 damage per shot (two hits destroy a standard Humvee). Recharge 120 seconds. Rank 4.",2,4,-1},
+    {"SCIENCE_SalvageLotusAutoAttack", L"Crossbow Auto-Attack", L"Automatically tranquilize nearby enemy infantry while idle. Rank 3.",1,3,-1}
 };
 ScienceType salvageSkillIds[ARRAY_SIZE(salvageSkills)];
 }
@@ -100,6 +101,12 @@ bool operationSalvageSkillMatches(const Player *player,Int index)
     const Int role=operationSalvageSkillRole(player);
     return role>=0 && index>=0 && index<ARRAY_SIZE(salvageSkills) &&
         (salvageSkills[index].role==-1 || salvageSkills[index].role==role);
+}
+// The UI and purchase validation use the same role-specific unlock rank.
+Int operationSalvageSkillRank(const Player *player,Int index)
+{
+    if(!operationSalvageSkillMatches(player,index))return -1;
+    return index==1 && operationSalvageSkillRole(player)==1?2:salvageSkills[index].rank;
 }
 
 
@@ -355,7 +362,7 @@ Bool ScienceStore::playerHasPrereqsForScience(const Player* player, ScienceType 
     const Int skill=operationSalvageSkillIndex(st);
     if(skill>=0)
         return operationSalvageSkillMatches(player,skill) &&
-            player->getRankLevel()>=(skill==1 && operationSalvageSkillRole(player)==1?2:salvageSkills[skill].rank) &&
+            player->getRankLevel()>=operationSalvageSkillRank(player,skill) &&
             (salvageSkills[skill].prerequisite<0 || player->hasScience(salvageSkillIds[salvageSkills[skill].prerequisite]));
 
 	const ScienceInfo* si = findScienceInfo(st);

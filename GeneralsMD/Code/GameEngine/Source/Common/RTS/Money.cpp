@@ -81,9 +81,9 @@ UnsignedInt Money::withdraw(UnsignedInt amountToWithdraw, Bool playSound)
 // ------------------------------------------------------------------------------------------------
 void Money::deposit(UnsignedInt amountToDeposit, Bool playSound, Bool trackIncome, Bool salvageAuthorizedCredit)
 {
-	// In Salvage, all ordinary income (supplies, hackers, crates, sale proceeds,
-	// scripted cash) is rejected. Only the engine's bounty and cancellation
-	// refund paths are explicitly allowed to credit the communal wallet.
+	// In Salvage, ordinary income (supplies, hackers, ordinary money crates,
+	// sale proceeds, scripted cash) is rejected. Kill bounties, native salvage
+	// crate cash pickups and cancellation refunds explicitly authorize credits.
 	if (operationSalvageIsTreasury(this))
 	{
 		if (!salvageAuthorizedCredit)

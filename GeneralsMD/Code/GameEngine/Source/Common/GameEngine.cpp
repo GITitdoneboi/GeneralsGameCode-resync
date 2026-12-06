@@ -3323,15 +3323,15 @@ static std::string privateTimestampedName(const char *prefix,UnsignedInt frame,c
 extern UnsignedInt getW3DDrawCountForDiagnostics();
 // Local-only wall-clock timing; never used to make simulation decisions.
 struct SalvagePerfBucket { double sum=0.0, peak=0.0; unsigned count=0; };
-static SalvagePerfBucket salvagePerf[13];
-static const char *salvagePerfNames[]={"client","network","logic","post_logic","pacer","base","hero","reinforce","scout","engagement","expansion_search","expansion_advance","main_base"};
+static SalvagePerfBucket salvagePerf[14];
+static const char *salvagePerfNames[]={"client","network","logic","post_logic","pacer","base","hero","reinforce","scout","engagement","expansion_search","expansion_advance","main_base","recruit"};
 long long operationSalvagePerfStamp()
 {
     LARGE_INTEGER tick; QueryPerformanceCounter(&tick); return tick.QuadPart;
 }
 void operationSalvagePerfRecord(int phase,long long start)
 {
-    if(phase<0 || phase>=13)return;
+    if(phase<0 || phase>=14)return;
     static const double msPerTick=[](){LARGE_INTEGER freq;QueryPerformanceFrequency(&freq);return 1000.0/(double)freq.QuadPart;}();
     const double elapsed=(operationSalvagePerfStamp()-start)*msPerTick;
     auto &b=salvagePerf[phase];b.sum+=elapsed;if(elapsed>b.peak)b.peak=elapsed;++b.count;
@@ -3339,7 +3339,7 @@ void operationSalvagePerfRecord(int phase,long long start)
 static void salvagePerfReset(){for(auto &b:salvagePerf)b=SalvagePerfBucket{};}
 static void salvagePerfPrint(FILE *out)
 {
-    for(int i=0;i<13;++i){
+    for(int i=0;i<14;++i){
         const auto &b=salvagePerf[i];
         fprintf(out," %s_avg_ms=%.3f %s_peak_ms=%.3f %s_n=%u",salvagePerfNames[i],b.count?b.sum/b.count:0.0,
             salvagePerfNames[i],b.peak,salvagePerfNames[i],b.count);
@@ -4275,7 +4275,7 @@ static void privateSalvageGarrisonDefenseProof()
             target->attemptDamage(&damage);
             unsigned after=owner->getMoney()->countMoney();
             snprintf(line,sizeof(line),"SALVAGE_UNIT_BOUNTY_%s before=%u after=%u price=%u",
-              after==before+(price*33+99)/100?"PASS":"FAIL",before,after,price);checkpointTrace(line);
+              after==before+(price*75+99)/100?"PASS":"FAIL",before,after,price);checkpointTrace(line);
         }
     }
 }
@@ -4683,8 +4683,8 @@ static void privateSalvageEconomyProof()
         checkpointTrace(line);
         report("HOSTILITY",false,wallet->countMoney());return;
     }
-    const UnsignedInt price=victim->getTemplate()->calcCostToBuild(victim->getControllingPlayer());
-    const UnsignedInt expected=victim->isKindOf(KINDOF_STRUCTURE)?(price+4)/5:(price+1)/2;
+    Player *enemy=victim->getControllingPlayer();
+    const Coord3D position=*victim->getPosition();
     DamageInfo damage;
     damage.in.m_damageType=DAMAGE_UNRESISTABLE;
     damage.in.m_deathType=DEATH_NORMAL;
@@ -4692,7 +4692,16 @@ static void privateSalvageEconomyProof()
     damage.in.m_amount=1000000.0f;
     damage.in.m_kill=TRUE;
     victim->attemptDamage(&damage);
-    report("KILL",victim->isEffectivelyDead() && expected>0 && agreed(expected),wallet->countMoney());
+    report("INFANTRY_NO_BOUNTY",victim->isKindOf(KINDOF_INFANTRY) &&
+        victim->isEffectivelyDead() && agreed(0),wallet->countMoney());
+    const ThingTemplate *vehicleTemplate=TheThingFactory->findTemplate("AmericaVehicleHumvee");
+    Object *vehicle=vehicleTemplate?TheThingFactory->newObject(vehicleTemplate,enemy->getDefaultTeam()):nullptr;
+    if(!vehicle){report("KILL_TARGET",false,wallet->countMoney());return;}
+    vehicle->setPosition(&position);
+    const UnsignedInt price=vehicleTemplate->calcCostToBuild(enemy);
+    const UnsignedInt expected=(price*75+99)/100;
+    vehicle->attemptDamage(&damage);
+    report("KILL",vehicle->isEffectivelyDead() && expected>0 && agreed(expected),wallet->countMoney());
     const UnsignedInt cost=expected/2;
     const UnsignedInt spent=players[1]->getMoney()->withdraw(cost,FALSE);
     report("SPEND",spent==cost && agreed(expected-cost),wallet->countMoney());
@@ -6706,6 +6715,21 @@ static void runPrivateLanGuiSmoke()
                 if(GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)){
                     extern bool privateLanLobbyOptedIn();
                     auto *ai=game->getLANSlot(3);
+                    // Test the actual host-only army dropdown, not a direct slot mutation.
+                    char requested[32]={};
+                    if(GetEnvironmentVariableA("GENERALS_SALVAGE_TEST_ENEMY_FACTION",requested,sizeof(requested)))
+                    {
+                        const Int choice=strcmp(requested,"USA")==0?0:strcmp(requested,"China")==0?1:strcmp(requested,"GLA")==0?2:-1;
+                        GameWindow *combo=TheWindowManager->winGetWindowFromId(options,NAMEKEY("LanGameOptionsMenu.wnd:ComboBoxPlayerTemplate3"));
+                        if(choice<0 || !combo || !combo->winGetEnabled() || GadgetComboBoxGetLength(combo)!=3)
+                        {testWrite("gui-live-setup-error.txt","SALVAGE_ARMY_SELECTOR_MISSING");stage=7;return;}
+                        GadgetComboBoxSetSelectedPos(combo,choice);
+                        TheWindowManager->winSendSystemMsg(options,GCM_SELECTED,(WindowMsgData)combo,combo->winGetWindowId());
+                        const Int expected=(Int)GadgetComboBoxGetItemData(combo,choice);
+                        if(ai->getPlayerTemplate()!=expected)
+                        {testWrite("gui-live-setup-error.txt","SALVAGE_ARMY_SELECTION_FAILED");stage=7;return;}
+                        testWrite("salvage-army-selection.txt",requested);
+                    }
                     int factionIndex=ai->getPlayerTemplate();
                     const PlayerTemplate *pt=factionIndex>=0?ThePlayerTemplateStore->getNthPlayerTemplate(factionIndex):nullptr;
                     bool valid=game->getMap().endsWithNoCase("MD_USA05.map") &&
@@ -6713,7 +6737,8 @@ static void runPrivateLanGuiSmoke()
                         game->getSuperweaponRestriction()==SUPERWEAPON_RESTRICTION_NONE &&
                         game->getCameraHeight()==700 && privateLanLobbyOptedIn() &&
                         ai->getState()==SLOT_BRUTAL_AI && ai->getTeamNumber()==1 &&
-                        pt && pt->getName().compareNoCase("FactionAmerica")==0;
+                        pt && (pt->getName().compareNoCase("FactionAmerica")==0 ||
+                            pt->getName().compareNoCase("FactionChina")==0 || pt->getName().compareNoCase("FactionGLA")==0);
                     for(int n=0;n<3;++n){
                         auto *slot=game->getLANSlot(n);
                         valid=valid && (slot->isHuman()?slot->getTeamNumber()==0:slot->getState()==SLOT_OPEN);
@@ -6853,6 +6878,8 @@ static void runPrivateLanGuiSmoke()
                     }
                     if ((GetEnvironmentVariableA("GENERALS_SALVAGE_MAP_TEST", nullptr, 0) || GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)) && slot->getStartPos()!=n)
                     {slot->setStartPos(n);changed=true;}
+                    // Fixed USA05 lobby already contains the host's selected enemy faction.
+                    if(slot->isAI() && GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0))continue;
                     const char *faction = slot->isHuman()
                         ? (GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0) && testCount==2 ?
                             (n==0?"FactionChina":"FactionGLA") : (n==0?"FactionAmerica":n==1?"FactionChina":"FactionGLA"))

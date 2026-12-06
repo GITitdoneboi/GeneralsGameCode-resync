@@ -450,7 +450,17 @@ static GameWindow *comboBoxTeam[MAX_SLOTS] = {0};
 //
 static GameWindow *buttonMapStartPosition[MAX_SLOTS] = {0};
 
-// Host owns all of the fixed rules; guests choose only a hero and colour.
+// Host chooses the enemy army; difficulty, teams and scenario remain fixed.
+static Int salvageLobbyFaction(Int index)
+{
+    if(index<0 || index>=ThePlayerTemplateStore->getPlayerTemplateCount())return -1;
+    const PlayerTemplate *pt=ThePlayerTemplateStore->getNthPlayerTemplate(index);
+    if(!pt)return -1;
+    const AsciiString &name=pt->getName();
+    return name.compareNoCase("FactionAmerica")==0?0:
+           name.compareNoCase("FactionChina")==0?1:
+           name.compareNoCase("FactionGLA")==0?2:-1;
+}
 static bool configureSalvageLobby()
 {
     if(!fixedSalvageLobby() || salvageLobbyStarting || applyingSalvageLobby)return false;
@@ -482,7 +492,7 @@ static bool configureSalvageLobby()
             if(slot->getState()!=desired){slot->setState(desired);changed=true;}
             if(n==3)
             {
-                if(usa>=0 && slot->getPlayerTemplate()!=usa){slot->setPlayerTemplate(usa);changed=true;}
+                if(usa>=0 && salvageLobbyFaction(slot->getPlayerTemplate())<0){slot->setPlayerTemplate(usa);changed=true;}
                 if(slot->getTeamNumber()!=1){slot->setTeamNumber(1);changed=true;}
                 if(slot->getStartPos()!=n){slot->setStartPos(n);changed=true;}
             }
@@ -550,8 +560,8 @@ static void lockSalvageLobbyControls()
     if(buttonSelectMap){buttonSelectMap->winEnable(FALSE);if(!buttonSelectMap->winIsHidden())buttonSelectMap->winHide(TRUE);}
     hideSalvageCashLabel(parentLanGameOptions,TheGameText->fetch("GUI:Team"));
     GameWindow *faction=TheWindowManager->winGetWindowFromId(parentLanGameOptions,TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:StaticTextFaction"));
-    if(faction && GadgetStaticTextGetText(faction).compare(UnicodeString(L"HERO"))!=0)
-        GadgetStaticTextSetText(faction,UnicodeString(L"HERO"));
+    if(faction && GadgetStaticTextGetText(faction).compare(UnicodeString(L"HERO / ARMY"))!=0)
+        GadgetStaticTextSetText(faction,UnicodeString(L"HERO / ARMY"));
     const UnicodeString action(TheLAN->AmIHost()?L"DEPLOY":L"READY");
     if(buttonStart && buttonStart->winGetText().compare(action)!=0)GadgetButtonSetText(buttonStart,action);
     if(buttonBack && buttonBack->winGetText().compare(UnicodeString(L"LEAVE LOBBY"))!=0)
@@ -563,7 +573,12 @@ static void lockSalvageLobbyControls()
         if(buttonMapStartPosition[n])buttonMapStartPosition[n]->winEnable(FALSE);
         if(n>=3)
         {
-            if(comboBoxPlayerTemplate[n])comboBoxPlayerTemplate[n]->winEnable(FALSE);
+            if(comboBoxPlayerTemplate[n])
+            {
+                const LANGameInfo *game=TheLAN->GetMyGame();
+                comboBoxPlayerTemplate[n]->winEnable(n==3 && game && game->amIHost() &&
+                    !salvageLobbyStarting && !game->isGameInProgress());
+            }
             if(comboBoxColor[n])comboBoxColor[n]->winEnable(FALSE);
         }
         if(n>=4)
@@ -807,10 +822,7 @@ void StartPressed()
 			{
 				const GameSlot *slot=myGame->getSlot(n);
 				if(!slot || !slot->isOccupied())continue;
-				const PlayerTemplate *pt=slot->getPlayerTemplate()>=0?ThePlayerTemplateStore->getNthPlayerTemplate(slot->getPlayerTemplate()):nullptr;
-				Int hero=pt && pt->getName().compareNoCase("FactionAmerica")==0?0:
-					pt && pt->getName().compareNoCase("FactionChina")==0?1:
-					pt && pt->getName().compareNoCase("FactionGLA")==0?2:-1;
+				const Int hero=salvageLobbyFaction(slot->getPlayerTemplate());
 				if(slot->isHuman())
 				{
 					++humans;if(humanTeam==-2)humanTeam=slot->getTeamNumber();
@@ -819,12 +831,12 @@ void StartPressed()
 					if(hero>=0)heroes[hero]=true;
 				}
 				else if(slot->isAI())
-				{++ais;aiTeam=slot->getTeamNumber();if(hero!=0 || slot->getState()!=SLOT_BRUTAL_AI ||
+				{++ais;aiTeam=slot->getTeamNumber();if(hero<0 || slot->getState()!=SLOT_BRUTAL_AI ||
                     (fixedSalvageLobby() && (n!=3 || aiTeam!=1)))valid=false;}
 			}
 			if(!valid || humans<1 || humans>3 || ais!=1 || aiTeam<0 || humanTeam==aiTeam)
 			{
-				GadgetListBoxAddEntryText(listboxChatWindowLanGame,UnicodeString(L"Salvage: each player must choose a DIFFERENT hero. Teams and the opponent are automatic."),chatSystemColor,-1,0);
+				GadgetListBoxAddEntryText(listboxChatWindowLanGame,UnicodeString(L"Salvage: each player must choose a DIFFERENT hero. Choose USA, China or GLA for the Hard opponent. Teams are automatic."),chatSystemColor,-1,0);
 				return;
 			}
 		}
@@ -926,11 +938,18 @@ static void handleColorSelection(int index)
 
 static void handlePlayerTemplateSelection(int index)
 {
-    if(fixedSalvageLobby() && index>=3)return;
-	GameWindow *combo = comboBoxPlayerTemplate[index];
+    if(fixedSalvageLobby() && index>=3)
+    {
+        const LANGameInfo *game=TheLAN->GetMyGame();
+        if(index!=3 || !game || !game->amIHost() || !game->getConstSlot(3)->isAI() ||
+           salvageLobbyStarting || applyingSalvageLobby || s_isIniting || game->isGameInProgress())return;
+    }
+    GameWindow *combo = comboBoxPlayerTemplate[index];
 	Int playerTemplate, selIndex;
 	GadgetComboBoxGetSelectedPos(combo, &selIndex);
-	playerTemplate = (Int)GadgetComboBoxGetItemData(combo, selIndex);
+	if(selIndex<0 || selIndex>=GadgetComboBoxGetLength(combo))return;
+    playerTemplate = (Int)GadgetComboBoxGetItemData(combo, selIndex);
+    if(fixedSalvageLobby() && index==3 && salvageLobbyFaction(playerTemplate)<0)return;
 	LANGameInfo *myGame = TheLAN->GetMyGame();
 
 	if (myGame)
@@ -1169,7 +1188,7 @@ void lanUpdateSlotList()
     const bool fixedChanged=configureSalvageLobby();
     if(fixedSalvageLobby() && TheLAN->GetMyGame()->getSlot(3)->isAI() && comboBoxPlayerTemplate[3])
     {
-        if(GadgetComboBoxGetLength(comboBoxPlayerTemplate[3])!=2)
+        if(GadgetComboBoxGetLength(comboBoxPlayerTemplate[3])!=3)
             PopulatePlayerTemplateComboBox(3,comboBoxPlayerTemplate,TheLAN->GetMyGame(),FALSE);
     }
 	UpdateSlotList( TheLAN->GetMyGame(), comboBoxPlayer, comboBoxColor,

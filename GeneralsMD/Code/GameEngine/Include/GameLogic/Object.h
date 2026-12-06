@@ -497,6 +497,8 @@ public:
 	void fireCurrentWeapon(Object *target);
 	void fireCurrentWeapon(const Coord3D* pos);
 	void preFireCurrentWeapon( const Object *victim );
+    UnsignedInt getSalvageRecruitReadyFrame() const { return m_salvageRecruitReadyFrame; }
+    void setSalvageRecruitReadyFrame(UnsignedInt frame) { m_salvageRecruitReadyFrame=frame; }
 	UnsignedInt getLastShotFiredFrame() const;					///< Get the frame a shot was last fired on
 	ObjectID getLastVictimID() const;						///< Get the last victim we shot at
 	Weapon* findWaypointFollowingCapableWeapon();
@@ -786,6 +788,7 @@ private:
 
 	//////////////////////////////////////< for the non-stacking healers like ambulance and propaganda
 	ObjectID m_soleHealingBenefactorID; ///< who is the only other object that can give me this non-stacking heal benefit?
+    UnsignedInt m_salvageRecruitReadyFrame=0;
 	UnsignedInt m_soleHealingBenefactorExpirationFrame; ///< on what frame can I accept healing (thus to switch) from a new benefactor
 	///////////////////////////////////
 
