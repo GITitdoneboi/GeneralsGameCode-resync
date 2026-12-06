@@ -243,7 +243,7 @@ void ControlBar::populatePurchaseScience( Player* player )
     if(salvageRole>=0)
     {
         const char *labels[]={"Repair","Fire Rate","Remote Demo","Veh Charge","Aircraft",
-            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy","Incendiary","Conversion","Anti-Tank","Auto-Attack","Extraction"};
+            "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy","Overdrive","Conversion","Anti-Tank","Auto-Attack","Extraction"};
         Int nextSlot[3]={};
         // Fill each rank group from left to right. Rank 2 always precedes
         // rank 3 in the shared middle group, regardless of skill ID.
@@ -285,7 +285,7 @@ void ControlBar::populatePurchaseScience( Player* player )
             GadgetButtonSetText(win,label);
             win->winHide(FALSE);
             const ScienceType science=operationSalvageSkillId(skill);
-            win->winEnable(player->isCapableOfPurchasingScience(science) || (skill>=13 && skill<=15 && operationSalvageAmmoSeconds(player,skill)==0) || (skill==17 && operationSalvageExtractionSeconds(player)==0));
+            win->winEnable(player->isCapableOfPurchasingScience(science) || (skill>=14 && skill<=15 && operationSalvageAmmoSeconds(player,skill)==0) || (skill==17 && operationSalvageExtractionSeconds(player)==0));
             if(player->hasScience(science))win->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
             else win->winClearStatus(WIN_STATUS_ALWAYS_COLOR);
         }
@@ -591,9 +591,9 @@ void ControlBar::updateContextPurchaseScience()
             ScienceType science=entry->getScienceVec()[0];
             const Int skill=operationSalvageSkillIndex(science);
             if(skill<0)return;
-            const Int seconds=skill==17?operationSalvageExtractionSeconds(player):skill>=13 && skill<=15?operationSalvageAmmoSeconds(player,skill):-1;
+            const Int seconds=skill==17?operationSalvageExtractionSeconds(player):skill>=14 && skill<=15?operationSalvageAmmoSeconds(player,skill):-1;
             w->winEnable(player->isCapableOfPurchasingScience(science) || seconds==0);
-            if((skill==17 || (skill>=13 && skill<=15)) && seconds!=-1)
+            if((skill==17 || (skill>=14 && skill<=15)) && seconds!=-1)
             {
                 const Int percent=skill==17?operationSalvageExtractionPercent(player):operationSalvageAmmoPercentReady(player,skill);
                 w->winClearStatus(WIN_STATUS_NOT_READY);
@@ -3514,7 +3514,7 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
         const CommandButton *scan=findCommandButton("Command_SpySatelliteScanFromShortcut");
         const Int role=operationSalvageSkillRole(player);
         Int scanSlot=0, ammoSlot=-1;
-        if(role>=0 && m_specialPowerShortcutButtons[0] && m_specialPowerShortcutButtons[1] &&
+        if(role>0 && m_specialPowerShortcutButtons[0] && m_specialPowerShortcutButtons[1] &&
            m_specialPowerShortcutButtonParents[0] && m_specialPowerShortcutButtonParents[1])
         {
             Int x0,y0,x1,y1;

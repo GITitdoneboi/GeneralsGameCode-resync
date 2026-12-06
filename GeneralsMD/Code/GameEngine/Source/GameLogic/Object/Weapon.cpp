@@ -1569,10 +1569,6 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, co
 			// that's handled internally by the attemptDamage() method.
 			damageInfo.in.m_amount = (curVictimDistSqr <= primaryRadiusSqr) ? primaryDamage : secondaryDamage;
 
-            const bool incendiary=source && curVictim && source->getName().startsWithNoCase("salvage_hero_burton") &&
-                operationSalvageAmmoActive(source,13) && getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0 &&
-                source->getRelationship(curVictim)==ENEMIES;
-            if(incendiary)damageInfo.in.m_amount*=1.5f;
             if(source && curVictim && source->getName().startsWithNoCase("salvage_hero_kell") &&
                 damageType==DAMAGE_SNIPER && curVictim->isKindOf(KINDOF_VEHICLE) && !curVictim->isKindOf(KINDOF_AIRCRAFT) &&
                 source->getRelationship(curVictim)==ENEMIES && operationSalvageAmmoActive(source,15))
@@ -1611,8 +1607,6 @@ void WeaponTemplate::dealDamageInternal(ObjectID sourceID, ObjectID victimID, co
 			}
 
 			curVictim->attemptDamage(&damageInfo);
-            if(incendiary && damageInfo.out.m_actualDamageDealt>0)
-                operationSalvageBurn(curVictim,source,damageInfo.out.m_actualDamageDealt*0.1f);
 			//DEBUG_ASSERTLOG(damageInfo.out.m_noEffect, ("WeaponTemplate::dealDamageInternal: dealt to %s %08lx: attempted %f, actual %f (%f)",
 			//	curVictim->getTemplate()->getName().str(),curVictim,
 			//	damageInfo.in.m_amount, damageInfo.out.m_actualDamageDealt, damageInfo.out.m_actualDamageClipped));
@@ -1978,15 +1972,16 @@ WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *sourc
 
 static bool salvageFrenzyEnabled(const Object *source, const Weapon *weapon)
 {
-    return source && source->getName().startsWithNoCase("salvage_hero_kell") &&
-        operationSalvageOpeningEnabled() && operationSalvageParticipant(source->getControllingPlayer()) &&
-        operationSalvageSkillUnlocked(source,12) && weapon->getDamageType()==DAMAGE_SNIPER &&
+    return source && operationSalvageOpeningEnabled() && operationSalvageParticipant(source->getControllingPlayer()) &&
+        ((source->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageSkillUnlocked(source,12) && weapon->getDamageType()==DAMAGE_SNIPER) ||
+         (source->getName().startsWithNoCase("salvage_hero_burton") && operationSalvageSkillUnlocked(source,13) && weapon->getName().compareNoCase("ColonelBurtonSniperRifleWeapon")==0)) &&
         !source->isEffectivelyDead() && !source->isDestroyed() &&
         (!source->getContainedBy() || source->getContainedBy()->isKindOf(KINDOF_STRUCTURE));
 }
 
 static bool salvageFrenzyTarget(const Object *source,const Object *target)
 {
+    if(source->getName().startsWithNoCase("salvage_hero_burton"))return target && source->getRelationship(target)==ENEMIES && (target->isKindOf(KINDOF_INFANTRY) || target->isKindOf(KINDOF_STRUCTURE) || (target->isKindOf(KINDOF_VEHICLE) && (!target->isKindOf(KINDOF_AIRCRAFT) || operationSalvageSkillUnlocked(source,4))));
     return target && (target->isKindOf(KINDOF_INFANTRY) ||
         (operationSalvageAmmoActive(source,15) && target->isKindOf(KINDOF_VEHICLE) &&
          !target->isKindOf(KINDOF_AIRCRAFT))) && source->getRelationship(target)==ENEMIES;
@@ -2024,6 +2019,8 @@ void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraB
 	const WeaponBonusSet* extra = m_template->getExtraBonus();
 	if (extra)
 		extra->appendBonuses(flags, bonus);
+    if(m_salvageFrenzyShots && salvageFrenzyEnabled(source,this))
+        bonus.setField(WeaponBonus::RANGE,bonus.getField(WeaponBonus::RANGE)*(1.0f+0.1f*(std::min)(m_salvageFrenzyShots,10u)));
     // Multiply only the existing firing-rate bonus once. The stock calculation
     // divides the shot/clip delay by RATE_OF_FIRE (1.25x means 80% delay).
     if(flags & SALVAGE_HERO_CREW_BONUS)
@@ -2856,7 +2853,7 @@ Bool Weapon::privateFireWeapon(
 
         const bool frenzyShot=salvageFrenzyEnabled(sourceObj,this) && victimObj &&
             salvageFrenzyTarget(sourceObj,victimObj);
-        if(frenzyShot && m_salvageFrenzyShots<10)++m_salvageFrenzyShots;
+        if(frenzyShot && m_salvageFrenzyShots<30)++m_salvageFrenzyShots;
 		m_lastFireFrame = now;
 		--m_ammoInClip;
 		--m_maxShotCount;
@@ -2913,7 +2910,7 @@ Bool Weapon::privateFireWeapon(
         if(frenzyShot && m_whenWeCanFireAgain>now && m_status!=OUT_OF_AMMO)
         {
             const UnsignedInt delay=m_whenWeCanFireAgain-now;
-            const UnsignedInt rate=100+10*m_salvageFrenzyShots;
+            const UnsignedInt rate=100+10*(std::min)(m_salvageFrenzyShots,30u);
             m_whenWeCanFireAgain=now+(delay*100+rate-1)/rate;
         }
 	}

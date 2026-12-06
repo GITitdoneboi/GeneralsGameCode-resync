@@ -917,7 +917,7 @@ static std::vector<SalvageBurn> salvageBurns;
 Int operationSalvageAmmoSeconds(const Player *p,Int skill)
 {
     const Int role=operationSalvageSkillRole(p);
-    if(role<0 || skill!=13+role || !p->hasScience(operationSalvageSkillId(skill)))return -1;
+    if(role<=0 || skill!=13+role || !p->hasScience(operationSalvageSkillId(skill)))return -1;
     const UnsignedInt now=TheGameLogic->getFrame();
     if(salvageAmmoActive[role]>now)return -2-Int((salvageAmmoActive[role]-now+LOGICFRAMES_PER_SECOND-1)/LOGICFRAMES_PER_SECOND);
     return salvageAmmoReady[role]>now?Int((salvageAmmoReady[role]-now+LOGICFRAMES_PER_SECOND-1)/LOGICFRAMES_PER_SECOND):0;
@@ -926,7 +926,7 @@ Int operationSalvageAmmoSeconds(const Player *p,Int skill)
 Int operationSalvageAmmoPercentReady(const Player *p,Int skill)
 {
     const Int role=operationSalvageSkillRole(p);
-    if(role<0 || role>=3 || skill!=13+role || !p->hasScience(operationSalvageSkillId(skill)))return -1;
+    if(role<=0 || role>=3 || skill!=13+role || !p->hasScience(operationSalvageSkillId(skill)))return -1;
     const UnsignedInt now=TheGameLogic->getFrame();
     const UnsignedInt ready=salvageAmmoReady[role];
     if(ready<=now)return 100;
@@ -7493,6 +7493,78 @@ static void operationSalvageBurtonDefenseTick()
     }
 }
 
+static void operationSalvageBaseResponseTick()
+{
+    if(!operationSalvageOpeningEnabled() || TheGameLogic->getFrame()%(2*LOGICFRAMES_PER_SECOND))return;
+    const UnsignedInt now=TheGameLogic->getFrame();
+    const Real radius2=1500.0f*1500.0f;
+    std::vector<Object *> alerts;
+    for(Object *base=TheGameLogic->getFirstObject();base;base=base->getNextObject())
+    {
+        const Player *owner=base->getControllingPlayer();
+        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !base->isKindOf(KINDOF_STRUCTURE) ||
+           base->isDestroyed() || base->isEffectivelyDead())continue;
+        const BodyModuleInterface *body=base->getBodyModule();
+        if(!body)continue;
+        const UnsignedInt *stamp=body->getLastDamageTimestamp();
+        const DamageInfo *hit=body->getLastDamageInfo();
+        if(!stamp || *stamp>now || now-*stamp>12*LOGICFRAMES_PER_SECOND ||
+           !hit || hit->in.m_damageType==DAMAGE_HEALING || hit->out.m_actualDamageDealt<=0)continue;
+        const Object *attacker=TheGameLogic->findObjectByID(hit->in.m_sourceID);
+        if(attacker && operationSalvageParticipant(attacker->getControllingPlayer()) &&
+           owner->getRelationship(attacker->getTeam())==ENEMIES)alerts.push_back(base);
+    }
+    if(alerts.empty())return;
+    struct Response { Object *unit; Object *base; Real distance; };
+    std::vector<Response> responses;
+    for(Object *unit=TheGameLogic->getFirstObject();unit;unit=unit->getNextObject())
+    {
+        const Player *owner=unit->getControllingPlayer();
+        AIUpdateInterface *ai=unit->getAI();
+        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !ai || unit->isDestroyed() ||
+           unit->isEffectivelyDead() || unit->isContained() || unit->isDisabled() || !unit->isAbleToAttack() ||
+           unit->isKindOf(KINDOF_IMMOBILE) || !(unit->isKindOf(KINDOF_INFANTRY) || unit->isKindOf(KINDOF_VEHICLE)) ||
+           unit->getName().startsWithNoCase("salvage_guard_sniper_") ||
+           unit->getName().startsWithNoCase("salvage_guard_radar_") ||
+           unit->getName().startsWithNoCase("salvage_scout_dozer_") ||
+           unit->getName().startsWithNoCase("salvage_escort_dozer_") ||
+           unit->getName().startsWithNoCase("salvage_oil_capture_") ||
+           unit->getName().startsWithNoCase("salvage_hack_driver_") || salvageRecoveryActive(unit) ||
+           (ai->isAttacking() && ai->getCurrentVictim()) ||
+           (!ai->isIdle() && ai->getCurrentStateID()!=AI_FOLLOW_PATH))continue;
+        Object *best=nullptr;
+        Real nearest=radius2;
+        for(Object *base:alerts)
+        {
+            if(owner!=base->getControllingPlayer())continue;
+            const Real d=salvageRoadDistance(*unit->getPosition(),*base->getPosition());
+            if(d<nearest || (d==nearest && (!best || base->getID()<best->getID())))
+            {best=base;nearest=d;}
+        }
+        if(best)responses.push_back({unit,best,nearest});
+    }
+    std::sort(responses.begin(),responses.end(),[](const Response &a,const Response &b){
+        return a.distance!=b.distance?a.distance<b.distance:a.unit->getID()<b.unit->getID();
+    });
+    // Bound the work per tick, allowing sizeable successive waves without
+    // repeatedly interrupting units already responding or fighting.
+    Int called=0;
+    for(const auto &r:responses)
+    {
+        if(called>=24)break;
+        AIUpdateInterface *ai=r.unit->getAI();
+        Coord3D pos=*r.base->getPosition();
+        const Real dx=r.unit->getPosition()->x-pos.x,dy=r.unit->getPosition()->y-pos.y;
+        const Real len=(Real)Sqrt(dx*dx+dy*dy);
+        const Real offset=r.base->getGeometryInfo().getBoundingCircleRadius()+35.0f;
+        if(len>offset){pos.x+=dx*offset/len;pos.y+=dy*offset/len;}
+        pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
+        if(len<offset || !TheAI->pathfinder()->clientSafeQuickDoesPathExist(ai->getLocomotorSet(),r.unit->getPosition(),&pos))continue;
+        ai->aiAttackMoveToPosition(&pos,NO_MAX_SHOTS_LIMIT,CMD_FROM_SCRIPT);
+        ++called;
+    }
+}
+
 static void operationSalvageGarrisonAlertTick()
 {
 	if(!operationSalvageHardPreview() || !operationSalvageOpeningEnabled() ||
@@ -7854,7 +7926,7 @@ void GameLogic::update()
 	operationSalvageHealingTick();
     if(operationSalvageOpeningEnabled())
         for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
-            if(hero->getName().startsWithNoCase("salvage_hero_kell"))
+            if(hero->getName().startsWithNoCase("salvage_hero_kell") || hero->getName().startsWithNoCase("salvage_hero_burton"))
                 for(Int slot=0;slot<WEAPONSLOT_COUNT;++slot)
                     if(Weapon *weapon=hero->getWeaponInWeaponSlot((WeaponSlotType)slot))
                         weapon->updateSalvageSniperFrenzy(hero);
@@ -7864,7 +7936,8 @@ void GameLogic::update()
     operationSalvagePerfRecord(6,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageReinforcementTick();
 	operationSalvageEscortTick();
-	operationSalvageGarrisonAlertTick();
+	operationSalvageBaseResponseTick();
+    operationSalvageGarrisonAlertTick();
     operationSalvageLotusAutoAttackTick();
     operationSalvageBurtonDefenseTick();
     operationSalvagePerfRecord(7,salvageStamp);salvageStamp=operationSalvagePerfStamp();

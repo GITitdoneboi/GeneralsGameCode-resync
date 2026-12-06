@@ -2590,7 +2590,7 @@ bool GameLogic::onPurchaseScience(MAYBE_UNUSED GameMessage *msg)
     const Int skill=operationSalvageSkillIndex(science);
     extern bool operationSalvageActivateExtraction(Player *);
     if(skill==17 && msgPlayer->hasScience(science))return operationSalvageActivateExtraction(msgPlayer);
-    if(skill>=13 && skill<=15 && msgPlayer->hasScience(science))
+    if(skill>=14 && skill<=15 && msgPlayer->hasScience(science))
         return operationSalvageActivateAmmo(msgPlayer,skill);
 #endif
 	msgPlayer->attemptToPurchaseScience(science);
