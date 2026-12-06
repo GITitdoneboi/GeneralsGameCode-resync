@@ -1,6 +1,7 @@
 ﻿param([switch]$Repair,[switch]$SmokeTest)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+. (Join-Path $PSScriptRoot 'Find-ZeroHour.ps1')
 [Windows.Forms.Application]::EnableVisualStyles()
 $root=Join-Path $env:LOCALAPPDATA 'OperationSalvageLauncher'
 $profile=Join-Path $env:LOCALAPPDATA 'OperationSalvageLAN\087f551ca'
@@ -38,11 +39,25 @@ function Start-Task($mode){
  if($mode -ne 'Check'){
   $remember=Join-Path $profile 'game-directory.txt'
   $game=if(Test-Path $remember){(Get-Content $remember -Raw).Trim()}else{''}
-  if(!$game -or !(Test-Path (Join-Path $game 'INIZH.big'))){
+  if(!(Test-ZeroHourDirectory $game)){
+   $status.Text='Searching for Zero Hour installations...';$form.Refresh()
+   $candidates=@(Find-ZeroHourInstallations)
+   if($candidates.Count -eq 1){$game=$candidates[0];Log "Automatically detected: $game"}
+   elseif($candidates.Count -gt 1){
+    $pick=New-Object Windows.Forms.Form;$pick.Text='Select Zero Hour installation';$pick.ClientSize=New-Object Drawing.Size(720,180);$pick.StartPosition='CenterParent'
+    $list=New-Object Windows.Forms.ListBox;$list.SetBounds(12,12,696,110);$list.HorizontalScrollbar=$true
+    [void]$list.Items.AddRange([object[]]$candidates);$list.SelectedIndex=0;$pick.Controls.Add($list)
+    $ok=New-Object Windows.Forms.Button;$ok.Text='Use selected';$ok.SetBounds(12,130,130,34);$ok.DialogResult='OK';$pick.Controls.Add($ok);$pick.AcceptButton=$ok
+    $browse=New-Object Windows.Forms.Button;$browse.Text='Browse...';$browse.SetBounds(155,130,120,34);$browse.DialogResult='Cancel';$pick.Controls.Add($browse)
+    try{if($pick.ShowDialog($form) -eq 'OK'){$game=[string]$list.SelectedItem}else{$game=''}}finally{$pick.Dispose()}
+   }
+  }
+
+  if(!(Test-ZeroHourDirectory $game)){
    $dialog=New-Object Windows.Forms.FolderBrowserDialog
    $dialog.Description='Select the Zero Hour installation containing INIZH.big'
    try{if($dialog.ShowDialog() -ne 'OK'){SetBusy $false;return};$game=$dialog.SelectedPath}finally{$dialog.Dispose()}
-   if(!(Test-Path (Join-Path $game 'INIZH.big'))){[void][Windows.Forms.MessageBox]::Show('Choose the folder containing INIZH.big.');SetBusy $false;return}
+   if(!(Test-ZeroHourDirectory $game)){[void][Windows.Forms.MessageBox]::Show('Choose the folder containing INIZH.big.');SetBusy $false;return}
   }
   $args+=' -GameDirectory "'+$game+'"'
  }
@@ -87,6 +102,7 @@ $base.Add_Click({
 $form.Add_FormClosing({param($sender,$e) if($script:job){$e.Cancel=$true;[void][Windows.Forms.MessageBox]::Show('Wait for the current operation or close the game first.','Operation Salvage')}})
 $form.Add_Shown({$timer.Start();if($SmokeTest){$offline.Checked=$true};if($Repair){Start-Task 'Repair'}else{Start-Task 'Check'}})
 [void]$form.ShowDialog();$timer.Stop();$timer.Dispose();$form.Dispose()
+
 
 
 
