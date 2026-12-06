@@ -1,27 +1,46 @@
 ﻿[CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$PackageDirectory)
+param([string]$PackageDirectory,[string]$Binary='D:\GeneralsGameCode-resync\build\vulkan-x64-msvc\GeneralsMD\generalszh.exe')
 $ErrorActionPreference='Stop'
-$PackageDirectory=(Resolve-Path -LiteralPath $PackageDirectory).Path
-$m=Get-Content (Join-Path $PackageDirectory 'manifest.json') -Raw|ConvertFrom-Json
-foreach($f in $m.files.PSObject.Properties){
- if($f.Name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -or (Get-FileHash -LiteralPath (Join-Path $PackageDirectory $f.Name)).Hash -ne $f.Value){throw "Invalid package file: $($f.Name)"}
-}
+$repo=Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 $stage=Join-Path $env:TEMP ('salvage-publish-'+[Guid]::NewGuid())
+$remote='https://github.com/GITitdoneboi/Operation-Salvage.git'
 try{
- & git clone --depth 1 --single-branch --branch salvage-player-release https://github.com/GITitdoneboi/Operation-Salvage.git $stage
+ & git clone --depth 1 --single-branch --branch salvage-player-release $remote $stage
  if($LASTEXITCODE){throw 'Clone failed'}
  & git -C $stage config core.autocrlf false
- & git -C $stage rm -r -- .
- if($LASTEXITCODE){throw 'Cannot replace staged release'}
- foreach($f in $m.files.PSObject.Properties){Copy-Item -LiteralPath (Join-Path $PackageDirectory $f.Name) -Destination $stage}
- Copy-Item -LiteralPath (Join-Path $PackageDirectory 'manifest.json') -Destination $stage
+ $old=Get-Content (Join-Path $stage 'manifest.json') -Raw|ConvertFrom-Json
+ if($PackageDirectory){
+  $PackageDirectory=(Resolve-Path -LiteralPath $PackageDirectory).Path
+  $m=Get-Content (Join-Path $PackageDirectory 'manifest.json') -Raw|ConvertFrom-Json
+  foreach($f in $m.files.PSObject.Properties){
+   if($f.Name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -or (Get-FileHash -LiteralPath (Join-Path $PackageDirectory $f.Name)).Hash -ne $f.Value){throw "Invalid package file: $($f.Name)"}
+  }
+  foreach($f in $m.files.PSObject.Properties){Copy-Item -LiteralPath (Join-Path $PackageDirectory $f.Name) -Destination $stage -Force}
+  foreach($f in $old.files.PSObject.Properties){if($f.Name -notin $m.files.PSObject.Properties.Name){Remove-Item -LiteralPath (Join-Path $stage $f.Name)}}
+ }else{
+  $Binary=(Resolve-Path -LiteralPath $Binary).Path
+  & python (Join-Path $repo 'scripts\inspect-private-lan-imports.py') $Binary --sdk-free
+  if($LASTEXITCODE){throw 'Executable dependency audit failed'}
+  Copy-Item -LiteralPath $Binary -Destination (Join-Path $stage 'generalszh-salvage-lan.exe') -Force
+  Copy-Item (Join-Path $repo 'scripts\operation-salvage\lan-release\*') $stage -Force
+  Copy-Item (Join-Path $repo 'scripts\drop-in\Find-ZeroHour.ps1') $stage -Force
+  Copy-Item (Join-Path $repo 'LICENSE.md'),(Join-Path $repo 'THIRD_PARTY_NOTICES.md') $stage -Force
+  $files=[ordered]@{}
+  Get-ChildItem -LiteralPath $stage -File | Where-Object {$_.Name -ne 'manifest.json'} | Sort-Object Name | ForEach-Object {$files[$_.Name]=(Get-FileHash -LiteralPath $_.FullName).Hash}
+  $changed=@($files.Keys|Where-Object {$old.files.$_ -ne $files[$_]})
+  if(!$changed.Count -and $files.Count -eq @($old.files.PSObject.Properties).Count){Write-Host 'Latest player files already published.';return}
+  $revision=(& git -C $repo rev-parse HEAD).Trim()
+  $m=[ordered]@{sourceRevision=$revision;map='USA05';files=$files}
+  Write-Host ('Changed files: '+($changed -join ', '))
+ }
+ $m|ConvertTo-Json -Depth 5|Set-Content (Join-Path $stage 'manifest.json') -Encoding ASCII
  & git -C $stage add -f .
  & git -C $stage diff --cached --quiet
  if($LASTEXITCODE -eq 0){Write-Host 'Release already current';return}
- & git -C $stage -c 'user.name=Operation Salvage Build' -c 'user.email=salvage-build@local' commit -m "Verified player release $($m.sourceRevision)"
+ & git -C $stage -c 'user.name=Operation Salvage Build' -c 'user.email=salvage-build@local' commit -m "Verified player update $($m.sourceRevision)"
  if($LASTEXITCODE){throw 'Commit failed'}
  & git -C $stage push origin HEAD:refs/heads/salvage-player-release
  if($LASTEXITCODE){throw 'Publish failed'}
+ Write-Host 'Player update published. Launchers will download only changed files.'
 }finally{if(Test-Path $stage){Remove-Item -LiteralPath $stage -Recurse -Force}}
-
 
