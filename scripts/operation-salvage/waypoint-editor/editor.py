@@ -12,10 +12,10 @@ for r in csv.DictReader((p/'edited.csv' if (p/'edited.csv').exists() else p/'way
 im=Image.open(p/'terrain.png').convert('RGB')
 root=tk.Tk();root.title(p.name+' Waypoint Editor');root.geometry('1200x900')
 bar=tk.Frame(root);bar.pack(fill='x')
-status=tk.StringVar(value='Drag points | Double-click line to insert | Delete selected | Shift-click to extend | Ctrl-click another point to join')
+status=tk.StringVar(value='Drag empty space to select multiple | Drag points | Double-click line to insert | Delete selected | Shift-click to extend | Ctrl-click another point to join')
 tk.Label(root,textvariable=status,anchor='w').pack(side='bottom',fill='x')
 c=tk.Canvas(root,bg='#202020',highlightthickness=0);c.pack(fill='both',expand=True)
-scale=.24; ox=10;oy=10; selected=None;active=None;history=[];photo=None
+scale=.24; ox=10;oy=10; selected=None;active=None;history=[];photo=None;multi=set();marquee=None;drag_origin=None
 def screen(pt):return ox+pt[0]*P*scale,oy+(H-pt[1])*P*scale
 def world(x,y):return (round(max(0,min(W,(x-ox)/(P*scale))),1),round(max(0,min(H,H-(y-oy)/(P*scale))),1))
 def draw(background=True):
@@ -33,25 +33,37 @@ def draw(background=True):
   coords=[v for pt in pts for v in screen(pt)]
   if len(coords)>=4:c.create_line(*coords,fill='black',width=5,tags='route');c.create_line(*coords,fill='cyan',width=2,tags='route')
  for pt in set(pt for pts in routes.values() for pt in pts):
-  x,y=screen(pt);c.create_oval(x-4,y-4,x+4,y+4,fill='yellow' if pt==active else 'white',outline='black',tags='route')
+  x,y=screen(pt);c.create_oval(x-4,y-4,x+4,y+4,fill='yellow' if pt==active or pt in multi else 'white',outline='black',tags='route')
 def press(e):
- global selected,active
+ global selected,active,multi,marquee,drag_origin
  pts=set(pt for pts in routes.values() for pt in pts)
- if not pts:return
- pt=min(pts,key=lambda pt:math.dist(screen(pt),(e.x,e.y)))
- if math.dist(screen(pt),(e.x,e.y))<=12:
-  active=pt
-  selected=[(k,i) for k,v in routes.items() for i,q in enumerate(v) if q==pt]
-  history.append({k:v.copy() for k,v in routes.items()});draw(False)
+ pt=min(pts,key=lambda pt:math.dist(screen(pt),(e.x,e.y))) if pts else None
+ if pt is not None and math.dist(screen(pt),(e.x,e.y))<=12:
+  if pt not in multi:multi={pt}
+  active=pt;selected=[(k,i,q) for k,v in routes.items() for i,q in enumerate(v) if q in multi]
+  drag_origin=(e.x,e.y);snapshot();draw(False)
+ else:
+  selected=None;active=None;multi=set();marquee=(e.x,e.y);draw(False)
 def drag(e):
- global active
+ global active,multi
+ if marquee is not None:
+  c.delete('marquee');c.create_rectangle(*marquee,e.x,e.y,outline='yellow',dash=(4,3),tags='marquee');return
  if selected:
-  pt=world(e.x,e.y);active=pt
-  for k,i in selected:routes[k][i]=pt
-  status.set(f'Waypoint: X {pt[0]} Y {pt[1]} — {len(selected)} linked entries')
-  draw(False)
+  dx=(e.x-drag_origin[0])/(P*scale);dy=-(e.y-drag_origin[1])/(P*scale)
+  dx=max(-min(q[0] for _,_,q in selected),min(W-max(q[0] for _,_,q in selected),dx))
+  dy=max(-min(q[1] for _,_,q in selected),min(H-max(q[1] for _,_,q in selected),dy))
+  multi=set()
+  for k,i,q in selected:
+   pt=(round(q[0]+dx,3),round(q[1]+dy,3));routes[k][i]=pt;multi.add(pt)
+  active=next(iter(multi)) if len(multi)==1 else None
+  status.set(f'Moving {len(multi)} waypoints');draw(False)
 def release(e):
- global selected
+ global selected,active,multi,marquee
+ if marquee is not None:
+  x0,x1=sorted((marquee[0],e.x));y0,y1=sorted((marquee[1],e.y))
+  multi={q for v in routes.values() for q in v if x0<=screen(q)[0]<=x1 and y0<=screen(q)[1]<=y1}
+  active=next(iter(multi)) if len(multi)==1 else None
+  marquee=None;c.delete('marquee');draw(False);status.set(f'{len(multi)} waypoints selected. Drag to move or Delete to remove.')
  selected=None
 def zoom(e):
  global scale,ox,oy
@@ -65,6 +77,7 @@ def panmove(e):
  global ox,oy
  if pan:ox=pan[2]+e.x-pan[0];oy=pan[3]+e.y-pan[1];draw()
 def undo():
+ global active,multi,selected;active=None;multi=set();selected=None
  if history:routes.clear();routes.update(history.pop());draw(False)
 def snapshot():
  history.append({k:v.copy() for k,v in routes.items()})
@@ -84,16 +97,36 @@ def insert_point(e):
   status.set('Point inserted; drag yellow point to adjust.')
  return 'break'
 def delete_point(e=None):
- global active,selected
- if active is None:return
- refs=[(k,i) for k,v in routes.items() for i,q in enumerate(v) if q==active]
- if not refs:return
+ global active,selected,multi
+ targets=multi or ({active} if active is not None else set())
+ if not targets:return
  snapshot()
+ graph=defaultdict(set)
+ for v in routes.values():
+  for a,b in zip(v,v[1:]):
+   if a!=b:graph[a].add(b);graph[b].add(a)
+ remaining=set(targets);bridges=[]
+ while remaining:
+  seed=remaining.pop();stack=[seed];boundary=set()
+  while stack:
+   for q in graph[stack.pop()]:
+    if q in remaining:remaining.remove(q);stack.append(q)
+    elif q not in targets:boundary.add(q)
+  # Connect surviving neighbours with a minimum-length spanning tree.
+  if boundary:
+   linked={min(boundary)};pending=boundary-linked
+   while pending:
+    a,b=min(((a,b) for a in linked for b in pending),key=lambda pair:(math.dist(*pair),pair))
+    bridges.append((a,b));linked.add(b);pending.remove(b)
  for k in list(routes):
-  routes[k]=[q for q in routes[k] if q!=active]
+  routes[k]=[q for q in routes[k] if q not in targets]
   if len(routes[k])<2:del routes[k]
- active=None;selected=None;draw(False)
- status.set('Point deleted from all linked routes. Ctrl+Z to undo.')
+ edges={frozenset((a,b)) for v in routes.values() for a,b in zip(v,v[1:])}
+ for a,b in bridges:
+  edge=frozenset((a,b))
+  if edge not in edges:routes[max(routes,default=-1)+1]=[a,b];edges.add(edge)
+ active=None;selected=None;multi=set();draw(False)
+ status.set('Selected points deleted; surviving neighbours reconnected. Ctrl+Z to undo.')
 def extend_point(e):
  global active,selected
  if active is None:return 'break'
@@ -104,7 +137,8 @@ def extend_point(e):
  routes[k].insert(0 if i==0 else len(routes[k]),pt);active=pt;selected=None;draw(False)
  return 'break'
 def join_point(e):
- global active,selected
+ global active,selected,multi
+ multi=set()
  if active is None:return 'break'
  pts=set(q for v in routes.values() for q in v)
  if not pts:return 'break'
