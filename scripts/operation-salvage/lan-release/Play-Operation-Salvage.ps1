@@ -1,11 +1,22 @@
 [CmdletBinding()]
-param([string]$GameDirectory,[string]$ProfileRoot,[switch]$PrepareOnly,[switch]$Windowed,[switch]$NoShortcut,[switch]$Classic,[switch]$SafeMenu)
+param([string]$GameDirectory,[string]$ProfileRoot,[switch]$PrepareOnly,[switch]$Windowed,[switch]$NoShortcut,[switch]$Classic,[switch]$SafeMenu,[switch]$ObserveAI)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Find-ZeroHour.ps1')
+# TheSuperHackers @bugfix Nate 07/12/2026 Verify launcher files on older PowerShell releases.
+function Get-LaunchFileHash([string]$Path){
+ $algorithm=[System.Security.Cryptography.SHA256]::Create()
+ $stream=[System.IO.File]::OpenRead($Path)
+ try{
+  [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-','')
+ }finally{
+  $stream.Dispose()
+  $algorithm.Dispose()
+ }
+}
 $manifest=Get-Content (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
 foreach($file in $manifest.files.PSObject.Properties){
  $path=Join-Path $PSScriptRoot $file.Name
- if(!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path).Hash -ne $file.Value){throw "Package verification failed: $($file.Name). Extract the complete archive again."}
+ if(!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-LaunchFileHash $path) -ne $file.Value){throw "Package verification failed: $($file.Name). Extract the complete archive again."}
 }
 if(!$ProfileRoot){
  $ProfileRoot=Join-Path $env:LOCALAPPDATA ('OperationSalvageLAN\'+$manifest.sourceRevision.Substring(0,9))
@@ -117,6 +128,7 @@ Get-ChildItem Env:|Where-Object {$_.Name -like 'GENERALS_RESYNC_TEST_*' -or $_.N
 $env:GENERALS_GFX='vulkan'
 if($Classic -or $SafeMenu){$env:GENERALS_POST='0';$env:GENERALS_SHADOWS='0'}
 $env:GENERALS_SALVAGE_LAN_PREVIEW='1'
+if($ObserveAI){$env:GENERALS_SALVAGE_OBSERVE_AI='1'}
 $env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
 # The windowed graphics device avoids exclusive fullscreen mode changes.
 # WinMain removes the decorations for the default launch, but -Windowed
