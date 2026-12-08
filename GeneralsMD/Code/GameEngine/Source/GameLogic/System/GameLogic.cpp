@@ -3555,6 +3555,13 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
     const Real fx=dx/len,fy=dy/len;
     Real best=0; Real clearance=0;
     Real opposing=0; bool nearby=false;
+    const bool sample=(frame+(UnsignedInt)unit->getID())%15==0;
+    Real nearest=300.0f*300.0f, nearLong=0,nearSide=0,nearSpeed=0,closing=0,nearHeading=0;
+    ObjectID nearID=INVALID_ID;
+    const Coord3D *uv=unit->getPhysics()?unit->getPhysics()->getVelocity():nullptr;
+    const Real unitSpeed=uv?Sqrt(uv->x*uv->x+uv->y*uv->y):0;
+    const Real actual=(pos.x-start->x)*fy-(pos.y-start->y)*fx;
+    const UnsignedInt oldUntil=traffic->trafficUntil;
     for(const auto &agent:salvageRoadAgents)
     {
         Object *v=TheGameLogic->findObjectByID(agent.id);
@@ -3565,10 +3572,18 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
         const Real x=v->getPosition()->x-pos.x,y=v->getPosition()->y-pos.y;
         if(x*x+y*y<120.0f*120.0f)nearby=true;
         const Real behind=-(x*fx+y*fy),side=x*fy-y*fx;
-        if(fabs(side)>55.0f)continue;
+
         const Coord3D *vel=v->getPhysics()->getVelocity();
         const Real forward=vel->x*fx+vel->y*fy;
         const Real heading=Cos(v->getOrientation())*fx+Sin(v->getOrientation())*fy;
+        if(sample && x*x+y*y<nearest)
+        {
+            nearest=x*x+y*y;nearID=v->getID();nearLong=-behind;nearSide=side;nearHeading=heading;
+            nearSpeed=Sqrt(vel->x*vel->x+vel->y*vel->y);
+            const Real distance=Sqrt(nearest);
+            closing=distance>0.01f?-(x*(vel->x-(uv?uv->x:0))+y*(vel->y-(uv?uv->y:0)))/distance:0;
+        }
+        if(fabs(side)>55.0f)continue;
         if(behind<0 && behind>=-200.0f && (forward< -0.05f || heading< -0.5f))
             opposing=(std::max)(opposing,(std::min)(1.0f,(200.0f+behind)/120.0f));
         if(!infantry || behind< -25.0f || behind>150.0f || (forward<=0.05f && heading<0.5f))continue;
@@ -3587,7 +3602,20 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
     const Real step=0.7f*(std::min)(3u,frame-traffic->trafficFrame);
     traffic->trafficFrame=frame;
     traffic->trafficOffset+=(std::max)(-step,(std::min)(step,desired-traffic->trafficOffset));
-    if(fabs(traffic->trafficOffset)<0.01f)return;
+    auto logTraffic=[&](const char *result)
+    {
+        if(!sample || (nearID==INVALID_ID && fabs(traffic->trafficOffset)<0.01f))return;
+        AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-traffic-detail.tsv");
+        if(FILE *log=fopen(file.str(),"a"))
+        {
+            if(ftell(log)==0)fprintf(log,"frame\tid\tinfantry\tvehicle\tdistance\tlongitudinal\tlateral\tvehicle_speed\tunit_speed\tclosing_per_frame\tttc_seconds\theading\tweight\tdesired\toffset\tactual\thold_before\thold_until\tresult\n");
+            fprintf(log,"%u\t%u\t%d\t%u\t%.2f\t%.2f\t%.2f\t%.3f\t%.3f\t%.3f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%u\t%u\t%s\n",
+                frame,(UnsignedInt)unit->getID(),infantry?1:0,(UnsignedInt)nearID,(double)Sqrt(nearest),(double)nearLong,(double)nearSide,(double)nearSpeed,(double)unitSpeed,(double)closing,
+                closing>0.01f?(double)(Sqrt(nearest)/closing/LOGICFRAMES_PER_SECOND):-1.0,(double)nearHeading,(double)weight,(double)desired,(double)traffic->trafficOffset,(double)actual,oldUntil,traffic->trafficUntil,result);
+            fclose(log);
+        }
+    };
+    if(fabs(traffic->trafficOffset)<0.01f){logTraffic("no_offset");return;}
     // Bias the forward target gently; never issue a new move or stop order.
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
@@ -3598,17 +3626,17 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
         {
             const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
             const Real ahead=(std::min)(len,along+45.0f);
-            if(ahead<=along+5.0f)continue;
+            if(ahead<=along+5.0f){logTraffic("segment_end");continue;}
             candidate.x=start->x+fx*ahead+nx*shift*sign;
             candidate.y=start->y+fy*ahead+ny*shift*sign;
         }
 
-        if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y))continue;
+        if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y)){logTraffic("water");continue;}
         candidate.z=TheTerrainLogic->getGroundHeight(candidate.x,candidate.y);
         auto *path=TheAI->pathfinder();
-        if(!unit->getAI()->isValidLocomotorPosition(&candidate) ||
-           !path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1))continue;
-        goal=candidate;
+        if(!unit->getAI()->isValidLocomotorPosition(&candidate)){logTraffic("invalid_position");continue;}
+        if(!path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1)){logTraffic("blocked_path");continue;}
+        goal=candidate;logTraffic("accepted");
         if(infantry && (TheGameLogic->getFrame()+static_cast<UnsignedInt>(unit->getID()))%30==0)
         {
             AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-yield.tsv");
