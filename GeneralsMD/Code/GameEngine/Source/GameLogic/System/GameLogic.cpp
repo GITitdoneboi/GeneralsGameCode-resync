@@ -3563,7 +3563,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     if(len<10.0f)return;
     const Real fx=dx/len,fy=dy/len;
     Real best=0; Real clearance=0;
-    Real opposing=0; bool nearby=false;
+    Real opposing=0; bool nearby=false; bool hullConflict=false; ObjectID clearanceVehicle=INVALID_ID;
     const bool sample=(frame+(UnsignedInt)unit->getID())%15==0;
     Real nearest=300.0f*300.0f, nearLong=0,nearSide=0,nearSpeed=0,closing=0,nearHeading=0;
     ObjectID nearID=INVALID_ID;
@@ -3605,6 +3605,13 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             const Real hullGap=-behind-radii;
             if(fabs(side)<radii+12.0f && hullGap<gap)
             {leader=v->getID();gap=hullGap;leaderSpeed=(std::max)(0.0f,forward);}
+        }
+        // Check clearance relative to the road centre, not the displaced infantry.
+        if(infantry && traffic->trafficOffset!=0)
+        {
+            const Real margin=unit->getGeometryInfo().getBoundingCircleRadius()+v->getGeometryInfo().getBoundingCircleRadius()+20.0f;
+            if(fabs(side+actual)<margin+30.0f && fabs(behind)<margin)
+            {hullConflict=true;clearanceVehicle=v->getID();}
         }
         if(fabs(side)>85.0f)continue;
         if(behind<0 && behind>=-250.0f && (forward< -0.05f || heading< -0.5f))
@@ -3778,14 +3785,16 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }
     }
     const Real weight=(std::max)(best,opposing);
-    if(infantry?(best>0 || (nearby && traffic->trafficOffset!=0)):weight>0)
+    if(infantry && hullConflict)traffic->passTarget=clearanceVehicle;
+    if(infantry && !hullConflict && best<=0 && frame>=traffic->trafficUntil)traffic->passTarget=INVALID_ID;
+    if(infantry?(best>0 || hullConflict || (nearby && traffic->trafficOffset!=0)):weight>0)
         traffic->trafficUntil=frame+(infantry?5:3)*LOGICFRAMES_PER_SECOND;
     // Infantry yield predictively only for a detected vehicle conflict.
     // Existing signed offset persists the selected side across simulation frames.
     Real desired=infantry?(best>0.0f?(std::max)(45.0f,clearance+20.0f):0.0f):30.0f*weight;
     if(frame<traffic->trafficUntil)desired=(std::max)(desired,fabs(traffic->trafficOffset));
     if(traffic->trafficOffset<0)desired=-desired;
-    const Real step=(infantry?2.5f:0.7f)*(std::min)(3u,frame-traffic->trafficFrame);
+    const Real step=(infantry?(desired==0.0f?0.5f:2.5f):0.7f)*(std::min)(3u,frame-traffic->trafficFrame);
     traffic->trafficFrame=frame;
     traffic->trafficOffset+=(std::max)(-step,(std::min)(step,desired-traffic->trafficOffset));
     auto logTraffic=[&](const char *result)
@@ -3808,7 +3817,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     if(infantry && traffic->retryAfter)
     {
         const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
-        if(!escape && frame<traffic->trafficUntil && traffic->passSide==index && along-traffic->passOffset<20.0f)
+        if(!escape && !hullConflict && frame<traffic->trafficUntil && traffic->passSide==index && along-traffic->passOffset<20.0f)
         {logTraffic("direct_retry");return;}
         traffic->retryAfter=0;
     }
@@ -3846,7 +3855,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         auto *path=TheAI->pathfinder();
         if(!unit->getAI()->isValidLocomotorPosition(&candidate)){logTraffic("invalid_position");continue;}
         if(!path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1)){logTraffic("blocked_path");continue;}
-        goal=candidate; if(!infantry || sign!=preferredSign)traffic->trafficOffset=shift*sign; logTraffic(escape?"deadlock_escape":(side?"accepted_alternate":"accepted"));
+        goal=candidate; if(!infantry || sign!=preferredSign)traffic->trafficOffset=shift*sign; logTraffic(escape?"deadlock_escape":(hullConflict?"clearance_hold":(side?"accepted_alternate":"accepted")));
         if(infantry && (TheGameLogic->getFrame()+static_cast<UnsignedInt>(unit->getID()))%30==0)
         {
             AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-yield.tsv");
