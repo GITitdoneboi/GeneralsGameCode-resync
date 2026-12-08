@@ -3557,31 +3557,6 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     const Coord3D *end=ai->friend_getGoalPathPosition(index);
     const Coord3D *start=ai->friend_getGoalPathPosition(index-1);
     if(!end)return;
-    // Observation only: sample endpoint proximity and active path direction.
-    // No simulation state, speed, goal or path modifications.
-    if(!infantry && std::getenv("GENERALS_SALVAGE_OBSERVE_AI") &&
-       (frame+(UnsignedInt)unit->getID())%15==0 &&
-       traffic->route>=0 && (size_t)traffic->route<salvageRoadRoutes.size())
-    {
-        const auto &route=salvageRoadRoutes[traffic->route];
-        if(route.size()>=2)
-        {
-            for(Int side=0;side<2;++side)
-            {
-                const Coord3D &tip=side?route.back():route.front();
-                const Coord3D &inner=side?route[route.size()-2]:route[1];
-                const Real x=tip.x-pos.x,y=tip.y-pos.y;
-                const Real distance=Sqrt(x*x+y*y);
-                if(distance>180.0f)continue;
-                const Real ax=tip.x-inner.x,ay=tip.y-inner.y;
-                const Real heading=start?(end->x-start->x)*ax+(end->y-start->y)*ay:0;
-                const char *phase=distance<=25.0f?"road_endpoint_reach":
-                    heading>0?"road_endpoint_approach":
-                    heading<0?"road_endpoint_leave":"road_endpoint_near";
-                salvageTravelTrace(unit,phase,tip,traffic->route);
-            }
-        }
-    }
     if(!start)start=&pos;
     const Real dx=end->x-start->x,dy=end->y-start->y;
     const Real len=Sqrt(dx*dx+dy*dy);
@@ -3601,78 +3576,6 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     ObjectID leader=INVALID_ID;
     Real gap=250.0f, leaderSpeed=0;
     const Real originalSpeed=speed;
-    // Cap speed only on the terminal approach segment of an authored patrol.
-    // Apply after all traffic steering, including early returns from overtaking.
-    Real endpointCap=0;
-    bool endpointBraking=false;
-    bool endpointPriorityZone=false;
-    if(light && traffic->route>=0 && (size_t)traffic->route<salvageRoadRoutes.size())
-    {
-        const auto &route=salvageRoadRoutes[traffic->route];
-        if(route.size()>=2)
-        {
-            for(Int side=0;side<2;++side)
-            {
-                const Coord3D &tip=side?route.back():route.front();
-                const Coord3D &inner=side?route[route.size()-2]:route[1];
-                const Real ax=tip.x-inner.x,ay=tip.y-inner.y;
-                const Real ex=end->x-tip.x,ey=end->y-tip.y;
-                const Real px=pos.x-tip.x,py=pos.y-tip.y;
-                const Real distance=Sqrt(px*px+py*py);
-                if(distance<=160.0f)endpointPriorityZone=true;
-                if(distance<=100.0f)
-                {
-                    const Real turnCap=maxSpeed*0.55f;
-                    endpointCap=endpointBraking?(std::min)(endpointCap,turnCap):turnCap;
-                    endpointBraking=true;
-                }
-                if(ex*ex+ey*ey>25.0f*25.0f || fx*ax+fy*ay<=0 || distance>160.0f)continue;
-                const Real factor=(std::min)(1.0f,0.4f+0.6f*distance/120.0f);
-                const Real cap=maxSpeed*factor;
-                endpointCap=endpointBraking?(std::min)(endpointCap,cap):cap;
-                endpointBraking=true;
-                // Derive the reservation from synchronized positions each frame.
-                // Occupants have priority; outside the zone, nearest approach wins.
-                // Object ID breaks equal-distance ties without peer-local state.
-                const Real zone=80.0f;
-                bool yieldTurn=false;
-                for(const auto &other:salvageRoadAgents)
-                {
-                    if(other.id==unit->getID() || other.route!=traffic->route)continue;
-                    Object *v=TheGameLogic->findObjectByID(other.id);
-                    if(!v || !v->isKindOf(KINDOF_VEHICLE) || v->isDestroyed() ||
-                       v->isEffectivelyDead() || v->isContained() || v->getLayer()!=LAYER_GROUND)continue;
-                    const Real ox=v->getPosition()->x-tip.x,oy=v->getPosition()->y-tip.y;
-                    const Real od=Sqrt(ox*ox+oy*oy);
-                    if(od>160.0f)continue;
-                    const bool occupied=od<=zone+v->getGeometryInfo().getBoundingCircleRadius() && (od<distance || (od==distance && other.id<unit->getID()));
-                    const bool approaching=v->getAI() && !v->isDisabled() &&
-                        v->getAI()->getCurrentStateID()==AI_FOLLOW_PATH &&
-                        Cos(v->getOrientation())*ax+Sin(v->getOrientation())*ay>0;
-                    const bool nearer=od<distance || (od==distance && other.id<unit->getID());
-                    if(distance>zone && (occupied || (approaching && nearer)))
-                    {yieldTurn=true;break;}
-                }
-                if(yieldTurn)
-                {
-                    const Real holdCap=maxSpeed*(std::max)(0.0f,(distance-zone-25.0f)/55.0f);
-                    endpointCap=(std::min)(endpointCap,holdCap);
-                    traffic->trafficWait=frame;
-                    if(sample && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
-                        salvageTravelTrace(unit,"road_endpoint_hold",tip,traffic->route);
-                }
-                if(sample && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
-                    salvageTravelTrace(unit,"road_endpoint_brake",tip,traffic->route);
-            }
-        }
-    }
-    struct EndpointSpeedLimit
-    {
-        Real &value; Real cap; bool active;
-        ~EndpointSpeedLimit(){if(active)value=(std::min)(value,cap);}
-    } endpointSpeedLimit{speed,endpointCap,endpointBraking};
-    ObjectID queueLeader=INVALID_ID;
-    Real queueGap=250.0f,queueSpeed=0;
     for(const auto &agent:salvageRoadAgents)
     {
         Object *v=TheGameLogic->findObjectByID(agent.id);
@@ -3693,13 +3596,6 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             nearSpeed=Sqrt(vel->x*vel->x+vel->y*vel->y);
             const Real distance=Sqrt(nearest);
             closing=distance>0.01f?-(x*(vel->x-(uv?uv->x:0))+y*(vel->y-(uv?uv->y:0)))/distance:0;
-        }
-        if(light && behind<0 && behind>=-250.0f && heading>0.5f)
-        {
-            const Real radii=unit->getGeometryInfo().getBoundingCircleRadius()+v->getGeometryInfo().getBoundingCircleRadius();
-            const Real hullGap=-behind-radii;
-            if(fabs(side)<radii+12.0f && hullGap<queueGap)
-            {queueLeader=v->getID();queueGap=hullGap;queueSpeed=(std::max)(0.0f,forward);}
         }
         if(light && behind<0 && behind>=-250.0f && heading>0.5f &&
            v->getAI()->getCurLocomotor() &&
@@ -3796,45 +3692,6 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     };
     if(light)
     {
-        // Reserve manoeuvring space for the front of a stopped queue.
-        if(!traffic->passPhase && queueLeader!=INVALID_ID && queueGap<70.0f && queueSpeed<0.15f)
-        {
-            speed=(std::min)(speed,(std::max)(0.0f,(queueGap-45.0f)/25.0f));
-            traffic->trafficWait=frame;
-            passLog("queue_hold");
-            return;
-        }
-        if(!endpointPriorityZone && !traffic->passPhase && queueLeader==INVALID_ID &&
-           traffic->lastProgress && frame-traffic->lastProgress>=5*LOGICFRAMES_PER_SECOND &&
-           frame>=traffic->retryAfter)
-        {
-            bool reserved=false;
-            for(const auto &other:salvageRoadAgents)
-            {
-                if(other.id==unit->getID() || !other.passPhase)continue;
-                Object *o=TheGameLogic->findObjectByID(other.id);
-                if(o && !o->isDestroyed() && !o->isEffectivelyDead() &&
-                   salvageRoadDistance(pos,*o->getPosition())<180*180){reserved=true;break;}
-            }
-            if(!reserved)
-            {
-                const Real offset=unit->getGeometryInfo().getBoundingCircleRadius()+35.0f;
-                for(Int side=1;side>=-1;side-=2)
-                {
-                    Coord3D candidate=goal;
-                    if(clearCorridor(offset*side,45,INVALID_ID) && routePoint(45,offset*side,candidate))
-                    {
-                        goal=candidate;
-                        traffic->passPhase=2;traffic->passTarget=INVALID_ID;
-                        traffic->passOffset=offset*side;traffic->passSide=side;
-                        traffic->passStart=frame;
-                        speed=(std::min)(maxSpeed,0.8f);
-                        passLog("deadlock_bypass");return;
-                    }
-                }
-            }
-            traffic->retryAfter=frame+2*LOGICFRAMES_PER_SECOND;
-        }
         if(traffic->passPhase)
         {
             Object *target=TheGameLogic->findObjectByID(traffic->passTarget);
@@ -3847,9 +3704,6 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
                 if(traffic->passPhase==1 && fabs(actual-traffic->passOffset)<8)traffic->passPhase=2;
                 if(traffic->passPhase==2 && front< -radii-30)traffic->passPhase=3;
             }
-            // Finish an existing pass by merging when safe; never start another near a turn.
-            if(endpointPriorityZone && traffic->passPhase!=3 && clearCorridor(0,45,INVALID_ID))
-            {traffic->passPhase=3;passLog("endpoint_merge");}
             const Real offset=traffic->passPhase==3?0:traffic->passOffset;
             if(frame-traffic->passStart>12*LOGICFRAMES_PER_SECOND && traffic->passPhase!=3 &&
                clearCorridor(0,45,INVALID_ID)){traffic->passPhase=3;passLog("timeout_merge");}
@@ -3878,7 +3732,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             traffic->trafficWait=frame;
             return;
         }
-        if(!endpointPriorityZone && leader!=INVALID_ID && frame>=traffic->retryAfter && gap<100 && opposing==0)
+        if(leader!=INVALID_ID && frame>=traffic->retryAfter && gap<100 && opposing==0)
         {
             Object *target=TheGameLogic->findObjectByID(leader);
             const Real offset=unit->getGeometryInfo().getBoundingCircleRadius()+target->getGeometryInfo().getBoundingCircleRadius()+15;
@@ -3906,13 +3760,6 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }else traffic->clearSince=0;
         if(leader!=INVALID_ID)traffic->trafficWait=frame;
     }
-    // Maintain separation for all vehicle classes, not only faster followers.
-    if(queueLeader!=INVALID_ID)
-    {
-        const Real targetGap=45.0f+unitSpeed*20.0f;
-        speed=(std::min)(speed,(std::max)(0.0f,queueSpeed+(queueGap-targetGap)/25.0f));
-        if(queueGap<targetGap && queueSpeed<0.15f)traffic->trafficWait=frame;
-    }
     // Follow the tank rather than force a pass into occupied space.
     if(leader!=INVALID_ID)
     {
@@ -3930,34 +3777,15 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             }
         }
     }
-    // Preserve the authored turning arc instead of adding segment-relative
-    // avoidance offsets while the vehicle is inside the turnaround zone.
-    if(!infantry && endpointPriorityZone)
-    {
-        traffic->trafficOffset=0;
-        traffic->trafficUntil=0;
-        traffic->trafficFrame=frame;
-        return;
-    }
-    // Never suppress predictive avoidance during obstacle recovery.
-    // The forward-only candidate search below handles blocked shoulders locally.
-    const bool infantryShoulderStalled=infantry && traffic->lastProgress &&
-        frame-traffic->lastProgress>=2*LOGICFRAMES_PER_SECOND;
-    if(infantryShoulderStalled && frame>=traffic->retryAfter)
-    {
-        traffic->retryAfter=frame+2*LOGICFRAMES_PER_SECOND;
-        if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
-            salvageTravelTrace(unit,"infantry_shoulder_stall",goal,traffic->route);
-    }
     const Real weight=(std::max)(best,opposing);
     if(weight>0 || (infantry && nearby && traffic->trafficOffset!=0))
-        traffic->trafficUntil=frame+5*LOGICFRAMES_PER_SECOND;
+        traffic->trafficUntil=frame+(infantry?5:3)*LOGICFRAMES_PER_SECOND;
     // Infantry keep a proactive shoulder even when no vehicle is nearby.
     // Existing signed offset persists the selected side across simulation frames.
     Real desired=infantry?(std::max)(45.0f,clearance+20.0f):30.0f*weight;
     if(frame<traffic->trafficUntil)desired=(std::max)(desired,fabs(traffic->trafficOffset));
     if(traffic->trafficOffset<0)desired=-desired;
-    const Real step=(infantry?2.5f:0.35f)*(std::min)(3u,frame-traffic->trafficFrame);
+    const Real step=(infantry?2.5f:0.7f)*(std::min)(3u,frame-traffic->trafficFrame);
     traffic->trafficFrame=frame;
     traffic->trafficOffset+=(std::max)(-step,(std::min)(step,desired-traffic->trafficOffset));
     auto logTraffic=[&](const char *result)
@@ -3977,45 +3805,20 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     // Bias the forward target gently; never issue a new move or stop order.
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
-    // Try progressively narrower offsets on the same shoulder, including the centre.
-    for(Int side=0;side<(infantry?5:1);++side)
+    // Try the preferred shoulder, then the opposite shoulder, then narrower offsets.
+    for(Int side=0;side<(infantry?6:1);++side)
     {
-        const Real sign=traffic->trafficOffset<0?-1.0f:1.0f;
+        const Real sign=(traffic->trafficOffset<0?-1.0f:1.0f)*((side%2)?-1.0f:1.0f);
         Coord3D candidate=goal;
-        Real shoulderShift=shift*(infantry?(1.0f-0.25f*side):1.0f);
+        const Real shoulderShift=shift*(infantry?(1.0f-0.25f*(side/2)):1.0f);
         {
             const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
-            const Real ahead=(std::min)(len,along+(infantry?45.0f:100.0f));
-            if(infantry)
-            {
-                if(ahead<=along+2.0f){logTraffic("infantry_segment_end");return;}
-                shoulderShift*=(std::max)(0.0f,(std::min)(1.0f,(len-ahead)/45.0f));
-            }
-            // Look through consecutive road segments, but never shortcut a
-            // sharp bend or reversal. Fall back to the current segment.
-            if(infantry || !routePoint(100.0f,shoulderShift*sign,candidate))
-            {
-                if(ahead<=along+2.0f && !infantry){logTraffic("segment_end");continue;}
-                candidate.x=start->x+fx*ahead+nx*shoulderShift*sign;
-                candidate.y=start->y+fy*ahead+ny*shoulderShift*sign;
-            }
+            const Real ahead=(std::min)(len,along+(infantry?12.0f:45.0f));
+            if(ahead<=along+2.0f && !infantry){logTraffic("segment_end");continue;}
+            candidate.x=start->x+fx*ahead+nx*shoulderShift*sign;
+            candidate.y=start->y+fy*ahead+ny*shoulderShift*sign;
         }
 
-        if(infantry && std::getenv("GENERALS_SALVAGE_OBSERVE_AI") && sample)
-        {
-            AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-infantry-steering.tsv");
-            if(FILE *log=fopen(file.str(),"a"))
-            {
-                if(fseek(log,0,SEEK_END)==0 && ftell(log)==0)
-                    fprintf(log,"frame\tid\troute\tindex\tx\ty\theading\tgoal_x\tgoal_y\tcandidate_x\tcandidate_y\tforward\toffset\tside\n");
-                fprintf(log,"%u\t%u\t%d\t%d\t%.3f\t%.3f\t%.5f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\n",
-                    frame,(UnsignedInt)unit->getID(),traffic->route,index,pos.x,pos.y,unit->getOrientation(),
-                    goal.x,goal.y,candidate.x,candidate.y,(candidate.x-pos.x)*fx+(candidate.y-pos.y)*fy,traffic->trafficOffset,side);
-                fclose(log);
-            }
-        }
-        if(infantry && (candidate.x-pos.x)*fx+(candidate.y-pos.y)*fy<=2.0f)
-        {logTraffic("infantry_nonforward_rejected");continue;}
         if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y)){logTraffic("water");continue;}
         candidate.z=TheTerrainLogic->getGroundHeight(candidate.x,candidate.y);
         auto *path=TheAI->pathfinder();
@@ -4048,36 +3851,8 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 				salvageTravelTrace(scout,"road_route_invalid",*scout->getPosition(),agent.route);
 			return true;
 		}
-        const auto &turnRoute=salvageRoadRoutes[agent.route];
-        const UnsignedInt turnFrame=TheGameLogic->getFrame();
-        const Coord3D turnPos=*scout->getPosition();
-        const bool nearTurn=scout->isKindOf(KINDOF_VEHICLE) &&
-            (salvageRoadDistance(turnPos,turnRoute.front())<=160.0f*160.0f ||
-             salvageRoadDistance(turnPos,turnRoute.back())<=160.0f*160.0f);
-        // Diagnostic-only samples: no simulation state changes.
-        if((nearTurn || scout->isKindOf(KINDOF_INFANTRY)) && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
-        {
-            AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-turn-heading.tsv");
-            if(FILE *log=fopen(file.str(),"a"))
-            {
-                if(fseek(log,0,SEEK_END)==0 && ftell(log)==0)
-                    fprintf(log,"frame\tid\troute\tx\ty\theading_rad\tstate\tpath_index\tgoal_x\tgoal_y\tstall_frames\twait_age\tpass_phase\n");
-                const Int index=ai->friend_getCurrentGoalPathIndex();
-                const Coord3D *target=ai->friend_getGoalPathPosition(index);
-                fprintf(log,"%u\t%u\t%d\t%.3f\t%.3f\t%.5f\t%d\t%d\t%.3f\t%.3f\t%u\t%u\t%d\n",
-                    turnFrame,(UnsignedInt)scout->getID(),agent.route,turnPos.x,turnPos.y,scout->getOrientation(),
-                    (Int)ai->getCurrentStateID(),index,target?target->x:turnPos.x,target?target->y:turnPos.y,
-                    turnFrame-agent.lastProgress,agent.trafficWait?turnFrame-agent.trafficWait:0,agent.passPhase);
-                fclose(log);
-            }
-        }
-        // A recent intentional yield is not a failed movement order.
-        if(nearTurn && agent.trafficWait && turnFrame-agent.trafficWait<=LOGICFRAMES_PER_SECOND)
-        {
-            if(turnFrame-agent.lastProgress<12*LOGICFRAMES_PER_SECOND)return true;
-        }
         // Recover on the assigned corridor rather than crowding another patrol.
-        if(!nearTurn && salvageRecoveryAttempts(scout)>=3 && !salvageRecoveryActive(scout) && ai->isIdle())
+        if(salvageRecoveryAttempts(scout)>=3 && !salvageRecoveryActive(scout) && ai->isIdle())
         {
             agent.direction=-agent.direction;
             agent.ordered=false;
@@ -4090,9 +3865,7 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 		{agent.lastProgress=frame;agent.lastPos=pos;}
 		const bool following=ai->getCurrentStateID()==AI_FOLLOW_PATH;
 		if(!following){agent.passPhase=0;agent.passTarget=INVALID_ID;agent.clearSince=0;}
-        if(following && agent.trafficWait && frame-agent.trafficWait<=LOGICFRAMES_PER_SECOND &&
-            (!nearTurn || frame-agent.lastProgress<12*LOGICFRAMES_PER_SECOND))
-        {if(!nearTurn)agent.lastProgress=frame;return true;}
+        if(following && agent.trafficWait && frame-agent.trafficWait<=LOGICFRAMES_PER_SECOND){agent.lastProgress=frame;return true;}
         const bool stalled=following && agent.ordered && frame-agent.lastProgress>=6*LOGICFRAMES_PER_SECOND;
 		// The engine follows the entire queued path with native lookahead,
 		// acceleration and turns. Do not reset locomotors at each road node.
@@ -4115,33 +3888,17 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
                     salvageRoadDistance(pos,*u->getPosition())<65.0f*65.0f){crowded=true;break;}
             }
             if(crowded && frame-agent.lastProgress<12*LOGICFRAMES_PER_SECOND)return true;
-            if(nearTurn)
-            {
-                // Retry toward the interior, not into the occupied turnaround.
-                if(frame-agent.lastProgress<8*LOGICFRAMES_PER_SECOND)return true;
-                agent.direction=salvageRoadDistance(pos,points.front())<=salvageRoadDistance(pos,points.back())?1:-1;
-                salvageClearRecovery(scout);
-                if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
-                    salvageTravelTrace(scout,"road_endpoint_recover",points[closest],agent.route);
-            }
-            else if(frame-agent.lastProgress>=12*LOGICFRAMES_PER_SECOND)agent.direction=-agent.direction;
+            if(frame-agent.lastProgress>=12*LOGICFRAMES_PER_SECOND)agent.direction=-agent.direction;
         }
-        const bool directExit=stalled && nearTurn;
 		Int cursor=closest,dir=agent.direction;
 		std::vector<Coord3D> order;
 		// Reinforcements join the road before moving along the patrol.
 		if(distance>100.0f*100.0f)order.push_back(points[closest]);
 		// Program both directions so there is no one-second stop at the end.
 		// Ground passability does not mean a shortcut follows the painted road.
-		for(Int i=0;i<(Int)points.size()-1;++i)
+		for(Int i=0;i<2*((Int)points.size()-1);++i)
 		{
-            if(cursor+dir<0 || cursor+dir>=(Int)points.size())
-            {
-                // A failed turnaround gets a one-way interior escape, not another arc.
-                if(!order.empty())break;
-                // Native locomotor reverses at the authored endpoint.
-                dir=-dir;
-            }
+			if(cursor+dir<0 || cursor+dir>=(Int)points.size())dir=-dir;
 			cursor+=dir;const Coord3D &p=points[cursor];
 			order.push_back(p);
 		}
@@ -4149,14 +3906,6 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 		{
 			if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
 				salvageTravelTrace(scout,"road_follow_path",order.back(),agent.route);
-            if(directExit)
-            {
-                agent.passPhase=0;agent.passTarget=INVALID_ID;agent.clearSince=0;
-                agent.trafficOffset=0;agent.trafficUntil=0;agent.trafficWait=0;
-                agent.retryAfter=frame+120*LOGICFRAMES_PER_SECOND;
-                if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
-                    salvageTravelTrace(scout,"road_endpoint_direct_exit",order.front(),agent.route);
-            }
 			ai->aiFollowPath(&order,nullptr,CMD_FROM_SCRIPT);
 			agent.direction=dir;agent.ordered=true;agent.lastProgress=frame;agent.lastPos=pos;
 		}
