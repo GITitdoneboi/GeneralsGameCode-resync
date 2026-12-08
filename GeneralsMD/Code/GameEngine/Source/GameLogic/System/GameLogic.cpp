@@ -3804,10 +3804,11 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     if(fabs(traffic->trafficOffset)<0.01f){logTraffic("no_offset");return;}
     // Keep moving on the native path during a brief failed-shoulder retry interval.
     // Infantry reuse serialized vehicle-only pass fields for the blocked segment and position.
+    const bool escape=infantry && best>0 && nearby && traffic->lastProgress && frame-traffic->lastProgress>=LOGICFRAMES_PER_SECOND;
     if(infantry && traffic->retryAfter)
     {
         const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
-        if(frame<traffic->trafficUntil && traffic->passSide==index && along-traffic->passOffset<20.0f)
+        if(!escape && frame<traffic->trafficUntil && traffic->passSide==index && along-traffic->passOffset<20.0f)
         {logTraffic("direct_retry");return;}
         traffic->retryAfter=0;
     }
@@ -3815,17 +3816,19 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
     // Prefer the committed shoulder; try the other side only before lateral displacement.
-    for(Int side=0;side<(infantry?4:1);++side)
+    for(Int side=0;side<(infantry?(escape?8:4):1);++side)
     {
         const Real preferredSign=traffic->trafficOffset<0?-1.0f:1.0f;
-        const Real sign=preferredSign;
+        const Real sign=preferredSign*((escape && side>=4)?-1.0f:1.0f);
 
         Coord3D candidate=goal;
         const Real shoulderShift=shift*(infantry?(1.0f-0.25f*(side%4)):1.0f);
         if(infantry)
         {
-            const Real lateral=actual+(std::max)(-8.0f,(std::min)(8.0f,shoulderShift*sign-actual));
-            if(!routePoint(35.0f,lateral,candidate))continue;
+            const Real limit=escape?25.0f:8.0f;
+            const Real lateral=actual+(std::max)(-limit,(std::min)(limit,shoulderShift*sign-actual));
+            if(escape){candidate=pos;candidate.x+=fx*5.0f+nx*(lateral-actual);candidate.y+=fy*5.0f+ny*(lateral-actual);if(fabs(lateral-actual)<4.0f)continue;}
+            else if(!routePoint(35.0f,lateral,candidate))continue;
         }
         else
         {
@@ -3843,7 +3846,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         auto *path=TheAI->pathfinder();
         if(!unit->getAI()->isValidLocomotorPosition(&candidate)){logTraffic("invalid_position");continue;}
         if(!path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1)){logTraffic("blocked_path");continue;}
-        goal=candidate; if(!infantry || sign!=preferredSign)traffic->trafficOffset=shift*sign; logTraffic(side?"accepted_alternate":"accepted");
+        goal=candidate; if(!infantry || sign!=preferredSign)traffic->trafficOffset=shift*sign; logTraffic(escape?"deadlock_escape":(side?"accepted_alternate":"accepted"));
         if(infantry && (TheGameLogic->getFrame()+static_cast<UnsignedInt>(unit->getID()))%30==0)
         {
             AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-yield.tsv");
