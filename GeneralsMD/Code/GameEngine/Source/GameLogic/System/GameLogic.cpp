@@ -3276,10 +3276,15 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 		trace=fopen(filename.str(),"w");
 		if(trace)fprintf(trace,"route\tpoint\tx\ty\troad_type\n");
 	}
-	auto addRoute = [&](const std::vector<Coord3D> &points, bool bridgeRoute) {
-		const Int route = (Int)salvageRoadRoutes.size();
+	std::vector<bool> bridgeRoutes;
+    auto addRoute = [&](const std::vector<Coord3D> &points, bool bridgeRoute) {
         salvageRoadRoutes.push_back(points);
-		const Int membersPerRoute = bridgeRoute ? 1 : salvageRoadPatrolCapacity(points);
+        bridgeRoutes.push_back(bridgeRoute);
+    };
+    auto spawnRoute = [&](Int route, Int membersPerRoute) {
+        const auto &points=salvageRoadRoutes[route];
+        const bool bridgeRoute=bridgeRoutes[route];
+
         std::vector<Real> cumulative(points.size(),0);
         for(size_t i=1;i<points.size();++i)
             cumulative[i]=cumulative[i-1]+Sqrt(salvageRoadDistance(points[i-1],points[i]));
@@ -3438,8 +3443,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 		addRoute(points, true);
 	}
 	// TheSuperHackers @bugfix Nate 07/12/2026 Use map-authored roads instead of guessed field waypoints.
-	const auto *battlefield = findSalvageBattlefield(TheGlobalData->m_mapName);
-	const auto routeLimit = battlefield ? battlefield->patrolRouteLimit : 16;
+	const Int routeLimit = 24; // Common route ceiling across battlefields.
 	// Reserve the first half of China 5's route budget for dirt corridors when available.
 	bool dirtOnly = chinaFive;
 	while(chosen.size()<static_cast<size_t>(routeLimit))
@@ -3473,7 +3477,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 		{
 			const Int index=queue[q];
 			const Real d=salvageRoadDistance(nodes[index].pos,nodes[seed].pos);
-			if(depth[index]>=(dirtOnly ? 3 : 5) && d>farthest && d>=(dirtOnly ? 160.0f*160.0f : 300.0f*300.0f)){end=index;farthest=d;}
+			if(depth[index]>0 && d>farthest && d>=(dirtOnly ? 160.0f*160.0f : 300.0f*300.0f)){end=index;farthest=d;}
 			// Search the entire connected passable road component; visited depth prevents cycles.
 			for(Int j:nodes[index].edges)if(depth[j]<0 && !used[j] && (!dirtOnly || isDirtRoad(nodes[j].type)))
 			{depth[j]=depth[index]+1;parent[j]=index;queue.push_back(j);}
@@ -3501,7 +3505,22 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
         addRoute(points, false);
         chosen.push_back(seed);
 	}
-	if(trace)fclose(trace);
+	// Allocate a common opening budget, proportional to safe route capacity.
+    // Never exceed the physical spacing limit merely to meet the target.
+    const Int openingBudget=90;
+    std::vector<Int> allocation(salvageRoadRoutes.size(),1), capacity;
+    for(size_t i=0;i<salvageRoadRoutes.size();++i)
+        capacity.push_back(bridgeRoutes[i]?1:salvageRoadPatrolCapacity(salvageRoadRoutes[i]));
+    for(Int total=(Int)allocation.size();total<openingBudget;++total)
+    {
+        Int best=-1;
+        for(Int i=0;i<(Int)allocation.size();++i)
+            if(allocation[i]<capacity[i] && (best<0 || capacity[i]*(allocation[best]+1)>capacity[best]*(allocation[i]+1)))best=i;
+        if(best<0)break;
+        ++allocation[best];
+    }
+    for(Int i=0;i<(Int)allocation.size();++i)spawnRoute(i,allocation[i]);
+    if(trace)fclose(trace);
 }
 
 static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
@@ -10145,11 +10164,12 @@ static void operationSalvageBaseResponseTick()
     if(!operationSalvageOpeningEnabled() || TheGameLogic->getFrame()%(2*LOGICFRAMES_PER_SECOND))return;
     const UnsignedInt now=TheGameLogic->getFrame();
     const Real radius2=1500.0f*1500.0f;
+    const Real patrolRadius2=2000.0f*2000.0f;
     std::vector<Object *> alerts;
     for(Object *base=TheGameLogic->getFirstObject();base;base=base->getNextObject())
     {
         const Player *owner=base->getControllingPlayer();
-        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !base->isKindOf(KINDOF_STRUCTURE) ||
+        if(!owner || owner->getPlayerType()!=PLAYER_COMPUTER || !(base->isKindOf(KINDOF_STRUCTURE) || salvageRoadAgentAssigned(base->getID())) ||
            base->isDestroyed() || base->isEffectivelyDead())continue;
         const BodyModuleInterface *body=base->getBodyModule();
         if(!body)continue;
@@ -10180,10 +10200,12 @@ static void operationSalvageBaseResponseTick()
            (ai->isAttacking() && ai->getCurrentVictim()) ||
            (!ai->isIdle() && ai->getCurrentStateID()!=AI_FOLLOW_PATH))continue;
         Object *best=nullptr;
-        Real nearest=radius2;
+        const bool patrol=salvageRoadAgentAssigned(unit->getID());
+        Real nearest=patrol?patrolRadius2:radius2;
         for(Object *base:alerts)
         {
-            if(owner!=base->getControllingPlayer())continue;
+            if(owner!=base->getControllingPlayer() || unit==base ||
+                (!patrol && !base->isKindOf(KINDOF_STRUCTURE)))continue;
             const Real d=salvageRoadDistance(*unit->getPosition(),*base->getPosition());
             if(d<nearest || (d==nearest && (!best || base->getID()<best->getID())))
             {best=base;nearest=d;}
@@ -10203,7 +10225,8 @@ static void operationSalvageBaseResponseTick()
         Coord3D pos=*r.base->getPosition();
         const Real dx=r.unit->getPosition()->x-pos.x,dy=r.unit->getPosition()->y-pos.y;
         const Real len=(Real)Sqrt(dx*dx+dy*dy);
-        const Real offset=r.base->getGeometryInfo().getBoundingCircleRadius()+35.0f;
+        const Real offset=r.base->getGeometryInfo().getBoundingCircleRadius()+
+            55.0f+20.0f*((UnsignedInt)r.unit->getID()%4);
         if(len>offset){pos.x+=dx*offset/len;pos.y+=dy*offset/len;}
         pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
         if(len<offset || !TheAI->pathfinder()->clientSafeQuickDoesPathExist(ai->getLocomotorSet(),r.unit->getPosition(),&pos))continue;
