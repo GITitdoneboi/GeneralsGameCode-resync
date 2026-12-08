@@ -3270,7 +3270,6 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 	std::vector<Int> chosen;
 	std::vector<bool> triedDirt(nodes.size(), false);
 	FILE *trace=nullptr;
-	if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
 	{
 		AsciiString filename=TheGlobalData->getPath_UserData();filename.concat("salvage-road-routes.tsv");
 		trace=fopen(filename.str(),"w");
@@ -3281,6 +3280,9 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
         salvageRoadRoutes.push_back(points);
         bridgeRoutes.push_back(bridgeRoute);
     };
+    Int remaining[4]={10,20,30,40};
+    const Int desired[4]={10,20,30,40};
+    const char *types[4]={army.tank,army.light,army.rocket,army.infantry};
     auto spawnRoute = [&](Int route, Int membersPerRoute) {
         const auto &points=salvageRoadRoutes[route];
         const bool bridgeRoute=bridgeRoutes[route];
@@ -3290,9 +3292,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
             cumulative[i]=cumulative[i-1]+Sqrt(salvageRoadDistance(points[i-1],points[i]));
 		for(Int member=0;member<membersPerRoute;++member)
 		{
-			const char *type=bridgeRoute ? army.infantry : member==0 && route%4==0?army.light:
-				member==0 && route%4==1?army.tank:
-				member==1?army.rocket:army.infantry;
+			Int role=-1; for(Int k=bridgeRoute?2:0;k<4;++k) if(remaining[k]>0 && (role<0 || remaining[k]*desired[role]>remaining[role]*desired[k]))role=k; if(role<0)continue; const char *type=types[role];
 			const Real target=cumulative.back()*(member+0.5f)/membersPerRoute;
             Int spawnIndex=0;
             while(spawnIndex+1<(Int)points.size() && cumulative[spawnIndex+1]<target)++spawnIndex;
@@ -3312,6 +3312,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
                 unit->setShroudClearingRange((std::max)(unit->getShroudClearingRange(),300.0f));
                 const Int dir=spawnIndex+1<(Int)points.size()?1:-1;
 				salvageRoadAgents.push_back({unit->getID(),route,spawnIndex+dir,dir,*unit->getPosition(),0,false});
+                --remaining[role];
 				if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
 					salvageTravelTrace(unit,"road_route_assign",*unit->getPosition(),route);
 			}
@@ -3507,7 +3508,7 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
 	}
 	// Allocate a common opening budget, proportional to safe route capacity.
     // Never exceed the physical spacing limit merely to meet the target.
-    const Int openingBudget=90;
+    const Int openingBudget=100;
     std::vector<Int> allocation(salvageRoadRoutes.size(),1), capacity;
     for(size_t i=0;i<salvageRoadRoutes.size();++i)
         capacity.push_back(bridgeRoutes[i]?1:salvageRoadPatrolCapacity(salvageRoadRoutes[i]));
@@ -3519,7 +3520,8 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
         if(best<0)break;
         ++allocation[best];
     }
-    for(Int i=0;i<(Int)allocation.size();++i)spawnRoute(i,allocation[i]);
+    for(Int i=0;i<(Int)allocation.size();++i)if(bridgeRoutes[i])spawnRoute(i,allocation[i]);
+    for(Int i=0;i<(Int)allocation.size();++i)if(!bridgeRoutes[i])spawnRoute(i,allocation[i]);
     if(trace)fclose(trace);
 }
 
@@ -10159,6 +10161,40 @@ static void operationSalvageBurtonDefenseTick()
     }
 }
 
+// Read-only diagnostic snapshot; no simulation state or random calls.
+static void salvagePatrolStatusTick()
+{
+    if(!operationSalvageOpeningEnabled() || !operationSalvageHardPreview())return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(frame%(5*LOGICFRAMES_PER_SECOND))return;
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-patrol-status.tsv");
+    FILE *out=fopen(path.str(),"w");
+    if(!out)return;
+    fprintf(out,"frame\tmap\tid\troute\ttype\tx\ty\tstate\tstalled_seconds\tnearby_patrols\n");
+    for(const auto &agent:salvageRoadAgents)
+    {
+        Object *u=TheGameLogic->findObjectByID(agent.id);
+        if(!u || u->isDestroyed() || u->isEffectivelyDead() || u->isContained() ||
+           !u->getControllingPlayer() || u->getControllingPlayer()->getPlayerType()!=PLAYER_COMPUTER)continue;
+        const AIUpdateInterface *ai=u->getAI();
+        Int nearby=0;
+        for(const auto &other:salvageRoadAgents)
+        {
+            if(other.id==agent.id)continue;
+            Object *v=TheGameLogic->findObjectByID(other.id);
+            if(v && !v->isDestroyed() && !v->isEffectivelyDead() && !v->isContained() &&
+               salvageRoadDistance(*u->getPosition(),*v->getPosition())<65.0f*65.0f)++nearby;
+        }
+        const bool following=ai && ai->getCurrentStateID()==AI_FOLLOW_PATH;
+        const char *state=u->isDisabled()?"disabled":!ai?"no_ai":ai->isAttacking()&&ai->getCurrentVictim()?"combat":following?"patrol":ai->isIdle()?"idle":"other";
+        fprintf(out,"%u\t%s\t%u\t%d\t%s\t%.1f\t%.1f\t%s\t%.1f\t%d\n",frame,
+            TheGlobalData->m_mapName.str(),(unsigned)agent.id,agent.route,u->getTemplate()->getName().str(),
+            (double)u->getPosition()->x,(double)u->getPosition()->y,state,
+            following && agent.lastProgress && frame>=agent.lastProgress?(double)(frame-agent.lastProgress)/LOGICFRAMES_PER_SECOND:0.0,nearby);
+    }
+    fclose(out);
+}
+
 static void operationSalvageBaseResponseTick()
 {
     if(!operationSalvageOpeningEnabled() || TheGameLogic->getFrame()%(2*LOGICFRAMES_PER_SECOND))return;
@@ -10232,6 +10268,8 @@ static void operationSalvageBaseResponseTick()
         if(len<offset || !TheAI->pathfinder()->clientSafeQuickDoesPathExist(ai->getLocomotorSet(),r.unit->getPosition(),&pos))continue;
         ai->aiAttackMoveToPosition(&pos,NO_MAX_SHOTS_LIMIT,CMD_FROM_SCRIPT);
         ++called;
+        if(salvageRoadAgentAssigned(r.unit->getID()))
+            salvageTravelTrace(r.unit,"road_attack_response",pos,0);
     }
 }
 
@@ -10666,6 +10704,7 @@ void GameLogic::update()
 	operationSalvageReinforcementTick();
 	operationSalvageEscortTick();
 	operationSalvageBaseResponseTick();
+    salvagePatrolStatusTick();
     operationSalvageGarrisonAlertTick();
     operationSalvageLotusAutoAttackTick();
     operationSalvageBurtonDefenseTick();
