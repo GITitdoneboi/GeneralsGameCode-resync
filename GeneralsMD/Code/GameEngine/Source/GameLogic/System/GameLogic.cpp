@@ -3803,18 +3803,25 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     };
     if(fabs(traffic->trafficOffset)<0.01f){logTraffic("no_offset");return;}
     // Keep moving on the native path during a brief failed-shoulder retry interval.
-    if(infantry && frame<traffic->retryAfter){logTraffic("direct_retry");return;}
+    if(infantry && traffic->retryAfter && frame<traffic->trafficUntil){logTraffic("direct_retry");return;}
+    if(infantry && frame>=traffic->trafficUntil)traffic->retryAfter=0;
     // Bias the forward target gently; never issue a new move or stop order.
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
     // Prefer the committed shoulder; try the other side only before lateral displacement.
-    for(Int side=0;side<(infantry?8:1);++side)
+    for(Int side=0;side<(infantry?4:1);++side)
     {
         const Real preferredSign=traffic->trafficOffset<0?-1.0f:1.0f;
-        const Real sign=preferredSign*((infantry && side>=4)?-1.0f:1.0f);
-        if(infantry && side>=4 && fabs(actual)>10.0f)break;
+        const Real sign=preferredSign;
+
         Coord3D candidate=goal;
         const Real shoulderShift=shift*(infantry?(1.0f-0.25f*(side%4)):1.0f);
+        if(infantry)
+        {
+            const Real lateral=actual+(std::max)(-8.0f,(std::min)(8.0f,shoulderShift*sign-actual));
+            if(!routePoint(35.0f,lateral,candidate))continue;
+        }
+        else
         {
             const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
             const Real ahead=(std::min)(len,along+(infantry?20.0f:45.0f));
@@ -3842,7 +3849,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }
         return;
     }
-    if(infantry){traffic->retryAfter=frame+LOGICFRAMES_PER_SECOND/2;logTraffic("direct_fallback");}
+    if(infantry){traffic->retryAfter=traffic->trafficUntil;logTraffic("direct_fallback");}
 }
 
 static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
