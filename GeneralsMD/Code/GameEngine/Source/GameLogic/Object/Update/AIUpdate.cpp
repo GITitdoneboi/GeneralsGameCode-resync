@@ -2237,8 +2237,8 @@ UpdateSleepTime AIUpdateInterface::doLocomotor()
 							}
 						}
 
-						extern void operationSalvagePatrolSteering(Object *, Coord3D &, Real);
-                        operationSalvagePatrolSteering(getObject(), goalPos, onPathDistToGoal);
+						extern void operationSalvagePatrolSteering(Object *, Coord3D &, Real, Real &);
+                        operationSalvagePatrolSteering(getObject(), goalPos, onPathDistToGoal, speed);
                         m_curLocomotor->locoUpdate_moveTowardsPosition(getObject(), goalPos,
 							onPathDistToGoal+getPathExtraDistance(), speed, &blocked);
 
