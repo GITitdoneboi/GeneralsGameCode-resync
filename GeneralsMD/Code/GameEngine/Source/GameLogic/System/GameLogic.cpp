@@ -3525,6 +3525,62 @@ static void salvagePreviewRoadPatrols(Object *anchor, Player *enemy)
     if(trace)fclose(trace);
 }
 
+// Adjust only the transient locomotor target, not the queued patrol path.
+void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
+{
+    const bool infantry=unit->isKindOf(KINDOF_INFANTRY);
+    if((!infantry && !unit->isKindOf(KINDOF_VEHICLE)) || remaining<45.0f ||
+       !salvageRoadAgentAssigned(unit->getID()) || unit->isDisabled() ||
+       !unit->getControllingPlayer() || unit->getControllingPlayer()->getPlayerType()!=PLAYER_COMPUTER ||
+       unit->getAI()->getCurrentStateID()!=AI_FOLLOW_PATH ||
+       (unit->getAI()->isAttacking() && unit->getAI()->getCurrentVictim()))return;
+    const Coord3D pos=*unit->getPosition();
+    if(unit->getLayer()!=LAYER_GROUND)return;
+    const Real dx=goal.x-pos.x,dy=goal.y-pos.y;
+    const Real len=Sqrt(dx*dx+dy*dy);
+    if(len<10.0f)return;
+    const Real fx=dx/len,fy=dy/len;
+    Real best=0;
+    Real opposing=0;
+    for(const auto &agent:salvageRoadAgents)
+    {
+        Object *v=TheGameLogic->findObjectByID(agent.id);
+        if(!v || v==unit || !v->isKindOf(KINDOF_VEHICLE) || v->isDestroyed() || v->isEffectivelyDead() ||
+           v->isContained() || v->isDisabled() || v->getLayer()!=unit->getLayer() ||
+           v->getControllingPlayer()!=unit->getControllingPlayer() || !v->getAI() ||
+           v->getAI()->getCurrentStateID()!=AI_FOLLOW_PATH || !v->getPhysics())continue;
+        const Real x=v->getPosition()->x-pos.x,y=v->getPosition()->y-pos.y;
+        const Real behind=-(x*fx+y*fy),side=x*fy-y*fx;
+        if(fabs(side)>55.0f)continue;
+        const Coord3D *vel=v->getPhysics()->getVelocity();
+        const Real forward=vel->x*fx+vel->y*fy;
+        if(behind<0 && behind>=-150.0f && forward< -0.05f)
+            opposing=(std::max)(opposing,(std::min)(1.0f,(150.0f+behind)/90.0f));
+        if(!infantry || behind< -25.0f || behind>150.0f || forward<=0.05f)continue;
+        const Real approach=(std::min)(1.0f,(150.0f-behind)/85.0f);
+        const Real release=(std::min)(1.0f,(behind+25.0f)/25.0f);
+        const Real weight=approach*release;
+        if(weight>best)best=weight;
+    }
+    const Real weight=(std::max)(best,opposing);
+    if(weight<=0)return;
+    // Bias the forward target gently; never issue a new move or stop order.
+    const Real shift=(std::min)((infantry?25.0f:30.0f)*weight,len*0.45f);
+    const Real nx=fy,ny=-fx;
+    for(Int side=0;side<(opposing>0?1:2);++side)
+    {
+        const Real sign=side==0?1.0f:-1.0f;
+        Coord3D candidate=goal;
+        candidate.x+=nx*shift*sign;candidate.y+=ny*shift*sign;
+        if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y))continue;
+        candidate.z=TheTerrainLogic->getGroundHeight(candidate.x,candidate.y);
+        auto *path=TheAI->pathfinder();
+        if(!unit->getAI()->isValidLocomotorPosition(&candidate) ||
+           !path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1))continue;
+        goal=candidate;return;
+    }
+}
+
 static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
 {
 	for(auto &agent:salvageRoadAgents)
