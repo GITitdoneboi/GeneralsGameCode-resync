@@ -3803,8 +3803,14 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     };
     if(fabs(traffic->trafficOffset)<0.01f){logTraffic("no_offset");return;}
     // Keep moving on the native path during a brief failed-shoulder retry interval.
-    if(infantry && traffic->retryAfter && frame<traffic->trafficUntil){logTraffic("direct_retry");return;}
-    if(infantry && frame>=traffic->trafficUntil)traffic->retryAfter=0;
+    // Infantry reuse serialized vehicle-only pass fields for the blocked segment and position.
+    if(infantry && traffic->retryAfter)
+    {
+        const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
+        if(frame<traffic->trafficUntil && traffic->passSide==index && along-traffic->passOffset<20.0f)
+        {logTraffic("direct_retry");return;}
+        traffic->retryAfter=0;
+    }
     // Bias the forward target gently; never issue a new move or stop order.
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
@@ -3849,7 +3855,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }
         return;
     }
-    if(infantry){traffic->retryAfter=traffic->trafficUntil;logTraffic("direct_fallback");}
+    if(infantry){traffic->retryAfter=1;traffic->passSide=index;traffic->passOffset=(pos.x-start->x)*fx+(pos.y-start->y)*fy;logTraffic("direct_fallback");}
 }
 
 static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
