@@ -3536,11 +3536,17 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
        (unit->getAI()->isAttacking() && unit->getAI()->getCurrentVictim()))return;
     const Coord3D pos=*unit->getPosition();
     if(unit->getLayer()!=LAYER_GROUND)return;
-    const Real dx=goal.x-pos.x,dy=goal.y-pos.y;
+    auto *ai=unit->getAI();
+    const Int index=ai->friend_getCurrentGoalPathIndex();
+    const Coord3D *end=ai->friend_getGoalPathPosition(index);
+    const Coord3D *start=ai->friend_getGoalPathPosition(index-1);
+    if(!end)return;
+    if(!start)start=&pos;
+    const Real dx=end->x-start->x,dy=end->y-start->y;
     const Real len=Sqrt(dx*dx+dy*dy);
     if(len<10.0f)return;
     const Real fx=dx/len,fy=dy/len;
-    Real best=0;
+    Real best=0; Real clearance=0;
     Real opposing=0;
     for(const auto &agent:salvageRoadAgents)
     {
@@ -3554,30 +3560,50 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
         if(fabs(side)>55.0f)continue;
         const Coord3D *vel=v->getPhysics()->getVelocity();
         const Real forward=vel->x*fx+vel->y*fy;
+        const Real heading=Cos(v->getOrientation())*fx+Sin(v->getOrientation())*fy;
         if(behind<0 && behind>=-150.0f && forward< -0.05f)
             opposing=(std::max)(opposing,(std::min)(1.0f,(150.0f+behind)/90.0f));
-        if(!infantry || behind< -25.0f || behind>150.0f || forward<=0.05f)continue;
+        if(!infantry || behind< -25.0f || behind>150.0f || (forward<=0.05f && heading<0.5f))continue;
         const Real approach=(std::min)(1.0f,(150.0f-behind)/85.0f);
         const Real release=(std::min)(1.0f,(behind+25.0f)/25.0f);
         const Real weight=approach*release;
         if(weight>best)best=weight;
+        clearance=(std::max)(clearance,unit->getGeometryInfo().getBoundingCircleRadius()+v->getGeometryInfo().getBoundingCircleRadius()+10.0f);
     }
     const Real weight=(std::max)(best,opposing);
     if(weight<=0)return;
     // Bias the forward target gently; never issue a new move or stop order.
-    const Real shift=(std::min)((infantry?25.0f:30.0f)*weight,len*0.45f);
+    const Real shift=(infantry?(std::max)(30.0f,clearance):30.0f)*weight;
     const Real nx=fy,ny=-fx;
     for(Int side=0;side<(opposing>0?1:2);++side)
     {
         const Real sign=side==0?1.0f:-1.0f;
         Coord3D candidate=goal;
-        candidate.x+=nx*shift*sign;candidate.y+=ny*shift*sign;
+        if(infantry)
+        {
+            const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
+            const Real ahead=(std::min)(len,along+45.0f);
+            if(ahead<=along+5.0f)continue;
+            candidate.x=start->x+fx*ahead+nx*shift*sign;
+            candidate.y=start->y+fy*ahead+ny*shift*sign;
+        }
+        else {candidate.x+=nx*shift*sign;candidate.y+=ny*shift*sign;}
         if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y))continue;
         candidate.z=TheTerrainLogic->getGroundHeight(candidate.x,candidate.y);
         auto *path=TheAI->pathfinder();
         if(!unit->getAI()->isValidLocomotorPosition(&candidate) ||
            !path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1))continue;
-        goal=candidate;return;
+        goal=candidate;
+        if(infantry && (TheGameLogic->getFrame()+static_cast<UnsignedInt>(unit->getID()))%30==0)
+        {
+            AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-yield.tsv");
+            if(FILE *log=fopen(file.str(),"a"))
+            {
+                fprintf(log,"%u\t%u\t%.1f\t%.1f\t%.1f\n",TheGameLogic->getFrame(),(UnsignedInt)unit->getID(),(double)shift,(double)candidate.x,(double)candidate.y);
+                fclose(log);
+            }
+        }
+        return;
     }
 }
 
