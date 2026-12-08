@@ -3622,44 +3622,68 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         clearance=(std::max)(clearance,unit->getGeometryInfo().getBoundingCircleRadius()+v->getGeometryInfo().getBoundingCircleRadius()+10.0f);
     }
     // Assess a swept corridor, including moving objects outside the patrol roster.
+    const char *reject="clear";
+    // Sample the queued route, allowing short consecutive segments and gentle bends.
+    auto routePoint=[&](Real distance,Real offset,Coord3D &out)->bool
+    {
+        Coord3D from=pos;
+        from.x-=fy*actual;from.y+=fx*actual;
+        for(Int j=index;j<index+64;++j)
+        {
+            const Coord3D *to=ai->friend_getGoalPathPosition(j);
+            if(!to)return false;
+            const Real x=to->x-from.x,y=to->y-from.y,d=Sqrt(x*x+y*y);
+            if(d<1){from=*to;continue;}
+            if((x*fx+y*fy)/d< -0.5f)return false;
+            if(distance<=d){
+                out.x=from.x+x*distance/d+y*offset/d;
+                out.y=from.y+y*distance/d-x*offset/d;
+                out.z=TheTerrainLogic->getGroundHeight(out.x,out.y);return true;
+            }
+            distance-=d;from=*to;
+        }
+        return false;
+    };
     auto clearCorridor=[&](Real offset,Real ahead,ObjectID ignore)->bool
     {
         const Real radius=unit->getGeometryInfo().getBoundingCircleRadius();
-        const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
-        if(along+ahead>len-10 || along< -20)return false;
         Coord3D prev=pos;
-        for(Int i=1;i<=6;++i)
-        {
-            const Real d=ahead*i/6.0f;
-            Coord3D p={pos.x+fx*d+fy*(offset-actual),pos.y+fy*d-fx*(offset-actual),0};
-            if(TheTerrainLogic->isUnderwater(p.x,p.y))return false;
-            p.z=TheTerrainLogic->getGroundHeight(p.x,p.y);
-            if(!ai->isValidLocomotorPosition(&p) || !TheAI->pathfinder()->isGroundPathPassable(false,prev,unit->getLayer(),p,1))return false;
-            prev=p;
-        }
         PartitionFilterOnMap onMap;
         PartitionFilter *filters[]={&onMap,nullptr};
-        SimpleObjectIterator *iter=ThePartitionManager->iterateObjectsInRange(&pos,600.0f,FROM_BOUNDINGSPHERE_2D,filters,ITER_FASTEST);
+        SimpleObjectIterator *iter=ThePartitionManager->iterateObjectsInRange(&pos,650.0f,FROM_BOUNDINGSPHERE_2D,filters,ITER_FASTEST);
         MemoryPoolObjectHolder hold(iter);
-        for(Object *o=iter->first();o;o=iter->next())
+        const Int steps=(std::max)(3,(Int)(ahead/15)+1);
+        for(Int i=1;i<=steps;++i)
         {
-            if(o==unit || o->getID()==ignore || o->isDestroyed() || o->isEffectivelyDead() || o->isContained() || o->isAirborneTarget() ||
-               !(o->isKindOf(KINDOF_STRUCTURE)||o->isKindOf(KINDOF_VEHICLE)||o->isKindOf(KINDOF_INFANTRY)))continue;
-            const Real x=o->getPosition()->x-pos.x,y=o->getPosition()->y-pos.y;
-            const Real longitudinal=x*fx+y*fy,lateral=actual+x*fy-y*fx;
-            const Coord3D *v=o->getPhysics()?o->getPhysics()->getVelocity():nullptr;
-            const Real horizon=5.0f*LOGICFRAMES_PER_SECOND;
-            const Real futureLong=longitudinal+(v?(v->x*fx+v->y*fy)*horizon:0);
-            const Real futureSide=lateral+(v?(v->x*fy-v->y*fx)*horizon:0);
-            const Real margin=radius+o->getGeometryInfo().getBoundingCircleRadius()+15.0f;
-            if((std::max)(longitudinal,futureLong)<-margin || (std::min)(longitudinal,futureLong)>ahead+margin)continue;
-            const Real lo=(std::min)(actual,offset)-margin,hi=(std::max)(actual,offset)+margin;
-            if((std::max)(lateral,futureSide)>=lo && (std::min)(lateral,futureSide)<=hi)return false;
+            const Real d=ahead*i/steps;
+            const Real blend=(std::min)(1.0f,(Real)i/steps*(ahead<1?1.0f:2.0f));
+            Coord3D point;
+            if(!routePoint(d,actual+(offset-actual)*blend,point)){reject="route_length_or_bend";return false;}
+            if(TheTerrainLogic->isUnderwater(point.x,point.y)||!ai->isValidLocomotorPosition(&point) ||
+               !TheAI->pathfinder()->isGroundPathPassable(false,prev,unit->getLayer(),point,1)){reject="terrain";return false;}
+            const Real time=d/(std::max)(0.5f,maxSpeed);
+            for(Object *o=iter->first();o;o=iter->next())
+            {
+                if(o==unit || o->isDestroyed() || o->isEffectivelyDead() || o->isContained() || o->isAirborneTarget() ||
+                   !(o->isKindOf(KINDOF_STRUCTURE)||o->isKindOf(KINDOF_VEHICLE)||o->isKindOf(KINDOF_INFANTRY)))continue;
+                const Coord3D *v=o->getPhysics()?o->getPhysics()->getVelocity():nullptr;
+                const Real margin=radius+o->getGeometryInfo().getBoundingCircleRadius()+10;
+                // Test current and time-aligned predicted positions; never ignore the passing target.
+                for(Int k=0;k<3;++k){
+                    const Real t=k==0?0:time*(k==1?0.8f:1.2f);
+                    const Real x=o->getPosition()->x+(v?v->x*t:0)-point.x;
+                    const Real y=o->getPosition()->y+(v?v->y*t:0)-point.y;
+                    if(x*x+y*y<margin*margin){
+                        reject=o->getID()==ignore?"target_clearance":o->isKindOf(KINDOF_INFANTRY)?"infantry":o->isKindOf(KINDOF_VEHICLE)?"vehicle":"structure";return false;
+                    }
+                }
+            }
+            prev=point;
         }
-        return true;
+        reject="clear";return true;
     };
     auto passLog=[&](const char *event){
-        if(!sample)return;
+        if(!sample && strcmp(event,"start") && strcmp(event,"completed"))return;
         AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-overtake.tsv");
         if(FILE *log=fopen(file.str(),"a")){
             if(fseek(log,0,SEEK_END)==0 && ftell(log)==0)fprintf(log,"frame\tid\ttarget\tphase\tside\toffset\tevent\n");
@@ -3681,17 +3705,30 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
                 if(traffic->passPhase==2 && front< -radii-30)traffic->passPhase=3;
             }
             const Real offset=traffic->passPhase==3?0:traffic->passOffset;
-            if(clearCorridor(offset,60.0f,traffic->passPhase==3?INVALID_ID:traffic->passTarget))
+            if(frame-traffic->passStart>12*LOGICFRAMES_PER_SECOND && traffic->passPhase!=3 &&
+               clearCorridor(0,45,INVALID_ID)){traffic->passPhase=3;passLog("timeout_merge");}
+            const Real activeOffset=traffic->passPhase==3?0:offset;
+            Real advance=traffic->passPhase==1?0.0f:30.0f;
+            bool safe=clearCorridor(activeOffset,advance,traffic->passTarget);
+            if(!safe && traffic->passPhase==3){advance=0;safe=clearCorridor(0,advance,INVALID_ID);}
+            if(safe)
             {
                 Coord3D candidate=pos;
-                candidate.x+=fx*45+fy*(offset-actual);candidate.y+=fy*45-fx*(offset-actual);
+                routePoint(advance,activeOffset,candidate);
                 candidate.z=TheTerrainLogic->getGroundHeight(candidate.x,candidate.y);
                 goal=candidate;
-                if(traffic->passPhase==1 && leader!=INVALID_ID)speed=(std::min)(speed,(std::max)(0.0f,leaderSpeed+(gap-25)/30));
+                if(advance==0)speed=(std::min)(maxSpeed,0.8f);
                 if(traffic->passPhase==3 && fabs(actual)<8){passLog("completed");traffic->passPhase=0;traffic->passTarget=INVALID_ID;traffic->retryAfter=frame+3*LOGICFRAMES_PER_SECOND;traffic->clearSince=0;traffic->trafficOffset=0;}
                 else passLog("committed");
             }
-            else {speed=0;passLog("blocked_hold");}
+            else {
+                passLog(reject);
+                if(clearCorridor(traffic->passOffset,15,traffic->passTarget)){
+                    routePoint(15,traffic->passOffset,goal);speed=(std::min)(maxSpeed,0.8f);passLog("alternate_advance");
+                }else if(frame-traffic->passStart>12*LOGICFRAMES_PER_SECOND && clearCorridor(0,0,INVALID_ID)){
+                    traffic->passPhase=3;routePoint(0,0,goal);speed=(std::min)(maxSpeed,0.8f);passLog("lateral_merge");
+                }else speed=0;
+            }
             traffic->trafficWait=frame;
             return;
         }
@@ -3708,8 +3745,10 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             }
             Int side=0;
             if(!reserved){
-                if(clearCorridor(offset,300,leader))side=1;
-                else if(clearCorridor(-offset,300,leader))side=-1;
+                const Real relative=(std::max)(0.25f,maxSpeed-leaderSpeed);
+                const Real distance=(std::max)(90.0f,(std::min)(300.0f,(gap+2*offset+30)*maxSpeed/relative));
+                if(clearCorridor(offset,0,leader) && clearCorridor(offset,distance,leader))side=1;
+                else if(clearCorridor(-offset,0,leader) && clearCorridor(-offset,distance,leader))side=-1;
             }
             if(side)
             {
@@ -3717,15 +3756,15 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
                 else if(frame-traffic->clearSince>=LOGICFRAMES_PER_SECOND/2){
                     traffic->passPhase=1;traffic->passOffset=offset*side;traffic->passStart=frame;passLog("start");
                 }
-            }else{traffic->clearSince=0;passLog("lane_blocked");}
+            }else{traffic->clearSince=0;passLog(reserved?"reserved":reject);}
         }else traffic->clearSince=0;
         if(leader!=INVALID_ID)traffic->trafficWait=frame;
     }
     // Follow the tank rather than force a pass into occupied space.
     if(leader!=INVALID_ID)
     {
-        const Real targetGap=25.0f+unitSpeed*8.0f;
-        const Real cap=(std::max)(0.0f,leaderSpeed+(gap-targetGap)/30.0f);
+        const Real targetGap=40.0f+unitSpeed*15.0f;
+        const Real cap=gap<20?0.0f:(std::max)(0.0f,leaderSpeed+(gap-targetGap)/20.0f);
         speed=(std::min)(speed,cap);
         if(sample)
         {
@@ -3741,10 +3780,12 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     const Real weight=(std::max)(best,opposing);
     if(weight>0 || (infantry && nearby && traffic->trafficOffset!=0))
         traffic->trafficUntil=frame+(infantry?5:3)*LOGICFRAMES_PER_SECOND;
-    Real desired=(infantry?(std::max)(35.0f,clearance+15.0f):30.0f)*weight;
+    // Infantry keep a proactive shoulder even when no vehicle is nearby.
+    // Existing signed offset persists the selected side across simulation frames.
+    Real desired=infantry?(std::max)(45.0f,clearance+20.0f):30.0f*weight;
     if(frame<traffic->trafficUntil)desired=(std::max)(desired,fabs(traffic->trafficOffset));
     if(traffic->trafficOffset<0)desired=-desired;
-    const Real step=(infantry && weight>0?2.5f:0.7f)*(std::min)(3u,frame-traffic->trafficFrame);
+    const Real step=(infantry?2.5f:0.7f)*(std::min)(3u,frame-traffic->trafficFrame);
     traffic->trafficFrame=frame;
     traffic->trafficOffset+=(std::max)(-step,(std::min)(step,desired-traffic->trafficOffset));
     auto logTraffic=[&](const char *result)
@@ -3764,16 +3805,18 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     // Bias the forward target gently; never issue a new move or stop order.
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
-    for(Int side=0;side<(infantry?2:1);++side)
+    // Try the preferred shoulder, then the opposite shoulder, then narrower offsets.
+    for(Int side=0;side<(infantry?6:1);++side)
     {
-        const Real sign=(traffic->trafficOffset<0?-1.0f:1.0f)*(side?-1.0f:1.0f);
+        const Real sign=(traffic->trafficOffset<0?-1.0f:1.0f)*((side%2)?-1.0f:1.0f);
         Coord3D candidate=goal;
+        const Real shoulderShift=shift*(infantry?(1.0f-0.25f*(side/2)):1.0f);
         {
             const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
-            const Real ahead=(std::min)(len,along+(infantry && weight>0?12.0f:45.0f));
+            const Real ahead=(std::min)(len,along+(infantry?12.0f:45.0f));
             if(ahead<=along+2.0f && !infantry){logTraffic("segment_end");continue;}
-            candidate.x=start->x+fx*ahead+nx*shift*sign;
-            candidate.y=start->y+fy*ahead+ny*shift*sign;
+            candidate.x=start->x+fx*ahead+nx*shoulderShift*sign;
+            candidate.y=start->y+fy*ahead+ny*shoulderShift*sign;
         }
 
         if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y)){logTraffic("water");continue;}
@@ -3781,7 +3824,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         auto *path=TheAI->pathfinder();
         if(!unit->getAI()->isValidLocomotorPosition(&candidate)){logTraffic("invalid_position");continue;}
         if(!path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1)){logTraffic("blocked_path");continue;}
-        goal=candidate;traffic->trafficOffset=shift*sign;logTraffic(side?"accepted_alternate":"accepted");
+        goal=candidate;traffic->trafficOffset=shoulderShift*sign;logTraffic(side?"accepted_alternate":"accepted");
         if(infantry && (TheGameLogic->getFrame()+static_cast<UnsignedInt>(unit->getID()))%30==0)
         {
             AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-yield.tsv");
