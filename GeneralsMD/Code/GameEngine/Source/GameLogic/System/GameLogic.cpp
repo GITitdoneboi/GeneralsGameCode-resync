@@ -3939,24 +3939,15 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         traffic->trafficFrame=frame;
         return;
     }
-    // Infantry must make progress before attempting another shoulder merge.
-    if(infantry)
+    // Never suppress predictive avoidance during obstacle recovery.
+    // The forward-only candidate search below handles blocked shoulders locally.
+    const bool infantryShoulderStalled=infantry && traffic->lastProgress &&
+        frame-traffic->lastProgress>=2*LOGICFRAMES_PER_SECOND;
+    if(infantryShoulderStalled && frame>=traffic->retryAfter)
     {
-        if(traffic->lastProgress && frame-traffic->lastProgress>=2*LOGICFRAMES_PER_SECOND &&
-           frame>=traffic->retryAfter)
-        {
-            traffic->retryAfter=frame+5*LOGICFRAMES_PER_SECOND;
-            traffic->trafficOffset=0;
-            traffic->trafficUntil=0;
-            if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
-                salvageTravelTrace(unit,"infantry_shoulder_stall",goal,traffic->route);
-        }
-        if(frame<traffic->retryAfter)
-        {
-            traffic->trafficOffset=0;
-            traffic->trafficFrame=frame;
-            return;
-        }
+        traffic->retryAfter=frame+2*LOGICFRAMES_PER_SECOND;
+        if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+            salvageTravelTrace(unit,"infantry_shoulder_stall",goal,traffic->route);
     }
     const Real weight=(std::max)(best,opposing);
     if(weight>0 || (infantry && nearby && traffic->trafficOffset!=0))
