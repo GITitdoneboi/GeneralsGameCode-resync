@@ -756,6 +756,7 @@ struct SalvageRoadNode {Coord3D pos;AsciiString type;std::vector<Int> edges;};
 struct SalvageRoadAgent {
 	ObjectID id;Int route,next,direction;
 	Coord3D lastPos;UnsignedInt lastProgress;bool ordered;
+    Real trafficOffset=0; UnsignedInt trafficUntil=0,trafficFrame=0;
 };
 static std::vector<std::vector<Coord3D>> salvageRoadRoutes;
 static std::vector<SalvageRoadAgent> salvageRoadAgents;
@@ -993,7 +994,7 @@ static void operationSalvageBurnTick()
         ++i;
     }
 }
-static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true,bool extractionState=true)
+static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true,bool extractionState=true,bool trafficState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
     if(rebuildTimers)
@@ -1024,6 +1025,8 @@ static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool e
 		xfer->xferInt(&agent.next);xfer->xferInt(&agent.direction);
 		xfer->xferCoord3D(&agent.lastPos);xfer->xferUnsignedInt(&agent.lastProgress);
 		Bool ordered=agent.ordered;xfer->xferBool(&ordered);if(load)agent.ordered=ordered;
+        if(trafficState){xfer->xferReal(&agent.trafficOffset);xfer->xferUnsignedInt(&agent.trafficUntil);xfer->xferUnsignedInt(&agent.trafficFrame);}
+        else if(load){agent.trafficOffset=0;agent.trafficUntil=0;agent.trafficFrame=0;}
 		if(agent.route<0 || (size_t)agent.route>=salvageRoadRoutes.size() ||
 			(agent.direction!=1 && agent.direction!=-1))throw SC_INVALID_DATA;
 	}
@@ -3534,6 +3537,10 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
        !unit->getControllingPlayer() || unit->getControllingPlayer()->getPlayerType()!=PLAYER_COMPUTER ||
        unit->getAI()->getCurrentStateID()!=AI_FOLLOW_PATH ||
        (unit->getAI()->isAttacking() && unit->getAI()->getCurrentVictim()))return;
+    SalvageRoadAgent *traffic=nullptr;
+    for(auto &entry:salvageRoadAgents)if(entry.id==unit->getID()){traffic=&entry;break;}
+    if(!traffic)return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
     const Coord3D pos=*unit->getPosition();
     if(unit->getLayer()!=LAYER_GROUND)return;
     auto *ai=unit->getAI();
@@ -3547,7 +3554,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
     if(len<10.0f)return;
     const Real fx=dx/len,fy=dy/len;
     Real best=0; Real clearance=0;
-    Real opposing=0;
+    Real opposing=0; bool nearby=false;
     for(const auto &agent:salvageRoadAgents)
     {
         Object *v=TheGameLogic->findObjectByID(agent.id);
@@ -3556,13 +3563,14 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
            v->getControllingPlayer()!=unit->getControllingPlayer() || !v->getAI() ||
            v->getAI()->getCurrentStateID()!=AI_FOLLOW_PATH || !v->getPhysics())continue;
         const Real x=v->getPosition()->x-pos.x,y=v->getPosition()->y-pos.y;
+        if(x*x+y*y<120.0f*120.0f)nearby=true;
         const Real behind=-(x*fx+y*fy),side=x*fy-y*fx;
         if(fabs(side)>55.0f)continue;
         const Coord3D *vel=v->getPhysics()->getVelocity();
         const Real forward=vel->x*fx+vel->y*fy;
         const Real heading=Cos(v->getOrientation())*fx+Sin(v->getOrientation())*fy;
-        if(behind<0 && behind>=-150.0f && forward< -0.05f)
-            opposing=(std::max)(opposing,(std::min)(1.0f,(150.0f+behind)/90.0f));
+        if(behind<0 && behind>=-200.0f && (forward< -0.05f || heading< -0.5f))
+            opposing=(std::max)(opposing,(std::min)(1.0f,(200.0f+behind)/120.0f));
         if(!infantry || behind< -25.0f || behind>150.0f || (forward<=0.05f && heading<0.5f))continue;
         const Real approach=(std::min)(1.0f,(150.0f-behind)/85.0f);
         const Real release=(std::min)(1.0f,(behind+25.0f)/25.0f);
@@ -3571,15 +3579,22 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
         clearance=(std::max)(clearance,unit->getGeometryInfo().getBoundingCircleRadius()+v->getGeometryInfo().getBoundingCircleRadius()+10.0f);
     }
     const Real weight=(std::max)(best,opposing);
-    if(weight<=0)return;
+    if(weight>0 || (infantry && nearby && traffic->trafficOffset!=0))
+        traffic->trafficUntil=frame+(infantry?5:3)*LOGICFRAMES_PER_SECOND;
+    Real desired=(infantry?(std::max)(35.0f,clearance+15.0f):30.0f)*weight;
+    if(frame<traffic->trafficUntil)desired=(std::max)(desired,fabs(traffic->trafficOffset));
+    if(traffic->trafficOffset<0)desired=-desired;
+    const Real step=0.7f*(std::min)(3u,frame-traffic->trafficFrame);
+    traffic->trafficFrame=frame;
+    traffic->trafficOffset+=(std::max)(-step,(std::min)(step,desired-traffic->trafficOffset));
+    if(fabs(traffic->trafficOffset)<0.01f)return;
     // Bias the forward target gently; never issue a new move or stop order.
-    const Real shift=(infantry?(std::max)(30.0f,clearance):30.0f)*weight;
+    const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
-    for(Int side=0;side<(opposing>0?1:2);++side)
+    for(Int side=0;side<1;++side)
     {
-        const Real sign=side==0?1.0f:-1.0f;
+        const Real sign=traffic->trafficOffset<0?-1.0f:1.0f;
         Coord3D candidate=goal;
-        if(infantry)
         {
             const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
             const Real ahead=(std::min)(len,along+45.0f);
@@ -3587,7 +3602,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining)
             candidate.x=start->x+fx*ahead+nx*shift*sign;
             candidate.y=start->y+fy*ahead+ny*shift*sign;
         }
-        else {candidate.x+=nx*shift*sign;candidate.y+=ny*shift*sign;}
+
         if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y))continue;
         candidate.z=TheTerrainLogic->getGroundHeight(candidate.x,candidate.y);
         auto *path=TheAI->pathfinder();
@@ -12227,7 +12242,7 @@ void GameLogic::xfer( Xfer *xfer )
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
-    const XferVersion currentVersion = salvageCheckpoint ? 21 : checkpoint ? 12 : ordinaryVersion;
+    const XferVersion currentVersion = salvageCheckpoint ? 22 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -12654,7 +12669,7 @@ void GameLogic::xfer( Xfer *xfer )
         }
     }
     if(version>=13)
-        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19,version>=20,version>=21);
+        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19,version>=20,version>=21,version>=22);
     else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
         throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }
