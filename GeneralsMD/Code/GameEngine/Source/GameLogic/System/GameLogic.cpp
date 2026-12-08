@@ -3806,15 +3806,16 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
     // Try the preferred shoulder, then the opposite shoulder, then narrower offsets.
-    for(Int side=0;side<(infantry?6:1);++side)
+    for(Int side=0;side<(infantry?5:1);++side)
     {
-        const Real sign=(traffic->trafficOffset<0?-1.0f:1.0f)*((side%2)?-1.0f:1.0f);
+        const Real sign=(traffic->trafficOffset<0?-1.0f:1.0f);
         Coord3D candidate=goal;
-        const Real shoulderShift=shift*(infantry?(1.0f-0.25f*(side/2)):1.0f);
+        Real shoulderShift=shift*(infantry?(1.0f-0.25f*side):1.0f);
         {
             const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
-            const Real ahead=(std::min)(len,along+(infantry?12.0f:45.0f));
-            if(ahead<=along+2.0f && !infantry){logTraffic("segment_end");continue;}
+            const Real ahead=(std::min)(len,along+45.0f);
+            if(ahead<=along+2.0f){logTraffic("segment_end");continue;}
+            if(infantry) shoulderShift*=(std::max)(0.0f,(std::min)(1.0f,(len-ahead)/45.0f));
             candidate.x=start->x+fx*ahead+nx*shoulderShift*sign;
             candidate.y=start->y+fy*ahead+ny*shoulderShift*sign;
         }
@@ -3824,7 +3825,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         auto *path=TheAI->pathfinder();
         if(!unit->getAI()->isValidLocomotorPosition(&candidate)){logTraffic("invalid_position");continue;}
         if(!path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1)){logTraffic("blocked_path");continue;}
-        goal=candidate;traffic->trafficOffset=shoulderShift*sign;logTraffic(side?"accepted_alternate":"accepted");
+        goal=candidate; if(!infantry)traffic->trafficOffset=shoulderShift*sign; logTraffic(side?"accepted_alternate":"accepted");
         if(infantry && (TheGameLogic->getFrame()+static_cast<UnsignedInt>(unit->getID()))%30==0)
         {
             AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-yield.tsv");
