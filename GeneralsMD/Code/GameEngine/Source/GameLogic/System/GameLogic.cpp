@@ -3778,11 +3778,11 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }
     }
     const Real weight=(std::max)(best,opposing);
-    if(weight>0 || (infantry && nearby && traffic->trafficOffset!=0))
+    if(infantry?(best>0 || (nearby && traffic->trafficOffset!=0)):weight>0)
         traffic->trafficUntil=frame+(infantry?5:3)*LOGICFRAMES_PER_SECOND;
-    // Infantry keep a proactive shoulder even when no vehicle is nearby.
+    // Infantry yield predictively only for a detected vehicle conflict.
     // Existing signed offset persists the selected side across simulation frames.
-    Real desired=infantry?(std::max)(45.0f,clearance+20.0f):30.0f*weight;
+    Real desired=infantry?(best>0.0f?(std::max)(45.0f,clearance+20.0f):0.0f):30.0f*weight;
     if(frame<traffic->trafficUntil)desired=(std::max)(desired,fabs(traffic->trafficOffset));
     if(traffic->trafficOffset<0)desired=-desired;
     const Real step=(infantry?2.5f:0.7f)*(std::min)(3u,frame-traffic->trafficFrame);
