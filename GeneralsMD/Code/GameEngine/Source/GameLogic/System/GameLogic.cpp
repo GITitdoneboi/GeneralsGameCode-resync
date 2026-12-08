@@ -3671,6 +3671,8 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         Real &value; Real cap; bool active;
         ~EndpointSpeedLimit(){if(active)value=(std::min)(value,cap);}
     } endpointSpeedLimit{speed,endpointCap,endpointBraking};
+    ObjectID queueLeader=INVALID_ID;
+    Real queueGap=250.0f,queueSpeed=0;
     for(const auto &agent:salvageRoadAgents)
     {
         Object *v=TheGameLogic->findObjectByID(agent.id);
@@ -3691,6 +3693,13 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             nearSpeed=Sqrt(vel->x*vel->x+vel->y*vel->y);
             const Real distance=Sqrt(nearest);
             closing=distance>0.01f?-(x*(vel->x-(uv?uv->x:0))+y*(vel->y-(uv?uv->y:0)))/distance:0;
+        }
+        if(light && behind<0 && behind>=-250.0f && heading>0.5f)
+        {
+            const Real radii=unit->getGeometryInfo().getBoundingCircleRadius()+v->getGeometryInfo().getBoundingCircleRadius();
+            const Real hullGap=-behind-radii;
+            if(fabs(side)<radii+12.0f && hullGap<queueGap)
+            {queueLeader=v->getID();queueGap=hullGap;queueSpeed=(std::max)(0.0f,forward);}
         }
         if(light && behind<0 && behind>=-250.0f && heading>0.5f &&
            v->getAI()->getCurLocomotor() &&
@@ -3787,6 +3796,45 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     };
     if(light)
     {
+        // Reserve manoeuvring space for the front of a stopped queue.
+        if(!traffic->passPhase && queueLeader!=INVALID_ID && queueGap<70.0f && queueSpeed<0.15f)
+        {
+            speed=(std::min)(speed,(std::max)(0.0f,(queueGap-45.0f)/25.0f));
+            traffic->trafficWait=frame;
+            passLog("queue_hold");
+            return;
+        }
+        if(!endpointPriorityZone && !traffic->passPhase && queueLeader==INVALID_ID &&
+           traffic->lastProgress && frame-traffic->lastProgress>=5*LOGICFRAMES_PER_SECOND &&
+           frame>=traffic->retryAfter)
+        {
+            bool reserved=false;
+            for(const auto &other:salvageRoadAgents)
+            {
+                if(other.id==unit->getID() || !other.passPhase)continue;
+                Object *o=TheGameLogic->findObjectByID(other.id);
+                if(o && !o->isDestroyed() && !o->isEffectivelyDead() &&
+                   salvageRoadDistance(pos,*o->getPosition())<180*180){reserved=true;break;}
+            }
+            if(!reserved)
+            {
+                const Real offset=unit->getGeometryInfo().getBoundingCircleRadius()+35.0f;
+                for(Int side=1;side>=-1;side-=2)
+                {
+                    Coord3D candidate=goal;
+                    if(clearCorridor(offset*side,45,INVALID_ID) && routePoint(45,offset*side,candidate))
+                    {
+                        goal=candidate;
+                        traffic->passPhase=2;traffic->passTarget=INVALID_ID;
+                        traffic->passOffset=offset*side;traffic->passSide=side;
+                        traffic->passStart=frame;
+                        speed=(std::min)(maxSpeed,0.8f);
+                        passLog("deadlock_bypass");return;
+                    }
+                }
+            }
+            traffic->retryAfter=frame+2*LOGICFRAMES_PER_SECOND;
+        }
         if(traffic->passPhase)
         {
             Object *target=TheGameLogic->findObjectByID(traffic->passTarget);
@@ -3858,6 +3906,13 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }else traffic->clearSince=0;
         if(leader!=INVALID_ID)traffic->trafficWait=frame;
     }
+    // Maintain separation for all vehicle classes, not only faster followers.
+    if(queueLeader!=INVALID_ID)
+    {
+        const Real targetGap=45.0f+unitSpeed*20.0f;
+        speed=(std::min)(speed,(std::max)(0.0f,queueSpeed+(queueGap-targetGap)/25.0f));
+        if(queueGap<targetGap && queueSpeed<0.15f)traffic->trafficWait=frame;
+    }
     // Follow the tank rather than force a pass into occupied space.
     if(leader!=INVALID_ID)
     {
@@ -3883,6 +3938,25 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         traffic->trafficUntil=0;
         traffic->trafficFrame=frame;
         return;
+    }
+    // Infantry must make progress before attempting another shoulder merge.
+    if(infantry)
+    {
+        if(traffic->lastProgress && frame-traffic->lastProgress>=2*LOGICFRAMES_PER_SECOND &&
+           frame>=traffic->retryAfter)
+        {
+            traffic->retryAfter=frame+5*LOGICFRAMES_PER_SECOND;
+            traffic->trafficOffset=0;
+            traffic->trafficUntil=0;
+            if(std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+                salvageTravelTrace(unit,"infantry_shoulder_stall",goal,traffic->route);
+        }
+        if(frame<traffic->retryAfter)
+        {
+            traffic->trafficOffset=0;
+            traffic->trafficFrame=frame;
+            return;
+        }
     }
     const Real weight=(std::max)(best,opposing);
     if(weight>0 || (infantry && nearby && traffic->trafficOffset!=0))
@@ -3912,15 +3986,20 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     // Bias the forward target gently; never issue a new move or stop order.
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
-    // Try the preferred shoulder, then the opposite shoulder, then narrower offsets.
-    for(Int side=0;side<(infantry?6:1);++side)
+    // Try progressively narrower offsets on the same shoulder, including the centre.
+    for(Int side=0;side<(infantry?5:1);++side)
     {
-        const Real sign=(traffic->trafficOffset<0?-1.0f:1.0f)*((side%2)?-1.0f:1.0f);
+        const Real sign=traffic->trafficOffset<0?-1.0f:1.0f;
         Coord3D candidate=goal;
-        const Real shoulderShift=shift*(infantry?(1.0f-0.25f*(side/2)):1.0f);
+        Real shoulderShift=shift*(infantry?(1.0f-0.25f*side):1.0f);
         {
             const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
-            const Real ahead=(std::min)(len,along+(infantry?12.0f:100.0f));
+            const Real ahead=(std::min)(len,along+(infantry?45.0f:100.0f));
+            if(infantry)
+            {
+                if(ahead<=along+2.0f){logTraffic("infantry_segment_end");return;}
+                shoulderShift*=(std::max)(0.0f,(std::min)(1.0f,(len-ahead)/45.0f));
+            }
             // Look through consecutive road segments, but never shortcut a
             // sharp bend or reversal. Fall back to the current segment.
             if(infantry || !routePoint(100.0f,shoulderShift*sign,candidate))
@@ -3931,6 +4010,21 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             }
         }
 
+        if(infantry && std::getenv("GENERALS_SALVAGE_OBSERVE_AI") && sample)
+        {
+            AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-infantry-steering.tsv");
+            if(FILE *log=fopen(file.str(),"a"))
+            {
+                if(fseek(log,0,SEEK_END)==0 && ftell(log)==0)
+                    fprintf(log,"frame\tid\troute\tindex\tx\ty\theading\tgoal_x\tgoal_y\tcandidate_x\tcandidate_y\tforward\toffset\tside\n");
+                fprintf(log,"%u\t%u\t%d\t%d\t%.3f\t%.3f\t%.5f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\n",
+                    frame,(UnsignedInt)unit->getID(),traffic->route,index,pos.x,pos.y,unit->getOrientation(),
+                    goal.x,goal.y,candidate.x,candidate.y,(candidate.x-pos.x)*fx+(candidate.y-pos.y)*fy,traffic->trafficOffset,side);
+                fclose(log);
+            }
+        }
+        if(infantry && (candidate.x-pos.x)*fx+(candidate.y-pos.y)*fy<=2.0f)
+        {logTraffic("infantry_nonforward_rejected");continue;}
         if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y)){logTraffic("water");continue;}
         candidate.z=TheTerrainLogic->getGroundHeight(candidate.x,candidate.y);
         auto *path=TheAI->pathfinder();
@@ -3970,7 +4064,7 @@ static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
             (salvageRoadDistance(turnPos,turnRoute.front())<=160.0f*160.0f ||
              salvageRoadDistance(turnPos,turnRoute.back())<=160.0f*160.0f);
         // Diagnostic-only samples: no simulation state changes.
-        if(nearTurn && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
+        if((nearTurn || scout->isKindOf(KINDOF_INFANTRY)) && std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))
         {
             AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-turn-heading.tsv");
             if(FILE *log=fopen(file.str(),"a"))
