@@ -672,7 +672,7 @@ private:
     std::vector<size_t> blocks;
 };
 }
-bool GameState::capturePrivateCheckpoint(const AsciiString &filename, std::vector<unsigned char> &bytes, size_t limit)
+bool GameState::capturePrivateCheckpoint(const AsciiString &filename, std::vector<unsigned char> &bytes, size_t limit, char *exceptionMessage, size_t exceptionMessageSize)
 {
     if(filename.isEmpty() || !limit)return false;
     // Same metadata and serialization path as saveGame(SAVE_FILE_TYPE_NORMAL).
@@ -686,8 +686,20 @@ bool GameState::capturePrivateCheckpoint(const AsciiString &filename, std::vecto
         xferSaveData(&xfer,SNAPSHOT_SAVELOAD);
         xfer.close();
         return !bytes.empty() && bytes.size()<=limit;
+    } catch(const std::exception &exception) {
+        bytes.clear();
+        if(exceptionMessage && exceptionMessageSize){
+            strncpy(exceptionMessage,exception.what(),exceptionMessageSize-1);
+            exceptionMessage[exceptionMessageSize-1]=0;
+        }
+        return false;
     } catch(...) {
-        bytes.clear();return false;
+        bytes.clear();
+        if(exceptionMessage && exceptionMessageSize){
+            strncpy(exceptionMessage,"unknown C++ exception",exceptionMessageSize-1);
+            exceptionMessage[exceptionMessageSize-1]=0;
+        }
+        return false;
     }
 }
 
