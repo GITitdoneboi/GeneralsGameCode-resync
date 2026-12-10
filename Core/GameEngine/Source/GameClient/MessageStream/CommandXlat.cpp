@@ -322,7 +322,7 @@ static bool canSelectionCaptureSalvageTarget(const Object *target)
 
 extern bool operationSalvageSnipeUnlocked(const Object *);
 static Object *salvagePassengerOnlySelection();
-static const Object *salvageJarmenVehicleChargeSource(const Object *target)
+static Object *salvageJarmenVehicleChargeSource(const Object *target)
 {
 	if(!target || !target->isKindOf(KINDOF_VEHICLE) ||
 	   target->isKindOf(KINDOF_AIRCRAFT))
@@ -335,7 +335,7 @@ static const Object *salvageJarmenVehicleChargeSource(const Object *target)
 	if(selected)
 		for(DrawableListCIt it=selected->begin();it!=selected->end();++it)
 		{
-			const Object *source=*it?(*it)->getObject():nullptr;
+			Object *source=*it?(*it)->getObject():nullptr;
 			if(source && source->getName().startsWithNoCase("salvage_hero_kell") &&
 			   source->getControllingPlayer()==local &&
 			   !operationSalvageSnipeUnlocked(source))
@@ -346,7 +346,7 @@ static const Object *salvageJarmenVehicleChargeSource(const Object *target)
 	{
 		const ContainedItemsList *items=container->getContain()?container->getContain()->getContainedItemsList():nullptr;
 		if(items)
-			for(const Object *rider:*items)
+			for(Object *rider:*items)
 				if(rider && rider->getName().startsWithNoCase("salvage_hero_kell") &&
 				   rider->getControllingPlayer()==local &&
 				   !operationSalvageSnipeUnlocked(rider))
@@ -2542,6 +2542,9 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 	}
 
 	CanAttackResult result = ATTACKRESULT_NOT_POSSIBLE;
+#if RTS_ZEROHOUR
+	Object *kellChargeSource = nullptr;
+#endif
 
 	if(command &&
 		(command->isContextCommand() ||
@@ -2644,25 +2647,29 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 		return handleSalvageCommand( obj, type );
 	}
 #if RTS_ZEROHOUR
-	else if(draw && obj && obj->isKindOf(KINDOF_VEHICLE) && !TheInGameUI->isInForceAttackMode())
+	// TheSuperHackers @bugfix Copilot 10/12/2026 Let unlocked Driver Snipe and other vehicle attacks reach normal targeting.
+	else if(draw && !TheInGameUI->isInForceAttackMode() &&
+	        (kellChargeSource=salvageJarmenVehicleChargeSource(obj)) != nullptr)
 	{
-		const Object *kell=salvageJarmenVehicleChargeSource(obj);
-		if(kell)
-		{
-			const CommandSet *set=TheControlBar->findCommandSet(kell->getCommandSetString());
-			if(set)
-				for(Int i=0;i<MAX_COMMANDS_PER_SET;++i)
+		const CommandSet *set=TheControlBar->findCommandSet(kellChargeSource->getCommandSetString());
+		if(set)
+			for(Int i=0;i<MAX_COMMANDS_PER_SET;++i)
+			{
+				const CommandButton *charge=set->getCommandButton(i);
+				if(charge && charge->getCommandType()==GUI_COMMAND_SPECIAL_POWER &&
+				   charge->getSpecialPowerTemplate() &&
+				   charge->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_TIMED_CHARGES)
 				{
-					const CommandButton *charge=set->getCommandButton(i);
-					if(charge && charge->getCommandType()==GUI_COMMAND_SPECIAL_POWER &&
-					   charge->getSpecialPowerTemplate() &&
-					   charge->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_TIMED_CHARGES)
+					if(type==DO_HINT && charge->isValidObjectTarget(kellChargeSource,obj))
 					{
-						return issueSpecialPowerCommand(charge,type,draw,pos,nullptr);
+						GameMessage *hint=TheMessageStream->appendMessage(GameMessage::MSG_DO_ATTACK_OBJECT_HINT);
+						hint->appendObjectIDArgument(obj->getID());
+						return GameMessage::MSG_DO_ATTACK_OBJECT_HINT;
 					}
+					return issueSpecialPowerCommand(charge,type,draw,pos,kellChargeSource);
 				}
-			if(kell)return GameMessage::MSG_INVALID;
-		}
+			}
+		return GameMessage::MSG_INVALID;
 	}
 #endif
 	else if( draw && !TheInGameUI->isInForceAttackMode() &&

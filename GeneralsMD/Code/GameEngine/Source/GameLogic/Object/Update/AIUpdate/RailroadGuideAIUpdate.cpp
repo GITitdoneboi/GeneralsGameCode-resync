@@ -631,6 +631,9 @@ void RailroadBehavior::loadTrackData()
 		}
 	}
 
+	// TheSuperHackers @bugfix Copilot 10/12/2026 Scheduled Iron Gorge trains make one circuit, not repeated crossings.
+	if (obj->getName().compareNoCase("salvage_iron_gorge_train")==0)
+		m_track->m_isLooping = FALSE;
 }
 
 

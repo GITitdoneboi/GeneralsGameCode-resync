@@ -103,7 +103,10 @@ void QueueProductionExitUpdate::exitObjectViaDoor( Object *newObj, ExitDoorType 
 		// Never stack newly produced vehicles on top of one another. This is
 		// especially important when a factory is beside a cliff or footprint
 		// edge; move the creation point to the nearest open passable cell.
-		for (Int ring=1;ring<=6;++ring)
+		// TheSuperHackers @bugfix Copilot 10/12/2026 Keep infantry and airborne production on their native exit paths.
+		for (Int ring=1;creationObject->isKindOf(KINDOF_FS_WARFACTORY) &&
+			newObj->isKindOf(KINDOF_VEHICLE) && !newObj->isKindOf(KINDOF_AIRCRAFT) &&
+			(!creationInAir || !md->m_allowAirborneCreationData) && ring<=6;++ring)
 		{
 			Bool occupied=FALSE;
 			for (Object *other=TheGameLogic->getFirstObject();other;other=other->getNextObject())

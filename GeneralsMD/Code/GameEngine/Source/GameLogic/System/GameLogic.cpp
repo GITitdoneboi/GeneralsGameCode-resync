@@ -774,6 +774,12 @@ static bool salvageRoadAgentAssigned(ObjectID id)
 }
 static UnsignedInt salvageBuildRetryFrame[13]={};
 static UnsignedInt salvageTrainNextFrame=0;
+static UnsignedInt salvageNextTrainAfter(UnsignedInt frame)
+{
+    const UnsignedInt first=60*LOGICFRAMES_PER_SECOND;
+    const UnsignedInt interval=300*LOGICFRAMES_PER_SECOND;
+    return frame<first?first:first+((frame-first)/interval+1)*interval;
+}
 static void privateSalvageTrainTrace(const char *action,Object *train)
 {
     AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-train-schedule.tsv");
@@ -796,7 +802,7 @@ void privateSalvageTrainTick()
         return;
     const UnsignedInt frame=TheGameLogic->getFrame();
     if(!salvageTrainNextFrame)
-        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
+        salvageTrainNextFrame=60*LOGICFRAMES_PER_SECOND;
     if(frame<salvageTrainNextFrame)
         return;
     Player *neutral=ThePlayerList->getNeutralPlayer();
@@ -1063,12 +1069,13 @@ static void operationSalvageBurnTick()
         ++i;
     }
 }
-static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true,bool extractionState=true,bool trafficState=true,bool passState=true)
+static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true,bool extractionState=true,bool trafficState=true,bool passState=true,bool trainState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
-    xfer->xferUnsignedInt(&salvageTrainNextFrame);
+    if(trainState)xfer->xferUnsignedInt(&salvageTrainNextFrame);
+    else if(load)salvageTrainNextFrame=salvageNextTrainAfter(TheGameLogic->getFrame());
     if(load && !salvageTrainNextFrame)
-        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
+        salvageTrainNextFrame=salvageNextTrainAfter(TheGameLogic->getFrame());
     if(rebuildTimers)
         for(auto &retry:salvageBuildRetryFrame)xfer->xferUnsignedInt(&retry);
     else if(load)
@@ -5674,7 +5681,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	{
 		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
         for(auto &retry:salvageBuildRetryFrame)retry=0;
-        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
+        salvageTrainNextFrame=60*LOGICFRAMES_PER_SECOND;
         salvageExpansionSites.clear();salvageExpansionSearches.clear();salvageExpansionNextAttempt=0;
         salvageEconomyJob={};salvageEconomyReserve=0;
         salvageTravelStates.clear();
@@ -6271,6 +6278,12 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 			// ThingFactory->findTemplate() call when loading from the map file
 			//
 			if( thingTemplate == nullptr )
+				continue;
+
+			// TheSuperHackers @bugfix Copilot 10/12/2026 The Salvage scheduler owns Iron Gorge's train timing.
+			if(salvageNetwork && operationSalvageOpeningEnabled() &&
+			   TheGlobalData->m_mapName.endsWithNoCase("Maps\\MD_CHI05\\MD_CHI05.map") &&
+			   thingTemplate->getName().compareNoCase("TrainEngine")==0)
 				continue;
 
 			if (thingTemplate->isBridgeLike())
@@ -12649,7 +12662,8 @@ void GameLogic::xfer( Xfer *xfer )
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
-    const XferVersion currentVersion = salvageCheckpoint ? 23 : checkpoint ? 12 : ordinaryVersion;
+    // TheSuperHackers @bugfix Copilot 10/12/2026 Version the train timer in Salvage checkpoints.
+    const XferVersion currentVersion = salvageCheckpoint ? 24 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -12657,6 +12671,9 @@ void GameLogic::xfer( Xfer *xfer )
     }
     XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
+    // Version 23 was published both with and without a train timer.
+    if(version==23 && xfer->getXferMode()==XFER_LOAD)
+        throw SC_INVALID_DATA;
 
 	// logic frame number
 	xfer->xferUnsignedInt( &m_frame );
@@ -13076,7 +13093,7 @@ void GameLogic::xfer( Xfer *xfer )
         }
     }
     if(version>=13)
-        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19,version>=20,version>=21,version>=22,version>=23);
+        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19,version>=20,version>=21,version>=22,version>=23,version>=24);
     else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
         throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }
