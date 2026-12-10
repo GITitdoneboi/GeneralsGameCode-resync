@@ -156,6 +156,20 @@ static bool updatingUnlimitedAIMoney=false;
 extern bool privateLanLobbyBegin();
 extern bool privateLanLobbyOptedIn();
 extern bool privateLanLobbySetOptIn(bool enabled);
+static void handleUnlimitedAIMoneyClick()
+{
+    if(updatingUnlimitedAIMoney || s_isIniting || !TheLAN) return;
+    LANGameInfo *game=TheLAN->GetMyGame();
+    if(!game || !game->amIHost() || !checkboxUnlimitedAIMoney) return;
+    const Bool enabled=GadgetCheckBoxIsChecked(checkboxUnlimitedAIMoney);
+    if(enabled != game->getUnlimitedAIMoney())
+    {
+        game->setUnlimitedAIMoney(enabled);
+        game->resetAccepted();
+        TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+        lanUpdateSlotList();
+    }
+}
 extern bool privateLanLobbyCanAccept();
 extern bool privateLanLobbyHostRequiresOptIn();
 extern bool applyPrivateLanSessionCode(const char *code);
@@ -1283,20 +1297,6 @@ static void handleLimitSuperweaponsClick()
       }
     }
 
-    static void handleUnlimitedAIMoneyClick()
-    {
-        if(updatingUnlimitedAIMoney || s_isIniting || !TheLAN) return;
-        LANGameInfo *game=TheLAN->GetMyGame();
-        if(!game || !game->amIHost() || !checkboxUnlimitedAIMoney) return;
-        const Bool enabled=GadgetCheckBoxIsChecked(checkboxUnlimitedAIMoney);
-        if(enabled != game->getUnlimitedAIMoney())
-        {
-            game->setUnlimitedAIMoney(enabled);
-            game->resetAccepted();
-            TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
-            lanUpdateSlotList();
-        }
-    }
   }
 }
 

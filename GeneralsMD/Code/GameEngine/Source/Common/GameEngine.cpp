@@ -142,7 +142,14 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameNetwork/GameSpy/GameResultsThread.h"
 
 #include "Common/version.h"
-#include <zlib.h>
+typedef unsigned char Bytef;
+typedef unsigned long uLong;
+typedef unsigned long uLongf;
+#define Z_OK 0
+#define Z_STREAM_END 1
+#define Z_BEST_SPEED 1
+extern "C" int compress2(Bytef *dest,uLongf *destLen,const Bytef *source,uLong sourceLen,int level);
+extern "C" int uncompress(Bytef *dest,uLongf *destLen,const Bytef *source,uLong sourceLen);
 
 
 //-------------------------------------------------------------------------------------------------
@@ -1117,6 +1124,20 @@ extern HWND ApplicationHWnd;
 extern void privateLanRecoveryNetworkPump();
 extern bool privateLanRecoveryNetworkRemove(Int slot);
 extern bool privateLanRecoveryNetworkResume(Int kickedSlot);
+struct PrivateLanRecoveryConfig
+{
+    bool host = false;
+    UnsignedInt localIP = 0;
+    UnsignedInt remoteIP = 0;
+    UnsignedInt peerIPs[MAX_SLOTS] = {};
+    int localSlot = -1;
+    int coordinatorSlot = -1;
+    int humanCount = 0;
+    unsigned short port = 38088;
+    char token[33] = {};
+};
+static void privateCheckpointDiagnostic(const char *kind,const char *identifier,const PrivateLanRecoveryConfig &cfg,
+                                         UnsignedInt frame,const char *detail);
 namespace {
 static UnsignedInt privateLastSuccessfulRecovery=0;
 static int privatePreviousOutlier=-1;
@@ -1178,19 +1199,6 @@ static bool resyncWords(SOCKET sock, UnsignedInt *words, int count, bool sendDat
     for (int i=0;i<count;++i) words[i] = ntohl(words[i]);
     return true;
 }
-struct PrivateLanRecoveryConfig
-{
-    bool host = false;
-    UnsignedInt localIP = 0;
-    UnsignedInt remoteIP = 0;
-    UnsignedInt peerIPs[MAX_SLOTS] = {};
-    int localSlot = -1;
-    int coordinatorSlot = -1;
-    int humanCount = 0;
-    unsigned short port = 38088;
-    char token[33] = {};
-};
-
 static bool privateLanConfig(PrivateLanRecoveryConfig &cfg,bool allowSolo=false)
 {
     if (!TheNetwork || !TheLAN || TheGameLogic->getGameMode()!=GAME_LAN)return false;
@@ -5912,7 +5920,7 @@ static void privateUnlimitedAIMoneyTick()
     for(Int i=0;i<MAX_SLOTS;++i)
     {
         Player *player=ThePlayerList->getPlayerFromSlotIndex(i);
-        if(!player || player->getPlayerType()!=PLAYER_COMPUTER || player->isNeutralPlayer())
+        if(!player || player->getPlayerType()!=PLAYER_COMPUTER || player==ThePlayerList->getNeutralPlayer())
             continue;
         Money *money=player->getMoney();
         if(money && money->countMoney()!=0x7FFFFFFFu)

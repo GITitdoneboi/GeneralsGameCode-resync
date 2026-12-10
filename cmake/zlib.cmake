@@ -29,4 +29,3 @@ target_sources(libzlib PRIVATE
 
 target_include_directories(libzlib PUBLIC ${ZLIB_DIR})
 
-target_compile_definitions(libzlib PUBLIC Z_PREFIX)
