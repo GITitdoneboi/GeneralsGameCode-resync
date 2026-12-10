@@ -44,7 +44,7 @@ namespace {
 struct SalvageSkill { const char *key; const wchar_t *name, *description; Int role, rank, prerequisite; };
 const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageRepair", L"Field Repair", L"Automatically repair the allied vehicle you occupy by 5% of its maximum health per second, or the building you occupy by 1% per second. Rank 1.", -1,1,-1},
-    {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Increases an allied vehicle's firing rate by 25% while this hero is aboard. Rank 2 for Lotus; rank 1 for Burton and Kell.", -1,1,-1},
+    {"SCIENCE_SalvageCrew", L"Crew Fire Rate", L"Increases an allied vehicle's firing rate by 50% while this hero is aboard. Rank 2 for Lotus; rank 1 for Burton and Kell.", -1,1,-1},
     {"SCIENCE_SalvageBuildingCharge", L"Remote Demolition", L"Unlock remotely detonated charges. Five-second timed charges are available from the start. Rank 4.", 0,4,-1},
     {"SCIENCE_SalvageVehicleCharge", L"Vehicle Demolition", L"Demolition charges clear enemy crews and leave vehicles at 10% health or less, ready to capture. Rank 3.", 0,3,-1},
     {"SCIENCE_SalvageAircraftRifle", L"Aircraft Targeting", L"Engage enemy aircraft with Colonel Burton's rifle. Rank 4.", 0,4,-1},

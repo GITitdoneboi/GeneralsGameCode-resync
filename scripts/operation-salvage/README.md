@@ -7,10 +7,15 @@ Enemy scouting parties should obey line of sight and report discoveries after
 a delay; interception prevents transmission. Escalation is intelligence-driven.
 
 With exactly one human commander, heroes have twice their normal maximum health.
-The first two incapacitations automatically call a free rescue helicopter
-that returns the hero to the starting area at half health. A helicopter lost
-or unable to complete its flight uses that rescue; the purchased extraction
+During the first ten minutes, each human commander gets two automatic free
+helicopter rescues that return their hero to the starting area at half health.
+Rescues already underway may finish after ten minutes. A helicopter lost or
+unable to complete its flight uses that rescue; the purchased extraction
 ability retains its separate cooldown.
+The Crew Fire Rate skill increases an occupied allied vehicle's firing rate
+by 50%. The right-hand cooldown bar stacks from the bottom; hero cooldown
+indicators select the relevant hero, while purchased abilities remain usable
+from their shortcuts.
 
 ## Current engine milestone
 Only operation_salvage.map / operation_salvage_test.map enable actual mode
@@ -401,8 +406,8 @@ restart once the opening checkpoint is available.
 
 On Iron Gorge, the scheduled train starts after one minute and repeats every
 five minutes. Salvage checkpoint format 23 is rejected because it was shipped
-with two incompatible layouts; new checkpoints use version 25 and retain
-the solo rescue state.
+with two incompatible layouts; new checkpoints use version 26 and retain
+each commander's free rescue state.
 
 USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Each FOB plans a compact road-aligned supply centre, power, barracks, defense and factory before construction. Patrols detect nearby player structures by their edges and return to their routes. Garrisoned Burton selects his rifle, can return fire with its extended range and prioritizes visible attackers.
 

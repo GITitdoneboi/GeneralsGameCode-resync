@@ -2027,10 +2027,11 @@ void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraB
     if(m_salvageFrenzyShots && !salvageBurtonFrenzy(source) && salvageFrenzyEnabled(source,this))
         bonus.setField(WeaponBonus::RANGE,bonus.getField(WeaponBonus::RANGE)*(1.0f+0.1f*(std::min)(m_salvageFrenzyShots,10u)));
     // Multiply only the existing firing-rate bonus once. The stock calculation
-    // divides the shot/clip delay by RATE_OF_FIRE (1.25x means 80% delay).
+    // TheSuperHackers @tweak Copilot 10/12/2026 Increase the hero crew bonus to 50% firing rate.
+    // The stock calculation divides the shot/clip delay by RATE_OF_FIRE.
     if(flags & SALVAGE_HERO_CREW_BONUS)
     {
-        bonus.setField(WeaponBonus::RATE_OF_FIRE,bonus.getField(WeaponBonus::RATE_OF_FIRE)*1.25f);
+        bonus.setField(WeaponBonus::RATE_OF_FIRE,bonus.getField(WeaponBonus::RATE_OF_FIRE)*1.5f);
     }
 }
 

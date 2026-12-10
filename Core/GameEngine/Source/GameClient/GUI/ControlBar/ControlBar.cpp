@@ -53,6 +53,7 @@
 
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/Weapon.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Module/OCLUpdate.h"
 #include "GameLogic/Module/ContainModule.h"
@@ -3503,7 +3504,7 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
     extern bool operationSalvageRadarRequired(const Player *);
     if(operationSalvageRadarRequired(player))
     {
-        // Fill existing shortcut slots from top to bottom with currently relevant powers.
+        // TheSuperHackers @tweak Copilot 10/12/2026 Stack Salvage cooldowns from the bottom of the bar.
         Int slots[MAX_SPECIAL_POWER_SHORTCUTS], count=0;
         bool active[MAX_SPECIAL_POWER_SHORTCUTS] = {};
         for(Int i=0;i<MAX_SPECIAL_POWER_SHORTCUTS;++i)
@@ -3514,7 +3515,7 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
                 while(j>0)
                 {
                     Int px,py;m_specialPowerShortcutButtons[slots[j-1]]->winGetScreenPosition(&px,&py);
-                    if(py<=y)break;
+                    if(py>=y)break;
                     slots[j]=slots[j-1];--j;
                 }
                 slots[j]=i;++count;
@@ -3549,13 +3550,59 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
             return button;
         };
         const Int role=operationSalvageSkillRole(player);
-        if(role==1 || role==2)
+        auto heroCooldown=[&](const char *name,const char *sourceName,const char *heroType)->const CommandButton *
+        {
+            const CommandButton *entry=findCommandButton(name);
+            if(entry)return entry;
+            const CommandButton *source=findCommandButton(sourceName);
+            const ThingTemplate *hero=TheThingFactory->findTemplate(AsciiString(heroType));
+            if(!source || !hero)return nullptr;
+            CommandButton *button=newInstance(CommandButton);
+            button->setName(name);
+            button->m_command=GUI_COMMAND_SELECT_ALL_UNITS_OF_TYPE;
+            button->m_thingTemplate=hero;
+            button->m_textLabel=source->m_textLabel;
+            button->m_descriptionLabel=source->m_descriptionLabel;
+            button->m_commandButtonBorder=source->m_commandButtonBorder;
+            button->setButtonImage(source->getButtonImage());
+            button->friend_addToList(&m_commandButtons);
+            return button;
+        };
+        if(role==1)
+        {
+            add(heroCooldown("SalvageCooldownTranquilizer","Command_ChinaInfantryBlackLotusCaptureHack","ChinaInfantryBlackLotus"));
+            const ThingTemplate *lotusType=TheThingFactory->findTemplate(AsciiString("ChinaInfantryBlackLotus"));
+            Object *lotus=lotusType?player->findAnyExistingObjectWithThingTemplate(lotusType):nullptr;
+            if(lotus && lotus->hasSpecialPower(SPECIAL_BLACKLOTUS_STEAL_CASH_HACK))
+                add(heroCooldown("SalvageCooldownCash","Command_ChinaInfantryBlackLotusCashHack","ChinaInfantryBlackLotus"));
+        }
+        if(role==2 && player->hasScience(operationSalvageSkillId(5)))
+            add(heroCooldown("SalvageCooldownSnipe","Command_GLAInfantryJarmenKellSnipeVehicleAttack","Demo_GLAInfantryJarmenKell"));
+        if((role==1 || role==2) && player->hasScience(operationSalvageSkillId(13+role)))
             add(skillButton(13+role,role==1?"SalvageShortcutAmmo1":"SalvageShortcutAmmo2",
                 role==1?"SSToxinShells":"SNECMAttack"));
-        if(player->hasRadar())
-            add(findCommandButton("Command_SpySatelliteScanFromShortcut"));
-        if(operationSalvageExtractionHasBase(player) || player->hasScience(operationSalvageSkillId(17)))
+        const CommandButton *satellite=findCommandButton("Command_SpySatelliteScanFromShortcut");
+        const SpecialPowerTemplate *satPower=satellite?satellite->getSpecialPowerTemplate():nullptr;
+        if(player->hasRadar() || (satPower && player->getSalvageSatelliteReadyFrame(satPower)>TheGameLogic->getFrame()))
+            add(satellite);
+        if(player->hasScience(operationSalvageSkillId(17)))
             add(skillButton(17,"SalvageShortcutExtraction","SSChinookDrop"));
+        const CommandSet *powers=findCommandSet(player->getPlayerTemplate()->getSpecialPowerShortcutCommandSet());
+        if(powers)
+            for(Int i=0;i<MAX_COMMANDS_PER_SET;++i)
+            {
+                const CommandButton *button=powers->getCommandButton(i);
+                const SpecialPowerTemplate *power=button?button->getSpecialPowerTemplate():nullptr;
+                if(!power || power->getSpecialPowerType()==SPECIAL_SPY_SATELLITE || !power->getReloadTime() ||
+                   (power->getRequiredScience()!=SCIENCE_INVALID && !player->hasScience(power->getRequiredScience())) ||
+                   !player->findMostReadyShortcutSpecialPowerOfType(power->getSpecialPowerType()))continue;
+                if(BitIsSet(button->getOptions(),NEED_UPGRADE))
+                {
+                    const UpgradeTemplate *upgrade=button->getUpgradeTemplate();
+                    if(upgrade && !player->hasUpgradeComplete(upgrade->getUpgradeMask()))continue;
+                }
+                add(button);
+            }
         for (Int slot = 0; slot < MAX_SPECIAL_POWER_SHORTCUTS; ++slot)
         {
             if (active[slot])
@@ -3909,6 +3956,37 @@ void ControlBar::updateSpecialPowerShortcut()
 		// is the command available
 
 		#if !RTS_GENERALS
+        if(command->getName().startsWithNoCase("SalvageCooldown"))
+        {
+            Player *player=ThePlayerList->getLocalPlayer();
+            Object *hero=player->findAnyExistingObjectWithThingTemplate(command->getThingTemplate());
+            Int percent=100;
+            if(hero && command->getName().compareNoCase("SalvageCooldownSnipe")==0)
+            {
+                for(Int slot=0;slot<WEAPONSLOT_COUNT;++slot)
+                {
+                    const Weapon *weapon=hero->getWeaponInWeaponSlot((WeaponSlotType)slot);
+                    if(!weapon || weapon->getDamageType()!=DAMAGE_KILLPILOT)continue;
+                    const UnsignedInt now=TheGameLogic->getFrame(),end=weapon->getPossibleNextShotFrame(),start=weapon->getLastReloadStartedFrame();
+                    if(end>now && end>start)percent=now>start?Int(100*(now-start)/(end-start)):0;
+                    break;
+                }
+            }
+            else if(hero)
+            {
+                const SpecialPowerType type=command->getName().compareNoCase("SalvageCooldownCash")==0?
+                    SPECIAL_BLACKLOTUS_STEAL_CASH_HACK:SPECIAL_BLACKLOTUS_CAPTURE_BUILDING;
+                const SpecialPowerModuleInterface *power=hero->findSpecialPowerModuleInterface(type);
+                if(power)percent=Int(power->getPercentReady()*100.0f);
+            }
+            win->winEnable(hero && !hero->isEffectivelyDead() && !hero->isDestroyed());
+            if(percent<100)
+            {
+                win->winSetStatus(WIN_STATUS_NOT_READY);
+                GadgetButtonDrawInverseClock(win,MAX(0,percent),m_buildUpClockColor);
+            }
+            continue;
+        }
         if(command->getName().startsWithNoCase("SalvageShortcut") && !command->getScienceVec().empty())
         {
             const Int skill=operationSalvageSkillIndex(command->getScienceVec()[0]);

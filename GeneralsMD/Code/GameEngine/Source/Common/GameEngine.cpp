@@ -4410,12 +4410,12 @@ static void privateSalvageSoloRescueProof()
     }
     if(!hero){checkpointTrace("SALVAGE_SOLO_QA_FAIL hero lost");stage=4;return;}
     extern bool operationSalvageHeroDowned(const Object *);
-    extern bool operationSalvageSoloRevivePending();
+    extern bool operationSalvageFreeRevivePending();
     if(stage>0)
     {
         if(operationSalvageHeroDowned(hero))
         {
-            if(stage==3 && !operationSalvageSoloRevivePending())
+            if(stage==3 && !operationSalvageFreeRevivePending())
             {checkpointTrace("SALVAGE_SOLO_QA_LIMIT_PASS");stage=4;}
             return;
         }
@@ -4430,6 +4430,43 @@ static void privateSalvageSoloRescueProof()
     DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
     dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000;dmg.in.m_kill=TRUE;hero->attemptDamage(&dmg);
     ++stage;next=frame+5;
+}
+
+static void privateSalvageMultiRescueProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_MULTI_RESCUE_QA",nullptr,0) ||
+       !operationSalvageOpeningEnabled())return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(frame!=50 && frame!=53)return;
+    static ObjectID first=INVALID_ID,second=INVALID_ID;
+    if(frame==50)
+    {
+        Object *a=nullptr,*b=nullptr;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()))
+            {
+                if(!a)a=o;
+                else if(o->getControllingPlayer()!=a->getControllingPlayer()){b=o;break;}
+            }
+        if(!a || !b){checkpointTrace("SALVAGE_MULTI_QA_FAIL missing heroes");return;}
+        first=a->getID();second=b->getID();
+        DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
+        dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000;dmg.in.m_kill=TRUE;
+        a->attemptDamage(&dmg);b->attemptDamage(&dmg);
+    }
+    else
+    {
+        Object *a=TheGameLogic->findObjectByID(first),*b=TheGameLogic->findObjectByID(second);
+        bool rescueA=false,rescueB=false;
+        for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+            if(o->getName().startsWithNoCase("salvage_rescue_"))
+            {
+                if(a && o->getControllingPlayer()==a->getControllingPlayer())rescueA=true;
+                if(b && o->getControllingPlayer()==b->getControllingPlayer())rescueB=true;
+            }
+        checkpointTrace(rescueA && rescueB?"SALVAGE_MULTI_QA_RESCUES_PASS":"SALVAGE_MULTI_QA_FAIL rescues");
+    }
 }
 
 // Isolated solo fixture. Use the actual ability, timer, damage path and
@@ -7407,7 +7444,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageSoloRescueProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageSoloRescueProof(); privateSalvageMultiRescueProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
             extern void privateSalvageTrainTick();
