@@ -138,6 +138,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameNetwork/WOLBrowser/WebBrowser.h"
 #include "GameNetwork/LANAPI.h"
 #include "GameNetwork/LANAPICallbacks.h"
+#include "GameNetwork/LANGameInfo.h"
 #include "GameNetwork/GameSpy/GameResultsThread.h"
 
 #include "Common/version.h"
@@ -5898,6 +5899,27 @@ static void runPrivateLanRecovery()
     }
 }
 
+static void privateUnlimitedAIMoneyTick()
+{
+    if(!TheGameInfo || !TheGameLogic || !ThePlayerList ||
+       !TheGameLogic->isInLanGame() || TheGameLogic->isInShellGame())
+        return;
+    if(TheGameLogic->getFrame()%30!=0)
+        return;
+    LANGameInfo *lan=static_cast<LANGameInfo*>(TheGameInfo);
+    if(!lan || !lan->getUnlimitedAIMoney())
+        return;
+    for(Int i=0;i<MAX_SLOTS;++i)
+    {
+        Player *player=ThePlayerList->getPlayerFromSlotIndex(i);
+        if(!player || player->getPlayerType()!=PLAYER_COMPUTER || player->isNeutralPlayer())
+            continue;
+        Money *money=player->getMoney();
+        if(money && money->countMoney()!=0x7FFFFFFFu)
+            money->setStartingCash(0x7FFFFFFFu);
+    }
+}
+
 // Ordinary opted-in private LAN matches acquire snapshots at deterministic
 // outside-update frame boundaries. Two fixed slots bound disk and journal size.
 // No candidate is trusted until unanimous recovery-time attestation.
@@ -7324,6 +7346,7 @@ void GameEngine::update()
             if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
+            privateUnlimitedAIMoneyTick();
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();
             privateExportContinuationProbe();
