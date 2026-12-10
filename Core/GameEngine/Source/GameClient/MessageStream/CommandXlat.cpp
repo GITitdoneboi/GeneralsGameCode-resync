@@ -319,6 +319,41 @@ static bool canSelectionCaptureSalvageTarget(const Object *target)
 	}
 	return false;
 }
+
+extern bool operationSalvageSnipeUnlocked(const Object *);
+static Object *salvagePassengerOnlySelection();
+static const Object *salvageJarmenVehicleChargeSource(const Object *target)
+{
+	if(!target || !target->isKindOf(KINDOF_VEHICLE) ||
+	   target->isKindOf(KINDOF_AIRCRAFT))
+		return nullptr;
+	const Player *local=ThePlayerList->getLocalPlayer();
+	if(!local || target->getControllingPlayer()==nullptr ||
+	   local->getRelationship(target->getTeam())!=ENEMIES)
+		return nullptr;
+	const DrawableList *selected=TheInGameUI->getAllSelectedDrawables();
+	if(selected)
+		for(DrawableListCIt it=selected->begin();it!=selected->end();++it)
+		{
+			const Object *source=*it?(*it)->getObject():nullptr;
+			if(source && source->getName().startsWithNoCase("salvage_hero_kell") &&
+			   source->getControllingPlayer()==local &&
+			   !operationSalvageSnipeUnlocked(source))
+				return source;
+		}
+	Object *container=salvagePassengerOnlySelection();
+	if(container)
+	{
+		const ContainedItemsList *items=container->getContain()?container->getContain()->getContainedItemsList():nullptr;
+		if(items)
+			for(const Object *rider:*items)
+				if(rider && rider->getName().startsWithNoCase("salvage_hero_kell") &&
+				   rider->getControllingPlayer()==local &&
+				   !operationSalvageSnipeUnlocked(rider))
+					return rider;
+	}
+	return nullptr;
+}
 #endif
 
 // A rider may select an occupied allied carrier without acquiring the
@@ -2608,6 +2643,28 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 	{
 		return handleSalvageCommand( obj, type );
 	}
+#if RTS_ZEROHOUR
+	else if(draw && obj && obj->isKindOf(KINDOF_VEHICLE) && !TheInGameUI->isInForceAttackMode())
+	{
+		const Object *kell=salvageJarmenVehicleChargeSource(obj);
+		if(kell)
+		{
+			const CommandSet *set=TheControlBar->findCommandSet(kell->getCommandSetString());
+			if(set)
+				for(Int i=0;i<MAX_COMMANDS_PER_SET;++i)
+				{
+					const CommandButton *charge=set->getCommandButton(i);
+					if(charge && charge->getCommandType()==GUI_COMMAND_SPECIAL_POWER &&
+					   charge->getSpecialPowerTemplate() &&
+					   charge->getSpecialPowerTemplate()->getSpecialPowerType()==SPECIAL_TIMED_CHARGES)
+					{
+						return issueSpecialPowerCommand(charge,type,draw,pos,nullptr);
+					}
+				}
+			if(kell)return GameMessage::MSG_INVALID;
+		}
+	}
+#endif
 	else if( draw && !TheInGameUI->isInForceAttackMode() &&
 					 TheInGameUI->canSelectedObjectsDoAction( InGameUI::ACTIONTYPE_ENTER_OBJECT, obj, InGameUI::SELECTION_ANY, true ) )
 	{
