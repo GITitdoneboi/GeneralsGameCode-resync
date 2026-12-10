@@ -6,6 +6,12 @@ existing GLA-style cash bounty, build a base, expand and defeat the enemy HQ.
 Enemy scouting parties should obey line of sight and report discoveries after
 a delay; interception prevents transmission. Escalation is intelligence-driven.
 
+With exactly one human commander, heroes have twice their normal maximum health.
+The first two incapacitations automatically call a free rescue helicopter
+that returns the hero to the starting area at half health. A helicopter lost
+or unable to complete its flight uses that rescue; the purchased extraction
+ability retains its separate cooldown.
+
 ## Current engine milestone
 Only operation_salvage.map / operation_salvage_test.map enable actual mode
 rules (plus an explicitly isolated QA test switch). Allied human-owned
@@ -395,7 +401,8 @@ restart once the opening checkpoint is available.
 
 On Iron Gorge, the scheduled train starts after one minute and repeats every
 five minutes. Salvage checkpoint format 23 is rejected because it was shipped
-with two incompatible layouts; newer checkpoints use version 24.
+with two incompatible layouts; new checkpoints use version 25 and retain
+the solo rescue state.
 
 USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Each FOB plans a compact road-aligned supply centre, power, barracks, defense and factory before construction. Patrols detect nearby player structures by their edges and return to their routes. Garrisoned Burton selects his rifle, can return fire with its extended range and prioritizes visible attackers.
 

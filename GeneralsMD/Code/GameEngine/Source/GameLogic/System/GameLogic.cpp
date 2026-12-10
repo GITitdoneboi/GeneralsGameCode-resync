@@ -928,6 +928,31 @@ extern ScienceType operationSalvageSkillId(Int);
 extern bool operationSalvageHeroDowned(const Object *);
 struct SalvageExtraction { ObjectID aircraft=INVALID_ID,target=INVALID_ID,base=INVALID_ID; UnsignedInt ready=0,deadline=0; Int phase=0; Coord3D pickup={}; };
 static SalvageExtraction salvageExtraction[3];
+static SalvageExtraction salvageSoloExtraction;
+static Coord3D salvageSoloDestination={};
+static Int salvageSoloRescuesUsed=0;
+static Bool salvageSoloHealthApplied=FALSE;
+
+// TheSuperHackers @feature Copilot 10/12/2026 Give a solo commander additional survivability.
+static bool operationSalvageSolo()
+{
+    if(!operationSalvageOpeningEnabled() || !ThePlayerList)return false;
+    Int humans=0;
+    for(Int i=0;i<ThePlayerList->getPlayerCount();++i)
+        if(operationSalvageParticipant(ThePlayerList->getNthPlayer(i)))++humans;
+    return humans==1;
+}
+
+bool operationSalvageSoloRevivePending()
+{
+    if(!operationSalvageSolo())return false;
+    if(salvageSoloExtraction.aircraft!=INVALID_ID)return true;
+    if(salvageSoloRescuesUsed>=2)return false;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+        if(operationSalvageHeroDowned(o) && !o->isDestroyed() && !o->isEffectivelyDead())
+            return true;
+    return false;
+}
 static Object *salvageExtractionBase(const Player *p, bool anyEligibleBase = false)
 {
     Object *best=nullptr;
@@ -948,7 +973,7 @@ bool operationSalvageExtractionHasBase(const Player *p)
 static bool salvageExtractionReserved(const Object *o)
 {
     for(const auto &m:salvageExtraction)if(m.aircraft!=INVALID_ID && m.target==o->getID())return true;
-    return false;
+    return salvageSoloExtraction.aircraft!=INVALID_ID && salvageSoloExtraction.target==o->getID();
 }
 static Object *salvageExtractionTarget(const Player *p,const Object *base)
 {
@@ -1069,7 +1094,7 @@ static void operationSalvageBurnTick()
         ++i;
     }
 }
-static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true,bool extractionState=true,bool trafficState=true,bool passState=true,bool trainState=true)
+static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true,bool extractionState=true,bool trafficState=true,bool passState=true,bool trainState=true,bool soloState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
     if(trainState)xfer->xferUnsignedInt(&salvageTrainNextFrame);
@@ -1209,6 +1234,24 @@ static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool e
     else if(load){for(Int i=0;i<3;++i)salvageAmmoReady[i]=salvageAmmoActive[i]=0;salvageBurns.clear();}
     if(extractionState){for(auto &m:salvageExtraction){xfer->xferObjectID(&m.aircraft);xfer->xferObjectID(&m.target);xfer->xferObjectID(&m.base);xfer->xferUnsignedInt(&m.ready);xfer->xferUnsignedInt(&m.deadline);xfer->xferInt(&m.phase);xfer->xferCoord3D(&m.pickup);if(m.phase<0 || m.phase>2)throw SC_INVALID_DATA;}}
     else if(load){for(auto &m:salvageExtraction)m=SalvageExtraction{};}
+    if(soloState)
+    {
+        xfer->xferBool(&salvageSoloHealthApplied);
+        xfer->xferInt(&salvageSoloRescuesUsed);
+        xfer->xferObjectID(&salvageSoloExtraction.aircraft);
+        xfer->xferObjectID(&salvageSoloExtraction.target);
+        xfer->xferUnsignedInt(&salvageSoloExtraction.deadline);
+        xfer->xferInt(&salvageSoloExtraction.phase);
+        xfer->xferCoord3D(&salvageSoloExtraction.pickup);
+        xfer->xferCoord3D(&salvageSoloDestination);
+        if(salvageSoloRescuesUsed<0 || salvageSoloRescuesUsed>2 ||
+           salvageSoloExtraction.phase<0 || salvageSoloExtraction.phase>2)throw SC_INVALID_DATA;
+    }
+    else if(load)
+    {
+        salvageSoloHealthApplied=FALSE;salvageSoloRescuesUsed=0;
+        salvageSoloExtraction=SalvageExtraction{};salvageSoloDestination={};
+    }
 }
 static Real salvageRoadDistance(const Coord3D &a,const Coord3D &b)
 {
@@ -5677,6 +5720,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 
 	const bool salvageCampaign = operationSalvageCampaignPreview() && (!loadingSaveGame || isInLanGame());
 	const bool salvageNetwork = salvageCampaign && TheGameInfo && isInLanGame();
+    salvageSoloHealthApplied=FALSE;salvageSoloRescuesUsed=0;
+    salvageSoloExtraction=SalvageExtraction{};salvageSoloDestination={};
 	if(salvageCampaign)
 	{
 		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
@@ -8960,13 +9005,81 @@ static void operationSalvageDownedVisual(Object *hero)
 	}
 }
 
+static void operationSalvageSoloTick()
+{
+    if(!operationSalvageSolo())return;
+    if(!salvageSoloHealthApplied)
+    {
+        for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
+            if(hero->isKindOf(KINDOF_HERO) && operationSalvageParticipant(hero->getControllingPlayer()))
+            {
+                BodyModuleInterface *body=hero->getBodyModule();
+                if(body)body->setMaxHealth(body->getMaxHealth()*2.0f,PRESERVE_RATIO);
+            }
+        salvageSoloHealthApplied=TRUE;
+    }
+    if(salvageSoloExtraction.aircraft!=INVALID_ID || salvageSoloRescuesUsed>=2)return;
+    Object *target=nullptr;
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+        if(operationSalvageHeroDowned(o) && !o->isDestroyed() && !o->isEffectivelyDead() &&
+           !salvageExtractionReserved(o) && (!target || o->getID()<target->getID()))
+            target=o;
+    if(!target)return;
+    if(target->isContained())
+    {
+        Object *container=target->getContainedBy();
+        Coord3D exit;
+        if(!container || !container->getContain() ||
+           !salvagePreviewFindSpot(*container->getPosition(),target->getTemplate(),target->getControllingPlayer(),exit))
+        {
+            DEBUG_LOG(("Salvage solo rescue unavailable: no safe exit for the downed hero\n"));
+            salvageSoloRescuesUsed=2;
+            return;
+        }
+        container->getContain()->removeFromContain(target,TRUE);
+        target->setLayer(LAYER_GROUND);
+        target->setPosition(&exit);
+    }
+    Coord3D destination;
+    const ThingTemplate *templ=TheThingFactory->findTemplate(AsciiString("AirF_AmericaVehicleChinook"));
+    if(!templ || (!operationSalvagePoint(AsciiString("InitialCameraPosition"),destination) &&
+                  !operationSalvagePoint(AsciiString("Player_1_Start"),destination)))
+    {
+        DEBUG_LOG(("Salvage solo rescue unavailable: missing aircraft template or starting point\n"));
+        salvageSoloRescuesUsed=2;
+        return;
+    }
+    Object *air=TheThingFactory->newObject(templ,target->getControllingPlayer()->getDefaultTeam());
+    if(!air || !air->getAI())
+    {
+        DEBUG_LOG(("Salvage solo rescue unavailable: aircraft creation or AI failed\n"));
+        if(air)TheGameLogic->destroyObject(air);
+        salvageSoloRescuesUsed=2;
+        return;
+    }
+    Coord3D pos=destination;pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y)+80.0f;
+    air->setPosition(&pos);
+    AsciiString name;name.format("salvage_rescue_%u",(unsigned)air->getID());air->setName(name);
+    BodyModuleInterface *body=air->getBodyModule();
+    if(body)body->setMaxHealth(body->getMaxHealth()*2.0f,FULLY_HEAL);
+    salvageSoloDestination=destination;
+    salvageSoloExtraction.aircraft=air->getID();salvageSoloExtraction.target=target->getID();
+    salvageSoloExtraction.deadline=TheGameLogic->getFrame()+90*LOGICFRAMES_PER_SECOND;
+    salvageSoloExtraction.phase=0;salvageSoloExtraction.pickup=*target->getPosition();
+    ++salvageSoloRescuesUsed;
+    target->clearDisabled(DISABLED_PARALYZED);
+    air->getAI()->aiMoveToPosition(target->getPosition(),CMD_FROM_SCRIPT);
+}
+
 extern void operationSalvageExtractionRope(Object *,const Coord3D &);
 static void operationSalvageExtractionTick()
 {
     if(!operationSalvageOpeningEnabled())return;
     const UnsignedInt now=TheGameLogic->getFrame();
-    for(auto &m:salvageExtraction)
+    for(Int index=0;index<4;++index)
     {
+        const bool solo=index==3;
+        auto &m=solo?salvageSoloExtraction:salvageExtraction[index];
         if(m.aircraft==INVALID_ID)continue;
         Object *air=TheGameLogic->findObjectByID(m.aircraft),*down=TheGameLogic->findObjectByID(m.target),*base=TheGameLogic->findObjectByID(m.base);
         auto finish=[&](bool rescue)
@@ -8974,10 +9087,10 @@ static void operationSalvageExtractionTick()
             if(down && operationSalvageHeroDowned(down))
             {
                 Coord3D pos=*down->getPosition();
-                if(rescue && base)
+                if(rescue)
                 {
-                    Coord3D desired=*base->getPosition();
-                    desired.x+=base->getGeometryInfo().getBoundingCircleRadius()+22;
+                    Coord3D desired=solo?salvageSoloDestination:*base->getPosition();
+                    if(base)desired.x+=base->getGeometryInfo().getBoundingCircleRadius()+22;
                     if(!salvagePreviewFindSpot(desired,down->getTemplate(),down->getControllingPlayer(),pos,base))rescue=false;
                 }
                 pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);down->setPosition(&pos);
@@ -8996,8 +9109,8 @@ static void operationSalvageExtractionTick()
             const UnsignedInt ready=m.ready;m=SalvageExtraction{};m.ready=ready;
         };
         if(!air || air->isEffectivelyDead() || air->isDestroyed() || !down || !operationSalvageHeroDowned(down) ||
-           !base || base->isEffectivelyDead() || base->isDestroyed() ||
-           (base->getControllingPlayer()!=air->getControllingPlayer() && air->getControllingPlayer()->getRelationship(base->getTeam())!=ALLIES))
+           (!solo && (!base || base->isEffectivelyDead() || base->isDestroyed() ||
+           (base->getControllingPlayer()!=air->getControllingPlayer() && air->getControllingPlayer()->getRelationship(base->getTeam())!=ALLIES))))
         {finish(false);continue;}
         AIUpdateInterface *ai=air->getAI();if(!ai){finish(false);continue;}
         const Coord3D &ap=*air->getPosition();
@@ -9017,14 +9130,15 @@ static void operationSalvageExtractionTick()
         {
             const Real f=1.0f-Real(m.deadline>now?m.deadline-now:0)/Real(3*LOGICFRAMES_PER_SECOND);
             Coord3D pos=m.pickup;pos.x+=(ap.x-pos.x)*f;pos.y+=(ap.y-pos.y)*f;pos.z+=(ap.z-8.0f-pos.z)*f;down->setPosition(&pos);
-            if(now>=m.deadline){m.phase=2;m.deadline=now+90*LOGICFRAMES_PER_SECOND;air->clearDisabled(DISABLED_HELD);ai->aiMoveToPosition(base->getPosition(),CMD_FROM_SCRIPT);}
+            if(now>=m.deadline){m.phase=2;m.deadline=now+90*LOGICFRAMES_PER_SECOND;air->clearDisabled(DISABLED_HELD);ai->aiMoveToPosition(solo?&salvageSoloDestination:base->getPosition(),CMD_FROM_SCRIPT);}
         }
         else
         {
             Coord3D pos=ap;pos.z-=8.0f;down->setPosition(&pos);
-            if(salvageRoadDistance(ap,*base->getPosition())<=50.0f*50.0f){finish(true);continue;}
+            const Coord3D &destination=solo?salvageSoloDestination:*base->getPosition();
+            if(salvageRoadDistance(ap,destination)<=50.0f*50.0f){finish(true);continue;}
             if(now>=m.deadline){finish(false);continue;}
-            if(now%30==0 && !ai->isMoving())ai->aiMoveToPosition(base->getPosition(),CMD_FROM_SCRIPT);
+            if(now%30==0 && !ai->isMoving())ai->aiMoveToPosition(&destination,CMD_FROM_SCRIPT);
         }
     }
 }
@@ -11202,6 +11316,7 @@ void GameLogic::update()
 	operationSalvageEnemyBaseTick();
     operationSalvagePerfRecord(5,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	salvageHeroInsertionTick();
+    operationSalvageSoloTick();
 	operationSalvageExtractionTick();
 	operationSalvageReviveTick();
     const auto recruitStamp=operationSalvagePerfStamp();
@@ -11457,7 +11572,7 @@ void GameLogic::update()
                 break;
             }
         }
-        if (participant && !survivingHero)
+        if (participant && !survivingHero && !operationSalvageSoloRevivePending())
         {
             ScriptAction *defeat = newInstance(ScriptAction)(ScriptAction::DEFEAT);
             TheScriptActions->executeAction(defeat);
@@ -12662,8 +12777,8 @@ void GameLogic::xfer( Xfer *xfer )
 #endif
 	    const bool checkpoint = (GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER", nullptr, 0) != 0 || (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_PRODUCTION_XFER",nullptr,0) && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) != 0 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_FRAME", nullptr, 0) != 0));
     const bool salvageCheckpoint=checkpoint && isInLanGame() && operationSalvageCampaignPreview();
-    // TheSuperHackers @bugfix Copilot 10/12/2026 Version the train timer in Salvage checkpoints.
-    const XferVersion currentVersion = salvageCheckpoint ? 24 : checkpoint ? 12 : ordinaryVersion;
+    // TheSuperHackers @feature Copilot 10/12/2026 Persist solo rescue state in Salvage checkpoints.
+    const XferVersion currentVersion = salvageCheckpoint ? 25 : checkpoint ? 12 : ordinaryVersion;
     if (xfer->getXferMode() == XFER_LOAD)
     {
         checkpointUpdateOrder.clear();
@@ -13093,7 +13208,7 @@ void GameLogic::xfer( Xfer *xfer )
         }
     }
     if(version>=13)
-        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19,version>=20,version>=21,version>=22,version>=23,version>=24);
+        xferSalvageScenarioState(xfer,version>=14,version>=15,version>=16,version>=17,version>=18,version>=19,version>=20,version>=21,version>=22,version>=23,version>=24,version>=25);
     else if(salvageCheckpoint && xfer->getXferMode()==XFER_LOAD)
         throw SC_INVALID_DATA; // Older USA05 snapshots omit simulation-critical patrol state.
 }

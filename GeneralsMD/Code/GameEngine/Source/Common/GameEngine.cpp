@@ -4376,6 +4376,62 @@ static void privateSalvageInterruptProof()
     }
 }
 
+// TheSuperHackers @feature Copilot 10/12/2026 Exercise the solo rescue through native damage and flight.
+static void privateSalvageSoloRescueProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_SOLO_RESCUE_QA",nullptr,0) ||
+       !operationSalvageOpeningEnabled())return;
+    static Int stage=0;
+    static UnsignedInt next=0;
+    static ObjectID heroID=INVALID_ID;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(stage==4 || frame<30 || frame<next)return;
+    Object *hero=heroID==INVALID_ID?nullptr:TheGameLogic->findObjectByID(heroID);
+    if(stage==0)
+    {
+        for(Object *o=TheGameLogic->getFirstObject();o;)
+        {
+            Object *nextObject=o->getNextObject();
+            if(o->isKindOf(KINDOF_HERO) && operationSalvageParticipant(o->getControllingPlayer()))
+            {
+                if(!hero)hero=o;
+                else TheGameLogic->destroyObject(o);
+            }
+            o=nextObject;
+        }
+        if(!hero){checkpointTrace("SALVAGE_SOLO_QA_FAIL missing hero");stage=4;return;}
+        heroID=hero->getID();
+        Object *baseline=TheThingFactory->newObject(hero->getTemplate(),hero->getControllingPlayer()->getDefaultTeam());
+        const bool doubled=baseline && baseline->getBodyModule() &&
+            hero->getBodyModule()->getMaxHealth()==2.0f*baseline->getBodyModule()->getMaxHealth();
+        if(baseline)TheGameLogic->destroyObject(baseline);
+        checkpointTrace(doubled?"SALVAGE_SOLO_QA_HEALTH_PASS":"SALVAGE_SOLO_QA_FAIL health");
+    }
+    if(!hero){checkpointTrace("SALVAGE_SOLO_QA_FAIL hero lost");stage=4;return;}
+    extern bool operationSalvageHeroDowned(const Object *);
+    extern bool operationSalvageSoloRevivePending();
+    if(stage>0)
+    {
+        if(operationSalvageHeroDowned(hero))
+        {
+            if(stage==3 && !operationSalvageSoloRevivePending())
+            {checkpointTrace("SALVAGE_SOLO_QA_LIMIT_PASS");stage=4;}
+            return;
+        }
+        Waypoint *start=TheTerrainLogic->getWaypointByName(AsciiString("InitialCameraPosition"));
+        if(!start){checkpointTrace("SALVAGE_SOLO_QA_FAIL start");stage=4;return;}
+        const Real dx=hero->getPosition()->x-start->getLocation()->x;
+        const Real dy=hero->getPosition()->y-start->getLocation()->y;
+        if(dx*dx+dy*dy>120.0f*120.0f || hero->getBodyModule()->getHealth()<=1.0f)
+        {checkpointTrace("SALVAGE_SOLO_QA_FAIL destination");stage=4;return;}
+        checkpointTrace(stage==1?"SALVAGE_SOLO_QA_FIRST_PASS":"SALVAGE_SOLO_QA_SECOND_PASS");
+    }
+    DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
+    dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000;dmg.in.m_kill=TRUE;hero->attemptDamage(&dmg);
+    ++stage;next=frame+5;
+}
+
 // Isolated solo fixture. Use the actual ability, timer, damage path and
 // stock victory transitions, not a counterfeit result in the test code.
 static void privateSalvageVehicleProof()
@@ -7351,7 +7407,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageSoloRescueProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
             extern void privateSalvageTrainTick();

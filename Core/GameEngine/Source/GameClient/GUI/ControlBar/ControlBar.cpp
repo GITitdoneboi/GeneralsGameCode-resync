@@ -3554,7 +3554,7 @@ void ControlBar::populateSpecialPowerShortcut( Player *player)
                 role==1?"SSToxinShells":"SNECMAttack"));
         if(player->hasRadar())
             add(findCommandButton("Command_SpySatelliteScanFromShortcut"));
-        if(operationSalvageExtractionHasBase(player))
+        if(operationSalvageExtractionHasBase(player) || player->hasScience(operationSalvageSkillId(17)))
             add(skillButton(17,"SalvageShortcutExtraction","SSChinookDrop"));
         for (Int slot = 0; slot < MAX_SPECIAL_POWER_SHORTCUTS; ++slot)
         {
