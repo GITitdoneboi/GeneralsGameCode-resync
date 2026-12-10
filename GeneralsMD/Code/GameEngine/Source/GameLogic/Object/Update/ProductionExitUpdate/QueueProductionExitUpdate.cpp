@@ -100,6 +100,50 @@ void QueueProductionExitUpdate::exitObjectViaDoor( Object *newObj, ExitDoorType 
 		createPoint.y = loc.Y;
 		createPoint.z = loc.Z;
 
+		// Never stack newly produced vehicles on top of one another. This is
+		// especially important when a factory is beside a cliff or footprint
+		// edge; move the creation point to the nearest open passable cell.
+		for (Int ring=1;ring<=6;++ring)
+		{
+			Bool occupied=FALSE;
+			for (Object *other=TheGameLogic->getFirstObject();other;other=other->getNextObject())
+			{
+				if(other!=newObj && other->isKindOf(KINDOF_VEHICLE))
+				{
+					const Coord3D *p=other->getPosition();
+					if(p && (p->x-createPoint.x)*(p->x-createPoint.x)+(p->y-createPoint.y)*(p->y-createPoint.y)<35.0f*35.0f)
+					{occupied=TRUE;break;}
+				}
+			}
+			if(!occupied)break;
+			Coord3D candidate=createPoint;Bool clear=FALSE;
+			for(Int direction=0;direction<8;++direction)
+			{
+				const Real heading=creationObject->getOrientation()+(Real)direction*3.141592653589793f/4.0f;
+				candidate=createPoint;
+				candidate.x+=(Real)Cos(heading)*ring*25.0f;
+				candidate.y+=(Real)Sin(heading)*ring*25.0f;
+				candidate.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(candidate.x,candidate.y):0.0f;
+				if(TheTerrainLogic && TheTerrainLogic->isUnderwater(candidate.x,candidate.y))continue;
+				Int cellX=REAL_TO_INT(candidate.x/PATHFIND_CELL_SIZE);
+				Int cellY=REAL_TO_INT(candidate.y/PATHFIND_CELL_SIZE);
+				PathfindCell *cell=TheAI->pathfinder()->getCell(LAYER_GROUND,cellX,cellY);
+				if(!cell || cell->getType()==PathfindCell::CELL_CLIFF ||
+				   cell->getType()==PathfindCell::CELL_WATER ||
+				   cell->getType()==PathfindCell::CELL_IMPASSABLE)continue;
+				clear=TRUE;
+				for(Object *other=TheGameLogic->getFirstObject();other;other=other->getNextObject())
+				{
+					const Coord3D *p=other->getPosition();
+					if(other!=newObj && p &&
+					   (p->x-candidate.x)*(p->x-candidate.x)+(p->y-candidate.y)*(p->y-candidate.y)<35.0f*35.0f)
+					{clear=FALSE;break;}
+				}
+				if(clear){createPoint=candidate;break;}
+			}
+			if(clear)break;
+		}
+
 		newObj->setPosition( &createPoint );
 		newObj->setOrientation( exitAngle );
 

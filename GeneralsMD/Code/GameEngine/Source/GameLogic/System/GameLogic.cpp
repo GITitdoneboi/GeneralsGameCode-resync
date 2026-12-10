@@ -107,6 +107,7 @@
 #include "GameLogic/Module/CreateModule.h"
 #include "GameLogic/Module/DestroyModule.h"
 #include "GameLogic/Module/OpenContain.h"
+#include "GameLogic/Module/RailroadGuideAIUpdate.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/PolygonTrigger.h"
 #include "GameLogic/ScriptActions.h"
@@ -772,6 +773,70 @@ static bool salvageRoadAgentAssigned(ObjectID id)
 	return false;
 }
 static UnsignedInt salvageBuildRetryFrame[13]={};
+static UnsignedInt salvageTrainNextFrame=0;
+static void privateSalvageTrainTrace(const char *action,Object *train)
+{
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-train-schedule.tsv");
+    if(FILE *out=fopen(path.str(),"a"))
+    {
+        fseek(out,0,SEEK_END);
+        if(ftell(out)==0)fprintf(out,"frame\taction\tobject_id\tx\ty\tnext_frame\n");
+        fprintf(out,"%u\t%s\t%u\t%.1f\t%.1f\t%u\n",TheGameLogic->getFrame(),action,
+            train?(unsigned)train->getID():0,train?(double)train->getPosition()->x:-1.0,
+            train?(double)train->getPosition()->y:-1.0,salvageTrainNextFrame);
+        fclose(out);
+    }
+}
+void privateSalvageTrainTick()
+{
+    if(!TheGlobalData || !TheGameLogic || !ThePlayerList || !TheThingFactory ||
+       !TheGlobalData->m_mapName.endsWithNoCase("Maps\\MD_CHI05\\MD_CHI05.map"))
+        return;
+    if(!operationSalvageOpeningEnabled() || !TheGameLogic->isInLanGame())
+        return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(!salvageTrainNextFrame)
+        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
+    if(frame<salvageTrainNextFrame)
+        return;
+    Player *neutral=ThePlayerList->getNeutralPlayer();
+    if(!neutral)
+        return;
+    const ThingTemplate *trainTemplate=TheThingFactory->findTemplate(AsciiString("TrainEngine"));
+    if(!trainTemplate)
+    {
+        privateSalvageTrainTrace("template_missing",nullptr);
+        salvageTrainNextFrame=frame+300*LOGICFRAMES_PER_SECOND;
+        return;
+    }
+    Object *existing=nullptr;
+    for(Object *object=TheGameLogic->getFirstObject();object;object=object->getNextObject())
+    {
+        if(!object->isDestroyed() && !object->isEffectivelyDead() &&
+           object->getTemplate()->getName().compareNoCase("TrainEngine")==0)
+        {existing=object;break;}
+    }
+    if(existing)
+    {
+        static const NameKeyType railroadKey=NAMEKEY("RailroadBehavior");
+        RailroadBehavior *railroad=static_cast<RailroadBehavior*>(existing->findUpdateModule(railroadKey));
+        if(railroad)
+            railroad->destroyTheWholeTrainNow();
+        else
+            TheGameLogic->destroyObject(existing);
+    }
+    Coord3D pos={4830.9f,-154.1f,0.0f};
+    pos.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(pos.x,pos.y):0.0f;
+    Real angle=-1.629f;
+    Object *train=placeObjectAtPosition(0,AsciiString("TrainEngine"),pos,neutral,neutral->getPlayerTemplate(),&angle);
+    if(train)
+    {
+        train->setName(AsciiString("salvage_iron_gorge_train"));
+        neutral->onUnitCreated(nullptr, train);
+    }
+    salvageTrainNextFrame=frame+300*LOGICFRAMES_PER_SECOND;
+    privateSalvageTrainTrace(train?"spawn":"spawn_failed",train);
+}
 struct SalvageExpansionSite
 {
     Coord3D center, target;
@@ -1001,6 +1066,9 @@ static void operationSalvageBurnTick()
 static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true,bool extractionState=true,bool trafficState=true,bool passState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
+    xfer->xferUnsignedInt(&salvageTrainNextFrame);
+    if(load && !salvageTrainNextFrame)
+        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
     if(rebuildTimers)
         for(auto &retry:salvageBuildRetryFrame)xfer->xferUnsignedInt(&retry);
     else if(load)
@@ -3563,7 +3631,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     if(len<10.0f)return;
     const Real fx=dx/len,fy=dy/len;
     Real best=0; Real clearance=0;
-    Real opposing=0; bool nearby=false;
+    Real opposing=0; bool nearby=false; bool hullConflict=false; ObjectID clearanceVehicle=INVALID_ID;
     const bool sample=(frame+(UnsignedInt)unit->getID())%15==0;
     Real nearest=300.0f*300.0f, nearLong=0,nearSide=0,nearSpeed=0,closing=0,nearHeading=0;
     ObjectID nearID=INVALID_ID;
@@ -3605,6 +3673,13 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             const Real hullGap=-behind-radii;
             if(fabs(side)<radii+12.0f && hullGap<gap)
             {leader=v->getID();gap=hullGap;leaderSpeed=(std::max)(0.0f,forward);}
+        }
+        // Check clearance relative to the road centre, not the displaced infantry.
+        if(infantry && traffic->trafficOffset!=0)
+        {
+            const Real margin=unit->getGeometryInfo().getBoundingCircleRadius()+v->getGeometryInfo().getBoundingCircleRadius()+20.0f;
+            if(fabs(side+actual)<margin+30.0f && fabs(behind)<margin)
+            {hullConflict=true;clearanceVehicle=v->getID();}
         }
         if(fabs(side)>85.0f)continue;
         if(behind<0 && behind>=-250.0f && (forward< -0.05f || heading< -0.5f))
@@ -3778,14 +3853,16 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }
     }
     const Real weight=(std::max)(best,opposing);
-    if(weight>0 || (infantry && nearby && traffic->trafficOffset!=0))
+    if(infantry && hullConflict)traffic->passTarget=clearanceVehicle;
+    if(infantry && !hullConflict && best<=0 && frame>=traffic->trafficUntil)traffic->passTarget=INVALID_ID;
+    if(infantry?(best>0 || hullConflict || (nearby && traffic->trafficOffset!=0)):weight>0)
         traffic->trafficUntil=frame+(infantry?5:3)*LOGICFRAMES_PER_SECOND;
-    // Infantry keep a proactive shoulder even when no vehicle is nearby.
+    // Infantry yield predictively only for a detected vehicle conflict.
     // Existing signed offset persists the selected side across simulation frames.
-    Real desired=infantry?(std::max)(45.0f,clearance+20.0f):30.0f*weight;
+    Real desired=infantry?(best>0.0f?(std::max)(45.0f,clearance+20.0f):0.0f):30.0f*weight;
     if(frame<traffic->trafficUntil)desired=(std::max)(desired,fabs(traffic->trafficOffset));
     if(traffic->trafficOffset<0)desired=-desired;
-    const Real step=(infantry?2.5f:0.7f)*(std::min)(3u,frame-traffic->trafficFrame);
+    const Real step=(infantry?(desired==0.0f?0.5f:2.5f):0.7f)*(std::min)(3u,frame-traffic->trafficFrame);
     traffic->trafficFrame=frame;
     traffic->trafficOffset+=(std::max)(-step,(std::min)(step,desired-traffic->trafficOffset));
     auto logTraffic=[&](const char *result)
@@ -3802,29 +3879,51 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }
     };
     if(fabs(traffic->trafficOffset)<0.01f){logTraffic("no_offset");return;}
+    // Keep moving on the native path during a brief failed-shoulder retry interval.
+    // Infantry reuse serialized vehicle-only pass fields for the blocked segment and position.
+    const bool escape=infantry && best>0 && nearby && traffic->lastProgress && frame-traffic->lastProgress>=LOGICFRAMES_PER_SECOND;
+    if(infantry && traffic->retryAfter)
+    {
+        const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
+        if(!escape && !hullConflict && frame<traffic->trafficUntil && traffic->passSide==index && along-traffic->passOffset<20.0f)
+        {logTraffic("direct_retry");return;}
+        traffic->retryAfter=0;
+    }
     // Bias the forward target gently; never issue a new move or stop order.
     const Real shift=fabs(traffic->trafficOffset);
     const Real nx=fy,ny=-fx;
-    // Try the preferred shoulder, then the opposite shoulder, then narrower offsets.
-    for(Int side=0;side<(infantry?6:1);++side)
+    // Prefer the committed shoulder; try the other side only before lateral displacement.
+    for(Int side=0;side<(infantry?(escape?8:4):1);++side)
     {
-        const Real sign=(traffic->trafficOffset<0?-1.0f:1.0f)*((side%2)?-1.0f:1.0f);
+        const Real preferredSign=traffic->trafficOffset<0?-1.0f:1.0f;
+        const Real sign=preferredSign*((escape && side>=4)?-1.0f:1.0f);
+
         Coord3D candidate=goal;
-        const Real shoulderShift=shift*(infantry?(1.0f-0.25f*(side/2)):1.0f);
+        const Real shoulderShift=shift*(infantry?(1.0f-0.25f*(side%4)):1.0f);
+        if(infantry)
+        {
+            const Real limit=escape?25.0f:8.0f;
+            const Real lateral=actual+(std::max)(-limit,(std::min)(limit,shoulderShift*sign-actual));
+            if(escape){candidate=pos;candidate.x+=fx*5.0f+nx*(lateral-actual);candidate.y+=fy*5.0f+ny*(lateral-actual);if(fabs(lateral-actual)<4.0f)continue;}
+            else if(!routePoint(35.0f,lateral,candidate))continue;
+        }
+        else
         {
             const Real along=(pos.x-start->x)*fx+(pos.y-start->y)*fy;
-            const Real ahead=(std::min)(len,along+(infantry?12.0f:45.0f));
-            if(ahead<=along+2.0f && !infantry){logTraffic("segment_end");continue;}
+            const Real ahead=(std::min)(len,along+(infantry?20.0f:45.0f));
+            if(ahead<=along+2.0f){logTraffic("segment_end");continue;}
+
             candidate.x=start->x+fx*ahead+nx*shoulderShift*sign;
             candidate.y=start->y+fy*ahead+ny*shoulderShift*sign;
         }
 
+        if(infantry && (candidate.x-pos.x)*fx+(candidate.y-pos.y)*fy<=2.0f)continue;
         if(TheTerrainLogic->isUnderwater(candidate.x,candidate.y)){logTraffic("water");continue;}
         candidate.z=TheTerrainLogic->getGroundHeight(candidate.x,candidate.y);
         auto *path=TheAI->pathfinder();
         if(!unit->getAI()->isValidLocomotorPosition(&candidate)){logTraffic("invalid_position");continue;}
         if(!path->isGroundPathPassable(false,pos,unit->getLayer(),candidate,1)){logTraffic("blocked_path");continue;}
-        goal=candidate;traffic->trafficOffset=shoulderShift*sign;logTraffic(side?"accepted_alternate":"accepted");
+        goal=candidate; if(!infantry || sign!=preferredSign)traffic->trafficOffset=shift*sign; logTraffic(escape?"deadlock_escape":(hullConflict?"clearance_hold":(side?"accepted_alternate":"accepted")));
         if(infantry && (TheGameLogic->getFrame()+static_cast<UnsignedInt>(unit->getID()))%30==0)
         {
             AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-yield.tsv");
@@ -3836,6 +3935,7 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
         }
         return;
     }
+    if(infantry){traffic->retryAfter=1;traffic->passSide=index;traffic->passOffset=(pos.x-start->x)*fx+(pos.y-start->y)*fy;logTraffic("direct_fallback");}
 }
 
 static bool salvageRoadPatrolTick(Object *scout, AIUpdateInterface *ai)
@@ -5574,6 +5674,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	{
 		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
         for(auto &retry:salvageBuildRetryFrame)retry=0;
+        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
         salvageExpansionSites.clear();salvageExpansionSearches.clear();salvageExpansionNextAttempt=0;
         salvageEconomyJob={};salvageEconomyReserve=0;
         salvageTravelStates.clear();
@@ -9151,6 +9252,34 @@ static bool salvageExpansionLegal(Object *dozer, Player *owner, const ThingTempl
         BuildAssistant::TERRAIN_RESTRICTIONS|BuildAssistant::NO_OBJECT_OVERLAP|BuildAssistant::CLEAR_PATH,dozer,owner);
     if(TheTerrainVisual)TheTerrainVisual->removeAllBibs();
     if(legal!=LBC_OK)return false;
+    if(plan->isKindOf(KINDOF_FS_WARFACTORY))
+    {
+        const Real radius=plan->getTemplateGeometryInfo().getBoundingCircleRadius();
+        Int clearDirections=0;
+        for(Int direction=0;direction<8;++direction)
+        {
+            const Real heading=angle+(Real)direction*3.141592653589793f/4.0f;
+            Coord3D exit=pos;
+            exit.x+=(Real)Cos(heading)*(radius+150.0f);
+            exit.y+=(Real)Sin(heading)*(radius+150.0f);
+            if(exit.x<extent.lo.x+30||exit.y<extent.lo.y+30||
+               exit.x>extent.hi.x-30||exit.y>extent.hi.y-30||
+               TheTerrainLogic->isUnderwater(exit.x,exit.y))continue;
+            exit.z=TheTerrainLogic->getGroundHeight(exit.x,exit.y);
+            Int cellX=REAL_TO_INT(exit.x/PATHFIND_CELL_SIZE);
+            Int cellY=REAL_TO_INT(exit.y/PATHFIND_CELL_SIZE);
+            PathfindCell *cell=TheAI->pathfinder()->getCell(LAYER_GROUND,cellX,cellY);
+            if(!cell || cell->getType()==PathfindCell::CELL_CLIFF ||
+               cell->getType()==PathfindCell::CELL_WATER ||
+               cell->getType()==PathfindCell::CELL_IMPASSABLE ||
+               fabs(exit.z-pos.z)>100.0f)continue;
+            if(dozer->getAI() &&
+               TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+                   dozer->getAI()->getLocomotorSet(),&pos,&exit))
+                ++clearDirections;
+        }
+        if(clearDirections<2)return false;
+    }
     // The native CLEAR_PATH check already uses this same pathfinder in retail-compatible builds.
     // Other pathfinders use a separate UI approximation, so retain the simulation check there.
 #if RTS_GENERALS && RETAIL_COMPATIBLE_PATHFINDING
@@ -9410,6 +9539,57 @@ static bool salvageFindExpansionBuilding(Object *dozer,Player *owner,const Thing
             }
     return false;
 }
+// Keep produced vehicles from being assigned a cliff, water or enclosed
+// natural rally point. This runs after the native building exists, so module
+// exit data and the real footprint are authoritative.
+static bool salvageFactoryExitReady(Object *factory,Object *builder)
+{
+    if(!factory || !builder || !factory->isKindOf(KINDOF_FS_WARFACTORY))
+        return true;
+    ExitInterface *exit=factory->getObjectExitInterface();
+    if(!exit)return true;
+    Coord3D origin;
+    if(!exit->getExitPosition(origin))origin=*factory->getPosition();
+    origin.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(origin.x,origin.y):0.0f;
+    Coord3D natural;
+    if(!exit->getNaturalRallyPoint(natural,TRUE))
+        natural=*factory->getPosition();
+    natural.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(natural.x,natural.y):0.0f;
+    Int originCellX=REAL_TO_INT(origin.x/PATHFIND_CELL_SIZE);
+    Int originCellY=REAL_TO_INT(origin.y/PATHFIND_CELL_SIZE);
+    PathfindCell *originCell=TheAI->pathfinder()->getCell(LAYER_GROUND,originCellX,originCellY);
+    if(!originCell || originCell->getType()==PathfindCell::CELL_CLIFF ||
+       originCell->getType()==PathfindCell::CELL_WATER ||
+       originCell->getType()==PathfindCell::CELL_IMPASSABLE ||
+       TheTerrainLogic->isUnderwater(origin.x,origin.y))
+        return false;
+    auto clear=[&](const Coord3D &point)
+    {
+        if(TheTerrainLogic->isUnderwater(point.x,point.y))return false;
+        Int cellX=REAL_TO_INT(point.x/PATHFIND_CELL_SIZE);
+        Int cellY=REAL_TO_INT(point.y/PATHFIND_CELL_SIZE);
+        PathfindCell *cell=TheAI->pathfinder()->getCell(LAYER_GROUND,cellX,cellY);
+        if(!cell || cell->getType()==PathfindCell::CELL_CLIFF ||
+           cell->getType()==PathfindCell::CELL_WATER ||
+           cell->getType()==PathfindCell::CELL_IMPASSABLE)return false;
+        return builder->getAI() &&
+            TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+                builder->getAI()->getLocomotorSet(),&origin,&point);
+    };
+    if(clear(natural)){exit->setRallyPoint(&natural);return true;}
+    const Real radius=factory->getGeometryInfo().getBoundingCircleRadius()+120.0f;
+    for(Real distance=radius;distance<=radius+240.0f;distance+=60.0f)
+        for(Int direction=0;direction<8;++direction)
+        {
+            const Real heading=factory->getOrientation()+direction*3.141592653589793f/4.0f;
+            Coord3D point=*factory->getPosition();
+            point.x+=(Real)Cos(heading)*distance;
+            point.y+=(Real)Sin(heading)*distance;
+            point.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(point.x,point.y):0.0f;
+            if(clear(point)){exit->setRallyPoint(&point);return true;}
+        }
+    return false;
+}
 static bool salvageExpansionAssigned(ObjectID id)
 {
     for(const auto &site:salvageExpansionSites)if(site.stage>=0 && site.stage<5 && site.builder==id)return true;
@@ -9547,6 +9727,15 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
     if(Object *built=TheBuildAssistant->buildObjectNow(builder,plan,&pos,site.angle,owner))
     {
         built->setName(salvageExpansionBuildingName(working,site.stage));
+        if(built->isKindOf(KINDOF_FS_WARFACTORY) && !salvageFactoryExitReady(built,builder))
+        {
+            salvageExpansionTrace(working,site,"unsafe_factory_exit");
+            TheGameLogic->destroyObject(built);
+            site.foundation=INVALID_ID;
+            site.targetChosen=FALSE;
+            site.deadline=frame+70*LOGICFRAMES_PER_SECOND;
+            return;
+        }
         site.foundation=built->getID();site.deadline=frame+80*LOGICFRAMES_PER_SECOND;
         salvageExpansionTrace(working,site,"native_construction");
     }

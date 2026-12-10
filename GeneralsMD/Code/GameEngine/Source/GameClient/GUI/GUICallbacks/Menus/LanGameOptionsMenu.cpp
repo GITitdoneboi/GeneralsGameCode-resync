@@ -150,9 +150,26 @@ static NameKeyType checkboxResyncID = NAMEKEY_INVALID;
 static bool resyncEnabled=false;
 static bool updatingResyncCheckbox=false;
 static bool updatingSalvageFogCheckbox=false;
+static GameWindow *checkboxUnlimitedAIMoney = nullptr;
+static NameKeyType checkboxUnlimitedAIMoneyID = NAMEKEY_INVALID;
+static bool updatingUnlimitedAIMoney=false;
 extern bool privateLanLobbyBegin();
 extern bool privateLanLobbyOptedIn();
 extern bool privateLanLobbySetOptIn(bool enabled);
+static void handleUnlimitedAIMoneyClick()
+{
+    if(updatingUnlimitedAIMoney || s_isIniting || !TheLAN) return;
+    LANGameInfo *game=TheLAN->GetMyGame();
+    if(!game || !game->amIHost() || !checkboxUnlimitedAIMoney) return;
+    const Bool enabled=GadgetCheckBoxIsChecked(checkboxUnlimitedAIMoney);
+    if(enabled != game->getUnlimitedAIMoney())
+    {
+        game->setUnlimitedAIMoney(enabled);
+        game->resetAccepted();
+        TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+        lanUpdateSlotList();
+    }
+}
 extern bool privateLanLobbyCanAccept();
 extern bool privateLanLobbyHostRequiresOptIn();
 extern bool applyPrivateLanSessionCode(const char *code);
@@ -291,6 +308,43 @@ static void createSuperweaponDropdown()
         checkboxLimitSuperweapons->winSetTooltip(UnicodeString(L"Checked: normal exploration and enemy visibility. Unchecked: reveal the whole map for the heroes. The radar station still enables the minimap."));
         checkboxLimitSuperweapons->winHide(FALSE);
         checkboxLimitSuperweapons->winEnable(TheLAN->AmIHost());
+        if(!checkboxUnlimitedAIMoney)
+        {
+            checkboxUnlimitedAIMoneyID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:UnlimitedAIMoneyToggle");
+            checkboxUnlimitedAIMoney=TheWindowManager->winGetWindowFromId(parentLanGameOptions,checkboxUnlimitedAIMoneyID);
+            if(!checkboxUnlimitedAIMoney)
+            {
+                Int x=0,y=0,w=0,h=0;
+                checkboxLimitSuperweapons->winGetPosition(&x,&y);
+                checkboxLimitSuperweapons->winGetSize(&w,&h);
+                checkboxUnlimitedAIMoney=TheWindowManager->gogoGadgetCheckbox(
+                    checkboxLimitSuperweapons->winGetParent(),
+                    WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,
+                    x+w+12,y,w,h,
+                    checkboxLimitSuperweapons->winGetInstanceData(),
+                    checkboxLimitSuperweapons->winGetFont(),FALSE);
+                if(checkboxUnlimitedAIMoney)
+                {
+                    checkboxUnlimitedAIMoney->winSetWindowId(checkboxUnlimitedAIMoneyID);
+                    checkboxUnlimitedAIMoney->winSetOwner(parentLanGameOptions);
+                    GadgetCheckBoxSetText(checkboxUnlimitedAIMoney,UnicodeString(L"Unlimited AI Money"));
+                    checkboxUnlimitedAIMoney->winSetTooltip(UnicodeString(L"Challenge mode: keep AI players at unlimited funds while they build and reinforce."));
+                }
+            }
+        }
+        if(checkboxUnlimitedAIMoney)
+        {
+            LANGameInfo *game=TheLAN?TheLAN->GetMyGame():nullptr;
+            checkboxUnlimitedAIMoney->winHide(FALSE);
+            checkboxUnlimitedAIMoney->winEnable(TheLAN->AmIHost());
+            if(game)
+            {
+                updatingUnlimitedAIMoney=true;
+                if(GadgetCheckBoxIsChecked(checkboxUnlimitedAIMoney)!=game->getUnlimitedAIMoney())
+                    GadgetCheckBoxSetChecked(checkboxUnlimitedAIMoney,game->getUnlimitedAIMoney());
+                updatingUnlimitedAIMoney=false;
+            }
+        }
         return;
     }
     superweaponDropdownID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:SuperweaponDropdown");
@@ -338,6 +392,43 @@ static void createSuperweaponDropdown()
     }
     checkboxLimitSuperweapons->winHide(TRUE);
     superweaponDropdown->winEnable(TheLAN->AmIHost());
+    if(!checkboxUnlimitedAIMoney)
+    {
+        checkboxUnlimitedAIMoneyID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:UnlimitedAIMoneyToggle");
+        checkboxUnlimitedAIMoney=TheWindowManager->winGetWindowFromId(parentLanGameOptions,checkboxUnlimitedAIMoneyID);
+        if(!checkboxUnlimitedAIMoney)
+        {
+            Int x=0,y=0,w=0,h=0;
+            checkboxLimitSuperweapons->winGetPosition(&x,&y);
+            checkboxLimitSuperweapons->winGetSize(&w,&h);
+            checkboxUnlimitedAIMoney=TheWindowManager->gogoGadgetCheckbox(
+                checkboxLimitSuperweapons->winGetParent(),
+                WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,
+                x+w+12,y,w,h,
+                checkboxLimitSuperweapons->winGetInstanceData(),
+                checkboxLimitSuperweapons->winGetFont(),FALSE);
+            if(checkboxUnlimitedAIMoney)
+            {
+                checkboxUnlimitedAIMoney->winSetWindowId(checkboxUnlimitedAIMoneyID);
+                checkboxUnlimitedAIMoney->winSetOwner(parentLanGameOptions);
+                GadgetCheckBoxSetText(checkboxUnlimitedAIMoney,UnicodeString(L"Unlimited AI Money"));
+                checkboxUnlimitedAIMoney->winSetTooltip(UnicodeString(L"Challenge mode: keep AI players supplied with unlimited funds."));
+            }
+        }
+    }
+    if(checkboxUnlimitedAIMoney)
+    {
+        LANGameInfo *game=TheLAN?TheLAN->GetMyGame():nullptr;
+        checkboxUnlimitedAIMoney->winHide(FALSE);
+        checkboxUnlimitedAIMoney->winEnable(TheLAN->AmIHost());
+        if(game)
+        {
+            updatingUnlimitedAIMoney=true;
+            if(GadgetCheckBoxIsChecked(checkboxUnlimitedAIMoney)!=game->getUnlimitedAIMoney())
+                GadgetCheckBoxSetChecked(checkboxUnlimitedAIMoney,game->getUnlimitedAIMoney());
+            updatingUnlimitedAIMoney=false;
+        }
+    }
 }
 
 static void createCameraHeightDropdown()
@@ -554,6 +645,17 @@ static void lockSalvageLobbyControls()
         if(GadgetCheckBoxIsChecked(checkboxLimitSuperweapons)!=game->getSalvageFogOfWar())
             GadgetCheckBoxSetChecked(checkboxLimitSuperweapons,game->getSalvageFogOfWar());
         updatingSalvageFogCheckbox=false;
+    }
+    if(checkboxUnlimitedAIMoney)
+    {
+        const LANGameInfo *game=TheLAN->GetMyGame();
+        if(game)
+        {
+            updatingUnlimitedAIMoney=true;
+            if(GadgetCheckBoxIsChecked(checkboxUnlimitedAIMoney)!=game->getUnlimitedAIMoney())
+                GadgetCheckBoxSetChecked(checkboxUnlimitedAIMoney,game->getUnlimitedAIMoney());
+            updatingUnlimitedAIMoney=false;
+        }
     }
     hideSalvageFixedCombo(superweaponDropdown);
     hideSalvageFixedCombo(cameraHeightDropdown);
@@ -1194,6 +1296,7 @@ static void handleLimitSuperweaponsClick()
         lanUpdateSlotList(); // Update the accepted button UI
       }
     }
+
   }
 }
 
@@ -1341,7 +1444,7 @@ void InitLanGameGadgets()
 
 void DeinitLanGameGadgets()
 {
-    checkboxResync=nullptr;buttonCheckpoint=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;
+    checkboxResync=nullptr;checkboxUnlimitedAIMoney=nullptr;buttonCheckpoint=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;updatingUnlimitedAIMoney=false;
     superweaponDropdown=nullptr;updatingSuperweaponDropdown=false;
     cameraHeightDropdown=nullptr;updatingCameraHeightDropdown=false;
     updatingSalvageFogCheckbox=false;
@@ -1567,6 +1670,14 @@ void updateGameOptions()
     }
     else if(!fixedSalvageLobby())
       GadgetCheckBoxSetChecked( checkboxLimitSuperweapons, theGame->getSuperweaponRestriction() != 0 );
+    if(checkboxUnlimitedAIMoney)
+    {
+      updatingUnlimitedAIMoney=true;
+      if(GadgetCheckBoxIsChecked(checkboxUnlimitedAIMoney)!=theGame->getUnlimitedAIMoney())
+        GadgetCheckBoxSetChecked(checkboxUnlimitedAIMoney,theGame->getUnlimitedAIMoney());
+      updatingUnlimitedAIMoney=false;
+      checkboxUnlimitedAIMoney->winEnable(TheLAN->AmIHost());
+    }
 		Int itemCount = GadgetComboBoxGetLength(comboBoxStartingCash);
     Int index = 0;
     for ( ; index < itemCount; index++ )
@@ -1763,6 +1874,12 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 					break;
 				GameWindow *control = (GameWindow *)mData1;
 				Int controlID = control->winGetWindowId();
+
+				if(controlID == checkboxUnlimitedAIMoneyID)
+				{
+				    handleUnlimitedAIMoneyClick();
+				    return MSG_HANDLED;
+				}
 				LANGameInfo *myGame = TheLAN->GetMyGame();
 
         if (controlID == cameraHeightDropdownID && cameraHeightDropdown)

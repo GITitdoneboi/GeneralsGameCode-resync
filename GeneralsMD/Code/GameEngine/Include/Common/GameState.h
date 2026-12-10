@@ -170,7 +170,7 @@ public:
 										 UnicodeString desc,
 										 SaveFileType saveType,
 										 SnapshotType which = SNAPSHOT_SAVELOAD );  ///< save a game
-	bool capturePrivateCheckpoint(const AsciiString &filename, std::vector<unsigned char> &bytes, size_t limit);
+	bool capturePrivateCheckpoint(const AsciiString &filename, std::vector<unsigned char> &bytes, size_t limit, char *exceptionMessage=nullptr, size_t exceptionMessageSize=0);
 	SaveResult missionSave();																 ///< do a in between mission save
 	SaveCode loadGame( AvailableGameInfo gameInfo );							 ///< load a save file
 	void loadQueuedSaveGame();																 ///< load the save file requested on startup

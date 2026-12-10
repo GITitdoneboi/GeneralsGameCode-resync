@@ -2874,6 +2874,7 @@ void InGameUI::createMouseoverHint( const GameMessage *msg )
 	* Changing the mouse cursor is an example
 	*/
 extern Int salvageKellSnipeSlot(const Object *,const Object *,CommandSourceType);
+extern bool operationSalvageSnipeUnlocked(const Object *);
 // Keep target eligibility separate from the cooldown. A ready driver-snipe
 // gets its own crosshair; a recharging Kell does not have a normal rifle
 // attack against a vehicle. Orders may wait for the real reload to finish.
@@ -2897,6 +2898,10 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
         const Player *local=ThePlayerList->getLocalPlayer();
         if(!source || (!source->isLocallyCommandable() &&
             !operationSalvageHasOwnPassenger(source,local)))continue;
+        if(target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
+           source->getName().startsWithNoCase("salvage_hero_kell") &&
+           !operationSalvageSnipeUnlocked(source))
+            return Mouse::PLACE_TIMED_CHARGE;
         const auto state=salvageSnipeCursorState(source,target);
         if(state==SALVAGE_SNIPE_READY)return Mouse::SNIPE_VEHICLE;
         if(state==SALVAGE_SNIPE_RECHARGING)recharging=true;
@@ -2907,6 +2912,10 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
                 {
                     if(!rider || (operationSalvageParticipant(local) &&
                         (!operationSalvageCanExitPassenger(source,rider,local) || rider->getControllingPlayer()!=local)))continue;
+                    if(target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
+                       rider->getName().startsWithNoCase("salvage_hero_kell") &&
+                       !operationSalvageSnipeUnlocked(rider))
+                        return Mouse::PLACE_TIMED_CHARGE;
                     const auto riderState=salvageSnipeCursorState(rider,target);
                     if(riderState==SALVAGE_SNIPE_NONE ||
                        rider->getAbleToUseWeaponAgainstTarget(ATTACK_NEW_TARGET,target,target->getPosition(),CMD_FROM_PLAYER)!=ATTACKRESULT_POSSIBLE)
