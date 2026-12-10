@@ -107,6 +107,7 @@
 #include "GameLogic/Module/CreateModule.h"
 #include "GameLogic/Module/DestroyModule.h"
 #include "GameLogic/Module/OpenContain.h"
+#include "GameLogic/Module/RailroadGuideAIUpdate.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/PolygonTrigger.h"
 #include "GameLogic/ScriptActions.h"
@@ -772,6 +773,70 @@ static bool salvageRoadAgentAssigned(ObjectID id)
 	return false;
 }
 static UnsignedInt salvageBuildRetryFrame[13]={};
+static UnsignedInt salvageTrainNextFrame=0;
+static void privateSalvageTrainTrace(const char *action,Object *train)
+{
+    AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-train-schedule.tsv");
+    if(FILE *out=fopen(path.str(),"a"))
+    {
+        fseek(out,0,SEEK_END);
+        if(ftell(out)==0)fprintf(out,"frame\taction\tobject_id\tx\ty\tnext_frame\n");
+        fprintf(out,"%u\t%s\t%u\t%.1f\t%.1f\t%u\n",TheGameLogic->getFrame(),action,
+            train?(unsigned)train->getID():0,train?(double)train->getPosition()->x:-1.0,
+            train?(double)train->getPosition()->y:-1.0,salvageTrainNextFrame);
+        fclose(out);
+    }
+}
+void privateSalvageTrainTick()
+{
+    if(!TheGlobalData || !TheGameLogic || !ThePlayerList || !TheThingFactory ||
+       !TheGlobalData->m_mapName.endsWithNoCase("Maps\\MD_CHI05\\MD_CHI05.map"))
+        return;
+    if(!operationSalvageOpeningEnabled() || !TheGameLogic->isInLanGame())
+        return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    if(!salvageTrainNextFrame)
+        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
+    if(frame<salvageTrainNextFrame)
+        return;
+    Player *neutral=ThePlayerList->getNeutralPlayer();
+    if(!neutral)
+        return;
+    const ThingTemplate *trainTemplate=TheThingFactory->findTemplate(AsciiString("TrainEngine"));
+    if(!trainTemplate)
+    {
+        privateSalvageTrainTrace("template_missing",nullptr);
+        salvageTrainNextFrame=frame+300*LOGICFRAMES_PER_SECOND;
+        return;
+    }
+    Object *existing=nullptr;
+    for(Object *object=TheGameLogic->getFirstObject();object;object=object->getNextObject())
+    {
+        if(!object->isDestroyed() && !object->isEffectivelyDead() &&
+           object->getTemplate()->getName().compareNoCase("TrainEngine")==0)
+        {existing=object;break;}
+    }
+    if(existing)
+    {
+        static const NameKeyType railroadKey=NAMEKEY("RailroadBehavior");
+        RailroadBehavior *railroad=static_cast<RailroadBehavior*>(existing->findUpdateModule(railroadKey));
+        if(railroad)
+            railroad->destroyTheWholeTrainNow();
+        else
+            TheGameLogic->destroyObject(existing);
+    }
+    Coord3D pos={4830.9f,-154.1f,0.0f};
+    pos.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(pos.x,pos.y):0.0f;
+    Real angle=-1.629f;
+    Object *train=placeObjectAtPosition(0,AsciiString("TrainEngine"),pos,neutral,neutral->getPlayerTemplate(),&angle);
+    if(train)
+    {
+        train->setName(AsciiString("salvage_iron_gorge_train"));
+        neutral->onUnitCreated(nullptr, train);
+    }
+    salvageTrainNextFrame=frame+300*LOGICFRAMES_PER_SECOND;
+    privateSalvageTrainTrace(train?"spawn":"spawn_failed",train);
+}
 struct SalvageExpansionSite
 {
     Coord3D center, target;
@@ -1001,6 +1066,9 @@ static void operationSalvageBurnTick()
 static void xferSalvageScenarioState(Xfer *xfer, bool rebuildTimers=true, bool expansionState=true,bool dockState=true,bool searchState=true,bool economyState=true,bool travelState=true,bool ammoState=true,bool extractionState=true,bool trafficState=true,bool passState=true)
 {
 	const bool load=xfer->getXferMode()==XFER_LOAD;
+    xfer->xferUnsignedInt(&salvageTrainNextFrame);
+    if(load && !salvageTrainNextFrame)
+        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
     if(rebuildTimers)
         for(auto &retry:salvageBuildRetryFrame)xfer->xferUnsignedInt(&retry);
     else if(load)
@@ -5606,6 +5674,7 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	{
 		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
         for(auto &retry:salvageBuildRetryFrame)retry=0;
+        salvageTrainNextFrame=300*LOGICFRAMES_PER_SECOND;
         salvageExpansionSites.clear();salvageExpansionSearches.clear();salvageExpansionNextAttempt=0;
         salvageEconomyJob={};salvageEconomyReserve=0;
         salvageTravelStates.clear();

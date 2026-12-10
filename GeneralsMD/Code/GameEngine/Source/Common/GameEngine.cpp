@@ -7354,7 +7354,9 @@ void GameEngine::update()
             if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
+            extern void privateSalvageTrainTick();
             privateUnlimitedAIMoneyTick();
+            privateSalvageTrainTick();
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();
             privateExportContinuationProbe();
