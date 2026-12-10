@@ -9183,6 +9183,34 @@ static bool salvageExpansionLegal(Object *dozer, Player *owner, const ThingTempl
         BuildAssistant::TERRAIN_RESTRICTIONS|BuildAssistant::NO_OBJECT_OVERLAP|BuildAssistant::CLEAR_PATH,dozer,owner);
     if(TheTerrainVisual)TheTerrainVisual->removeAllBibs();
     if(legal!=LBC_OK)return false;
+    if(plan->isKindOf(KINDOF_FS_WARFACTORY))
+    {
+        const Real radius=plan->getTemplateGeometryInfo().getBoundingCircleRadius();
+        Int clearDirections=0;
+        for(Int direction=0;direction<8;++direction)
+        {
+            const Real heading=angle+(Real)direction*3.141592653589793f/4.0f;
+            Coord3D exit=pos;
+            exit.x+=(Real)Cos(heading)*(radius+150.0f);
+            exit.y+=(Real)Sin(heading)*(radius+150.0f);
+            if(exit.x<extent.lo.x+30||exit.y<extent.lo.y+30||
+               exit.x>extent.hi.x-30||exit.y>extent.hi.y-30||
+               TheTerrainLogic->isUnderwater(exit.x,exit.y))continue;
+            exit.z=TheTerrainLogic->getGroundHeight(exit.x,exit.y);
+            Int cellX=REAL_TO_INT(exit.x/PATHFIND_CELL_SIZE);
+            Int cellY=REAL_TO_INT(exit.y/PATHFIND_CELL_SIZE);
+            PathfindCell *cell=TheAI->pathfinder()->getCell(LAYER_GROUND,cellX,cellY);
+            if(!cell || cell->getType()==PathfindCell::CELL_CLIFF ||
+               cell->getType()==PathfindCell::CELL_WATER ||
+               cell->getType()==PathfindCell::CELL_IMPASSABLE ||
+               fabs(exit.z-pos.z)>100.0f)continue;
+            if(dozer->getAI() &&
+               TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+                   dozer->getAI()->getLocomotorSet(),&pos,&exit))
+                ++clearDirections;
+        }
+        if(clearDirections<2)return false;
+    }
     // The native CLEAR_PATH check already uses this same pathfinder in retail-compatible builds.
     // Other pathfinders use a separate UI approximation, so retain the simulation check there.
 #if RTS_GENERALS && RETAIL_COMPATIBLE_PATHFINDING
@@ -9442,6 +9470,57 @@ static bool salvageFindExpansionBuilding(Object *dozer,Player *owner,const Thing
             }
     return false;
 }
+// Keep produced vehicles from being assigned a cliff, water or enclosed
+// natural rally point. This runs after the native building exists, so module
+// exit data and the real footprint are authoritative.
+static bool salvageFactoryExitReady(Object *factory,Object *builder)
+{
+    if(!factory || !builder || !factory->isKindOf(KINDOF_FS_WARFACTORY))
+        return true;
+    ExitInterface *exit=factory->getObjectExitInterface();
+    if(!exit)return true;
+    Coord3D origin;
+    if(!exit->getExitPosition(origin))origin=*factory->getPosition();
+    origin.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(origin.x,origin.y):0.0f;
+    Coord3D natural;
+    if(!exit->getNaturalRallyPoint(natural,TRUE))
+        natural=*factory->getPosition();
+    natural.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(natural.x,natural.y):0.0f;
+    Int originCellX=REAL_TO_INT(origin.x/PATHFIND_CELL_SIZE);
+    Int originCellY=REAL_TO_INT(origin.y/PATHFIND_CELL_SIZE);
+    PathfindCell *originCell=TheAI->pathfinder()->getCell(LAYER_GROUND,originCellX,originCellY);
+    if(!originCell || originCell->getType()==PathfindCell::CELL_CLIFF ||
+       originCell->getType()==PathfindCell::CELL_WATER ||
+       originCell->getType()==PathfindCell::CELL_IMPASSABLE ||
+       TheTerrainLogic->isUnderwater(origin.x,origin.y))
+        return false;
+    auto clear=[&](const Coord3D &point)
+    {
+        if(TheTerrainLogic->isUnderwater(point.x,point.y))return false;
+        Int cellX=REAL_TO_INT(point.x/PATHFIND_CELL_SIZE);
+        Int cellY=REAL_TO_INT(point.y/PATHFIND_CELL_SIZE);
+        PathfindCell *cell=TheAI->pathfinder()->getCell(LAYER_GROUND,cellX,cellY);
+        if(!cell || cell->getType()==PathfindCell::CELL_CLIFF ||
+           cell->getType()==PathfindCell::CELL_WATER ||
+           cell->getType()==PathfindCell::CELL_IMPASSABLE)return false;
+        return builder->getAI() &&
+            TheAI->pathfinder()->clientSafeQuickDoesPathExist(
+                builder->getAI()->getLocomotorSet(),&origin,&point);
+    };
+    if(clear(natural)){exit->setRallyPoint(&natural);return true;}
+    const Real radius=factory->getGeometryInfo().getBoundingCircleRadius()+120.0f;
+    for(Real distance=radius;distance<=radius+240.0f;distance+=60.0f)
+        for(Int direction=0;direction<8;++direction)
+        {
+            const Real heading=factory->getOrientation()+direction*3.141592653589793f/4.0f;
+            Coord3D point=*factory->getPosition();
+            point.x+=(Real)Cos(heading)*distance;
+            point.y+=(Real)Sin(heading)*distance;
+            point.z=TheTerrainLogic?TheTerrainLogic->getGroundHeight(point.x,point.y):0.0f;
+            if(clear(point)){exit->setRallyPoint(&point);return true;}
+        }
+    return false;
+}
 static bool salvageExpansionAssigned(ObjectID id)
 {
     for(const auto &site:salvageExpansionSites)if(site.stage>=0 && site.stage<5 && site.builder==id)return true;
@@ -9579,6 +9658,15 @@ static void operationSalvageAdvanceExpansion(Int working,Player *owner)
     if(Object *built=TheBuildAssistant->buildObjectNow(builder,plan,&pos,site.angle,owner))
     {
         built->setName(salvageExpansionBuildingName(working,site.stage));
+        if(built->isKindOf(KINDOF_FS_WARFACTORY) && !salvageFactoryExitReady(built,builder))
+        {
+            salvageExpansionTrace(working,site,"unsafe_factory_exit");
+            TheGameLogic->destroyObject(built);
+            site.foundation=INVALID_ID;
+            site.targetChosen=FALSE;
+            site.deadline=frame+70*LOGICFRAMES_PER_SECOND;
+            return;
+        }
         site.foundation=built->getID();site.deadline=frame+80*LOGICFRAMES_PER_SECOND;
         salvageExpansionTrace(working,site,"native_construction");
     }
