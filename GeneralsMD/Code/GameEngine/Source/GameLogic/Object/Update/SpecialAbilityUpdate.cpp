@@ -811,6 +811,11 @@ static bool salvageQuickLotus(const Object *object, const SpecialAbilityUpdateMo
 Bool SpecialAbilityUpdate::needToPack() const
 {
   const SpecialAbilityUpdateModuleData* data = getSpecialAbilityUpdateModuleData();
+  const Object *target=TheGameLogic?TheGameLogic->findObjectByID(m_targetID):nullptr;
+  if((data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING ||
+      data->m_specialPowerTemplate->getSpecialPowerType()==SPECIAL_INFANTRY_CAPTURE_BUILDING) &&
+     target && target->isKindOf(KINDOF_STRUCTURE))
+    return false;
   if( m_packingState == STATE_UNPACKED )
   {
     if( data->m_skipPackingWithNoTarget && m_noTargetCommand )
@@ -864,7 +869,14 @@ void SpecialAbilityUpdate::startPacking(Bool success)
   //Sync the animation length to the time it'll take to pack.
   Drawable* draw = getObject()->getDrawable();
   if (draw)
+  {
     draw->setAnimationCompletionTime( m_animFrames );
+    const Object *target=TheGameLogic?TheGameLogic->findObjectByID(m_targetID):nullptr;
+    if(target && (getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING ||
+                  getSpecialPowerType()==SPECIAL_INFANTRY_CAPTURE_BUILDING) &&
+       !target->isKindOf(KINDOF_STRUCTURE))
+      draw->setAnimationFrame(m_animFrames);
+  }
   AIUpdateInterface *ai = getObject()->getAIUpdateInterface();
   if (ai)
     ai->aiBusy(CMD_FROM_AI);
@@ -1156,7 +1168,10 @@ void SpecialAbilityUpdate::startPreparation()
                                                    MAKE_MODELCONDITION_MASK( MODELCONDITION_RAISING_FLAG ) );
       Drawable* draw = getObject()->getDrawable();
       if (draw)
+      {
         draw->setAnimationCompletionTime(data->m_preparationFrames);
+        draw->setAnimationFrame(target && target->isKindOf(KINDOF_STRUCTURE)?0:m_prepFrames);
+      }
 
       //Warn the victim so he might have a chance to react!
       if( target && target->isLocallyViewed() )
@@ -1191,6 +1206,15 @@ void SpecialAbilityUpdate::startPreparation()
           //For the hacker this sets up the looping typing animation.
           getObject()->clearAndSetModelConditionFlags( MAKE_MODELCONDITION_MASK( MODELCONDITION_UNPACKING ),
                                                        MAKE_MODELCONDITION_MASK( MODELCONDITION_FIRING_A ) );
+          if(spTemplate->getSpecialPowerType()==SPECIAL_BLACKLOTUS_CAPTURE_BUILDING)
+          {
+            Drawable *draw=getObject()->getDrawable();
+            if(draw)
+            {
+              draw->setAnimationCompletionTime(data->m_preparationFrames);
+              draw->setAnimationFrame(target->isKindOf(KINDOF_STRUCTURE)?0:m_prepFrames);
+            }
+          }
         }
 
         //Warn the victim so he might have a chance to react!

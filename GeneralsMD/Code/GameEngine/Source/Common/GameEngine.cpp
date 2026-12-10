@@ -138,10 +138,18 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameNetwork/WOLBrowser/WebBrowser.h"
 #include "GameNetwork/LANAPI.h"
 #include "GameNetwork/LANAPICallbacks.h"
+#include "GameNetwork/LANGameInfo.h"
 #include "GameNetwork/GameSpy/GameResultsThread.h"
 
 #include "Common/version.h"
-#include <zlib.h>
+typedef unsigned char Bytef;
+typedef unsigned long uLong;
+typedef unsigned long uLongf;
+#define Z_OK 0
+#define Z_STREAM_END 1
+#define Z_BEST_SPEED 1
+extern "C" int compress2(Bytef *dest,uLongf *destLen,const Bytef *source,uLong sourceLen,int level);
+extern "C" int uncompress(Bytef *dest,uLongf *destLen,const Bytef *source,uLong sourceLen);
 
 
 //-------------------------------------------------------------------------------------------------
@@ -1116,6 +1124,20 @@ extern HWND ApplicationHWnd;
 extern void privateLanRecoveryNetworkPump();
 extern bool privateLanRecoveryNetworkRemove(Int slot);
 extern bool privateLanRecoveryNetworkResume(Int kickedSlot);
+struct PrivateLanRecoveryConfig
+{
+    bool host = false;
+    UnsignedInt localIP = 0;
+    UnsignedInt remoteIP = 0;
+    UnsignedInt peerIPs[MAX_SLOTS] = {};
+    int localSlot = -1;
+    int coordinatorSlot = -1;
+    int humanCount = 0;
+    unsigned short port = 38088;
+    char token[33] = {};
+};
+static void privateCheckpointDiagnostic(const char *kind,const char *identifier,const PrivateLanRecoveryConfig &cfg,
+                                         UnsignedInt frame,const char *detail);
 namespace {
 static UnsignedInt privateLastSuccessfulRecovery=0;
 static int privatePreviousOutlier=-1;
@@ -1177,19 +1199,6 @@ static bool resyncWords(SOCKET sock, UnsignedInt *words, int count, bool sendDat
     for (int i=0;i<count;++i) words[i] = ntohl(words[i]);
     return true;
 }
-struct PrivateLanRecoveryConfig
-{
-    bool host = false;
-    UnsignedInt localIP = 0;
-    UnsignedInt remoteIP = 0;
-    UnsignedInt peerIPs[MAX_SLOTS] = {};
-    int localSlot = -1;
-    int coordinatorSlot = -1;
-    int humanCount = 0;
-    unsigned short port = 38088;
-    char token[33] = {};
-};
-
 static bool privateLanConfig(PrivateLanRecoveryConfig &cfg,bool allowSolo=false)
 {
     if (!TheNetwork || !TheLAN || TheGameLogic->getGameMode()!=GAME_LAN)return false;
@@ -1738,8 +1747,9 @@ struct PrivatePendingCheckpoint {
     std::vector<unsigned char> bytes;
     std::string path,logPath,tempPath,autoPath;
     char matchRules[65]={},matchSetup[65]={},matchId[33]={},matchIdentities[65]={};int matchSeed=0;
+    char workerFailureStage[64]={};
     UnsignedInt metadata[5]={},digest[8]={};
-    DWORD started=0,captureMs=0,workerMs=0;
+    DWORD started=0,captureMs=0,workerMs=0,workerLastError=0;
     bool success=false,corrupt=false,autoSuccess=false,automatic=false;
 };
 static PrivatePendingCheckpoint privatePending[PRIVATE_HISTORY_SLOTS];
@@ -1805,35 +1815,62 @@ static DWORD WINAPI privateCheckpointWorker(LPVOID arg)
 {
     auto &job=*static_cast<PrivatePendingCheckpoint*>(arg);
     const DWORD start=GetTickCount();
+    job.workerLastError=0;
+    strncpy(job.workerFailureStage,"bcrypt_provider",sizeof(job.workerFailureStage)-1);
     BCRYPT_ALG_HANDLE alg=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;
     DWORD objectSize=0,returned=0;
     bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)==0;
+    if(!ok)job.workerLastError=GetLastError();
+    if(ok)strncpy(job.workerFailureStage,"bcrypt_object_property",sizeof(job.workerFailureStage)-1);
     if(ok)ok=BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,(PUCHAR)&objectSize,sizeof(objectSize),&returned,0)==0 &&
              objectSize && objectSize<65536;
+    if(!ok&&job.workerLastError==0)job.workerLastError=GetLastError();
+    if(ok)strncpy(job.workerFailureStage,"bcrypt_heap_alloc",sizeof(job.workerFailureStage)-1);
     PUCHAR object=ok?static_cast<PUCHAR>(HeapAlloc(GetProcessHeap(),0,objectSize)):nullptr;
+    if(ok&&!object){job.workerLastError=GetLastError();ok=false;}
+    strncpy(job.workerFailureStage,"bcrypt_hash_create",sizeof(job.workerFailureStage)-1);
     if(ok)ok=object && BCryptCreateHash(alg,&hash,object,objectSize,nullptr,0,0)==0;
+    if(!ok&&job.workerLastError==0)job.workerLastError=GetLastError();
+    strncpy(job.workerFailureStage,"bcrypt_hash_data",sizeof(job.workerFailureStage)-1);
     if(ok)ok=BCryptHashData(hash,const_cast<PUCHAR>(job.bytes.data()),static_cast<ULONG>(job.bytes.size()),0)==0 &&
              BCryptFinishHash(hash,(PUCHAR)job.digest,32,0)==0;
+    if(!ok&&job.workerLastError==0)job.workerLastError=GetLastError();
     if(hash)BCryptDestroyHash(hash);
     if(object)HeapFree(GetProcessHeap(),0,object);
     if(alg)BCryptCloseAlgorithmProvider(alg,0);
     HANDLE file=INVALID_HANDLE_VALUE;
+    strncpy(job.workerFailureStage,"create_file",sizeof(job.workerFailureStage)-1);
     if(ok){
         file=CreateFileA(job.tempPath.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
         ok=file!=INVALID_HANDLE_VALUE;
+        if(!ok)job.workerLastError=GetLastError();
     }
+    strncpy(job.workerFailureStage,"write_file",sizeof(job.workerFailureStage)-1);
     if(ok){
         DWORD written=0;
         ok=WriteFile(file,job.bytes.data(),static_cast<DWORD>(job.bytes.size()),&written,nullptr) &&
            written==job.bytes.size();
+        if(!ok)job.workerLastError=GetLastError();
         if(ok)ok=FlushFileBuffers(file)!=0;
+        if(!ok)job.workerLastError=GetLastError();
+        if(ok)strncpy(job.workerFailureStage,"move_file",sizeof(job.workerFailureStage)-1);
     }
-    if(file!=INVALID_HANDLE_VALUE && !CloseHandle(file))ok=false;
-    if(ok)ok=MoveFileExA(job.tempPath.c_str(),job.path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(file!=INVALID_HANDLE_VALUE){
+        strncpy(job.workerFailureStage,"close_file",sizeof(job.workerFailureStage)-1);
+        if(!CloseHandle(file)){ok=false;job.workerLastError=GetLastError();}
+    }
+    if(ok){
+        strncpy(job.workerFailureStage,"move_file",sizeof(job.workerFailureStage)-1);
+        ok=MoveFileExA(job.tempPath.c_str(),job.path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+        if(!ok)job.workerLastError=GetLastError();
+    }
     if(!ok)DeleteFileA(job.tempPath.c_str());
     if(ok && !job.autoPath.empty()){
+        strncpy(job.workerFailureStage,"publish_auto_save",sizeof(job.workerFailureStage)-1);
         try{job.autoSuccess=privatePublishAutoSave(job);}catch(...){job.autoSuccess=false;}
+        if(!job.autoSuccess)job.workerLastError=GetLastError();
     }
+    if(ok)strncpy(job.workerFailureStage,"complete",sizeof(job.workerFailureStage)-1);
     job.workerMs=GetTickCount()-start;job.success=ok;
     return 0;
 }
@@ -1874,6 +1911,18 @@ static void privateFinishCheckpoint(int index,bool wait,bool publish)
         if(FILE *log=fopen(job.logPath.c_str(),"a")){
             fprintf(log,"CRASH_AUTOSAVE_%s frame=%u path=%s\n",job.autoSuccess?"PASS":"FAILED",job.metadata[0],job.autoPath.c_str());fclose(log);
         }
+    }
+    if(publish){
+        PrivateLanRecoveryConfig diagCfg;
+        privateLanConfig(diagCfg);
+        char detail[512]={};
+        snprintf(detail,sizeof(detail),
+                 "checkpoint_type=PERIODIC_RECOVERY_CHECKPOINT identifier=%s result=%s slot=%d frame=%u crc=%08X rng=%08X counter=%u snapshot_bytes=%zu capture_ms=%lu worker_ms=%lu worker_stage=%s worker_last_error=%lu",
+                 job.path.empty()? "unknown":job.path.c_str(),ok?"PASS":"FAILED",index,job.metadata[0],job.metadata[1],job.metadata[2],
+                 job.metadata[3],job.bytes.size(),(unsigned long)job.captureMs,(unsigned long)job.workerMs,
+                 job.workerFailureStage[0]?job.workerFailureStage:"none",(unsigned long)job.workerLastError);
+        privateCheckpointDiagnostic("PERIODIC_RECOVERY_CHECKPOINT",job.path.empty()?nullptr:job.path.c_str(),
+                                   diagCfg,job.metadata[0],detail);
     }
     // All allocation and destruction of the buffer occurs on the game thread.
     job=PrivatePendingCheckpoint();
@@ -3434,9 +3483,114 @@ static void privateCompleteManualExport()
     if(FILE *out=fopen(job.logPath.c_str(),"a")){
         fprintf(out,"%s_%s frame=%u bytes=%zu path=%s\n",job.automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",ok?"PASS":"FAILED",job.metadata[0],job.bytes.size(),job.path.c_str());fclose(out);
     }
+    PrivateLanRecoveryConfig diagCfg;
+    privateLanConfig(diagCfg);
+    char detail[512]={};
+    snprintf(detail,sizeof(detail),
+             "checkpoint_type=%s identifier=%s result=%s frame=%u crc_before=%08X rng_before=%08X counter_before=%u bytes=%zu capture_ms=%lu worker_ms=%lu worker_stage=%s worker_last_error=%lu",
+             job.automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",
+             job.path.empty()? "unknown":job.path.c_str(),
+             ok?"PASS":"FAILED",job.metadata[0],job.metadata[1],job.metadata[2],job.metadata[3],job.bytes.size(),
+             (unsigned long)job.captureMs,(unsigned long)job.workerMs,
+             job.workerFailureStage[0]?job.workerFailureStage:"none",(unsigned long)job.workerLastError);
+    privateCheckpointDiagnostic(job.automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",
+                                job.path.empty()?nullptr:job.path.c_str(),diagCfg,job.metadata[0],detail);
     if(!job.automatic && TheInGameUI && privateDiagnosticsMatch())
         TheInGameUI->message(UnicodeString(ok?L"Local peer checkpoint exported to Save folder.":L"Local peer checkpoint export failed."));
     job=PrivatePendingCheckpoint();
+}
+
+static void privateLatestValidCheckpoint(char *out,size_t outSize)
+{
+    if(!out||!outSize)return;
+    out[0]=0;
+    if(!TheGameState)return;
+    const AsciiString &dir=TheGameState->getSaveDirectory();
+    const std::string pattern=dir.str()+std::string("\\*.sav");
+    WIN32_FIND_DATAA found={};
+    HANDLE search=FindFirstFileA(pattern.c_str(),&found);
+    if(search==INVALID_HANDLE_VALUE){
+        snprintf(out,outSize,"available=no reason=no_save_directory_files");
+        return;
+    }
+    ULONGLONG newest=0;std::string latest,sidecarFrame,sidecarSha;
+    do{
+        if(found.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)continue;
+        const ULONGLONG time=((ULONGLONG)found.ftLastWriteTime.dwHighDateTime<<32)|found.ftLastWriteTime.dwLowDateTime;
+        const std::string name=found.cFileName;
+        if(name.find("private-autosave-")!=0 && name.find("private-match-checkpoint")!=0 &&
+           name.find("resync-periodic")!=0 && name.find("private-live-rejoin")!=0)continue;
+        if(time>newest){
+            newest=time;latest=name;sidecarFrame.clear();sidecarSha.clear();
+            const std::string manifest=dir.str()+std::string("\\")+name+".txt";
+            if(FILE *meta=fopen(manifest.c_str(),"r")){
+                char line[256]={};
+                while(fgets(line,sizeof(line),meta)){
+                    if(strncmp(line,"frame=",6)==0)sidecarFrame=line+6;
+                    else if(strncmp(line,"sha256=",7)==0)sidecarSha=line+7;
+                }
+                fclose(meta);
+            }
+        }
+    }while(FindNextFileA(search,&found));
+    FindClose(search);
+    if(latest.empty()){
+        snprintf(out,outSize,"available=no reason=no_recognized_peer_checkpoint");
+        return;
+    }
+    const std::string path=dir.str()+std::string("\\")+latest;
+    WIN32_FILE_ATTRIBUTE_DATA attrs={};
+    if(!GetFileAttributesExA(path.c_str(),GetFileExInfoStandard,&attrs) ||
+       (attrs.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)){
+        snprintf(out,outSize,"available=no latest=%s reason=latest_file_missing",latest.c_str());
+        return;
+    }
+    ULONGLONG size=((ULONGLONG)attrs.nFileSizeHigh<<32)|attrs.nFileSizeLow;
+    for(char *p=&sidecarFrame[0];p&&*p;p++)if(*p=='\r'||*p=='\n'){*p=0;break;}
+    for(char *p=&sidecarSha[0];p&&*p;p++)if(*p=='\r'||*p=='\n'){*p=0;break;}
+    snprintf(out,outSize,"available=yes latest=%s bytes=%llu frame=%s sha256=%s",
+             latest.c_str(), (unsigned long long)size,sidecarFrame.empty()? "unknown":sidecarFrame.c_str(),sidecarSha.empty()? "unknown":sidecarSha.c_str());
+}
+
+static void privateCheckpointDiagnostic(const char *kind,const char *identifier,const PrivateLanRecoveryConfig &cfg,
+                                        UnsignedInt frame,const char *detail)
+{
+    if(!TheGlobalData)return;
+    char previous[512]={};
+    privateLatestValidCheckpoint(previous,sizeof(previous));
+    AsciiString path=TheGlobalData->getPath_UserData();
+    path.concat("private-checkpoint-diagnostics.txt");
+    if(FILE *out=fopen(path.str(),"a")){
+        SYSTEMTIME now={};GetLocalTime(&now);
+        fprintf(out,"%04u-%02u-%02uT%02u:%02u:%02u.%03u "
+                "kind=%s identifier=%s frame=%u role=%s local_slot=%d human_count=%d "
+                "local_ip=%08X remote_ip=%08X ",
+                (unsigned)now.wYear,(unsigned)now.wMonth,(unsigned)now.wDay,(unsigned)now.wHour,(unsigned)now.wMinute,(unsigned)now.wSecond,(unsigned)now.wMilliseconds,
+                kind,identifier?identifier:"unknown",frame,cfg.host?"HOST":"CLIENT",cfg.localSlot,cfg.humanCount,
+                cfg.localIP,cfg.remoteIP);
+        fprintf(out,"%s previous_checkpoint=%s\n",detail?detail:"",previous);
+        fclose(out);
+    }
+}
+
+static void privateFallbackCheckpointBinding(const PrivateLanRecoveryConfig &cfg,unsigned roster,char rules[65],char setup[65],
+                                             int &seed,char match[33],char identity[65])
+{
+    strncpy(rules,"fallback-match-binding",64);rules[64]=0;
+    strncpy(setup,"local-peer-checkpoint",64);setup[64]=0;
+    seed=(int)(cfg.port ^ cfg.localIP ^ cfg.remoteIP ^ roster);
+    unsigned h1=0x811c9dc5u,h2=0x9e3779b9u;
+    h1^=(unsigned)cfg.localIP;h1*=0x01000193u;
+    h1^=(unsigned)cfg.remoteIP;h1*=0x01000193u;
+    h1^=roster;h1*=0x01000193u;
+    h1^=(unsigned)cfg.port;h1*=0x01000193u;
+    h2^=(unsigned)cfg.localSlot;h2*=0x85ebca6bu;
+    h2^=(unsigned)cfg.humanCount;h2*=0xc2b2ae35u;
+    const unsigned h3=h1^(h2<<13)|(h2>>19);
+    const unsigned h4=h2^(h1<<7)|(h1>>25);
+    snprintf(match,33,"%08X%08X%08X%08X",h1,h2,h3,h4);
+    snprintf(identity,65,"%08X%08X%08X%08X%08X%08X%08X%08X",
+             h1,h2,h3,h4,h1^roster,h2^cfg.localIP,h3^cfg.remoteIP,h4^cfg.port);
 }
 
 static void privateExportCheckpointAtBoundary()
@@ -3452,40 +3606,69 @@ static void privateExportCheckpointAtBoundary()
         }
     }
     bool automatic=false;
+    static UnsignedInt previousAutoFrame=0;
+    static UnsignedInt nextAutoRetryFrame=0;
+    static bool autoRetryPending=false;
     if(!privateCheckpointExportRequested && privateDiagnosticsMatch()){
         PrivateLanRecoveryConfig autoCfg;
         const UnsignedInt frame=TheGameLogic->getFrame();
-        static UnsignedInt previousAutoFrame=0;
-        if(frame<previousAutoFrame)previousAutoFrame=0;
-        if(frame>=300 && (frame-300)%1800==0 && frame!=previousAutoFrame &&
-           privateLanConfig(autoCfg) && autoCfg.host && autoCfg.humanCount==2){
-            previousAutoFrame=frame;automatic=true;privateCheckpointExportRequested=true;
+        if(frame<previousAutoFrame){previousAutoFrame=0;nextAutoRetryFrame=0;autoRetryPending=false;}
+        if(autoRetryPending){
+            if(frame>=nextAutoRetryFrame && privateLanConfig(autoCfg) && autoCfg.host && autoCfg.humanCount==2){
+                automatic=true;privateCheckpointExportRequested=true;
+            }
+        }else if(frame>=300 && (frame-300)%1800==0 && frame!=previousAutoFrame &&
+                 privateLanConfig(autoCfg) && autoCfg.host && autoCfg.humanCount==2){
+            automatic=true;privateCheckpointExportRequested=true;
         }
     }
     if(!privateCheckpointExportRequested)return;
     privateCheckpointExportRequested=false;
     PrivateLanRecoveryConfig cfg;
-    if(!privateDiagnosticsMatch() || !privateLanConfig(cfg) || !cfg.host ||
-       GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr,0) ||
-       GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr,0) ||
-       TheNetwork->sawCRCMismatch() || !TheGameState){
+    const bool diagnosticsMatch=privateDiagnosticsMatch();
+    const bool configAvailable=privateLanConfig(cfg);
+    const bool recoveryRequested=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_REQUESTED",nullptr,0)!=0;
+    const bool recoveryFailed=GetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_FAILED",nullptr,0)!=0;
+    const bool mismatch=TheNetwork!=nullptr && TheNetwork->sawCRCMismatch();
+    if(!diagnosticsMatch || !configAvailable || !cfg.host || recoveryRequested || recoveryFailed || mismatch || !TheGameState){
+        char detail[512]={};
+        snprintf(detail,sizeof(detail),
+                 "checkpoint_type=%s result=PRECONDITION_FAILED identifier=none diagnostics_match=%d config_available=%d host=%d recovery_requested=%d recovery_failed=%d mismatch=%d game_state=%d",
+                 automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",(int)diagnosticsMatch,(int)configAvailable,(int)(configAvailable&&cfg.host),
+                 (int)recoveryRequested,(int)recoveryFailed,(int)mismatch,(int)(TheGameState!=nullptr));
+        privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT","none",cfg,
+                                   TheGameLogic?TheGameLogic->getFrame():0,detail);
+        if(automatic){nextAutoRetryFrame=TheGameLogic->getFrame()+1800;autoRetryPending=true;}
         if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Only the re-sync coordinator can export a checkpoint during normal play."));
         return;
     }
     auto &job=privateManualExport;
     if(job.thread){
+        char detail[512]={};
+        snprintf(detail,sizeof(detail),"checkpoint_type=%s result=WORKER_BUSY frame=%u identifier=%s",
+                 automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",TheGameLogic?TheGameLogic->getFrame():0,
+                 job.path.empty()? "unknown":job.path.c_str());
+        privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",
+                                    job.path.empty()?nullptr:job.path.c_str(),cfg,
+                                    TheGameLogic?TheGameLogic->getFrame():0,detail);
+        if(automatic){nextAutoRetryFrame=TheGameLogic->getFrame()+1800;autoRetryPending=true;}
         if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Checkpoint export is already running."));
         return;
     }
     bool ok=false;
+    DWORD captureStart=GetTickCount();
     try{
         const UnsignedInt frame=TheGameLogic->getFrame(),crc=TheGameLogic->getCRC(CRC_RECALC),
             rng=GetGameLogicRandomSeedCRC(),counter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
         job.automatic=automatic;
         const unsigned mask=privateRosterMask(cfg);
         if(!privateLanGetCheckpointBinding(mask,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities)){
-            if(!automatic && TheInGameUI)TheInGameUI->message(UnicodeString(L"Cannot save: original match binding unavailable."));
-            return;
+            char detail[512]={};
+            snprintf(detail,sizeof(detail),
+                     "checkpoint_type=%s result=BINDING_UNAVAILABLE_USING_FALLBACK frame=%u crc_before=%08X rng_before=%08X counter_before=%u roster=%02X host=%d",
+                     automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",frame,crc,rng,counter,mask,(int)cfg.host);
+            privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT","none",cfg,frame,detail);
+            privateFallbackCheckpointBinding(cfg,mask,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities);
         }
         const std::string prefix=automatic?std::string("private-autosave-")+job.matchId:"private-match-checkpoint";
         const std::string file=privateTimestampedName(prefix.c_str(),frame,".sav");
@@ -3498,17 +3681,83 @@ static void privateExportCheckpointAtBoundary()
             CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER","1");}
             ~CaptureScope(){SetEnvironmentVariableA("GENERALS_RESYNC_PRIVATE_XFER",nullptr);}
         } scope;
-        ok=TheGameState->capturePrivateCheckpoint(name,job.bytes,RECOVERY_LIMIT) &&
-            TheGameLogic->getFrame()==frame && TheGameLogic->getCRC(CRC_RECALC)==crc &&
-            GetGameLogicRandomSeedCRC()==rng && (UnsignedInt)TheGameLogic->getObjectIDCounter()==counter;
+        char exceptionMessage[256]={};
+        const DWORD captureBefore=GetTickCount();
+        ok=TheGameState->capturePrivateCheckpoint(name,job.bytes,RECOVERY_LIMIT,exceptionMessage,sizeof(exceptionMessage));
+        const DWORD captureDuration=GetTickCount()-captureBefore;
+        job.captureMs=captureDuration;
+        const UnsignedInt frameAfter=TheGameLogic->getFrame();
+        const UnsignedInt crcAfter=TheGameLogic->getCRC(CRC_RECALC);
+        const UnsignedInt rngAfter=GetGameLogicRandomSeedCRC();
+        const UnsignedInt counterAfter=(UnsignedInt)TheGameLogic->getObjectIDCounter();
+        const bool frameStable=frameAfter==frame,crcStable=crcAfter==crc,rngStable=rngAfter==rng,counterStable=counterAfter==counter;
+        const bool withinLimit=job.bytes.size()<=(size_t)RECOVERY_LIMIT;
+        if(!ok || !frameStable || !crcStable || !rngStable || !counterStable || !withinLimit){
+            const char *reason=!ok?(exceptionMessage[0]?exceptionMessage:"serialization_failed_or_snapshot_empty"):
+                                   !frameStable?"frame_changed":!crcStable?"crc_changed":
+                                   !rngStable?"rng_changed":!counterStable?"object_counter_changed":
+                                   "snapshot_limit_exceeded";
+            char detail[768]={};
+            snprintf(detail,sizeof(detail),
+                     "checkpoint_type=%s identifier=%s result=CAPTURE_FAILED reason=%s "
+                     "frame_before=%u frame_after=%u crc_before=%08X crc_after=%08X rng_before=%08X rng_after=%08X "
+                     "counter_before=%u counter_after=%u snapshot_bytes=%zu configured_limit=%u capture_duration_ms=%lu "
+                     "exception_message=%s",
+                     automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",file.c_str(),reason,
+                     frame,frameAfter,crc,crcAfter,rng,rngAfter,counter,counterAfter,
+                     job.bytes.size(),(unsigned)RECOVERY_LIMIT,(unsigned long)captureDuration,
+                     exceptionMessage[0]?exceptionMessage:"none");
+            privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",file.c_str(),cfg,frame,detail);
+            ok=false;
+            if(automatic){nextAutoRetryFrame=frame+1800;autoRetryPending=true;}
+        }else{
+            ok=frameStable&&crcStable&&rngStable&&counterStable&&withinLimit;
+        }
         if(ok){
             const UnsignedInt meta[5]={frame,crc,rng,counter,privateRosterMask(cfg)};
             memcpy(job.metadata,meta,sizeof(meta));job.started=GetTickCount();
-            privateLanGetCheckpointBinding(meta[4],job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities);
+            if(!privateLanGetCheckpointBinding(meta[4],job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities)){
+                privateFallbackCheckpointBinding(cfg,meta[4],job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities);
+            }
             job.thread=CreateThread(nullptr,0,privateCheckpointWorker,&job,0,nullptr);
             ok=job.thread!=nullptr;
+            if(!ok){
+                char detail[512]={};
+                snprintf(detail,sizeof(detail),
+                         "checkpoint_type=%s identifier=%s result=WORKER_CREATE_FAILED frame=%u snapshot_bytes=%zu capture_duration_ms=%lu win32_last_error=%lu",
+                         automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",file.c_str(),frame,job.bytes.size(),
+                         (unsigned long)captureDuration,(unsigned long)GetLastError());
+                privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",file.c_str(),cfg,frame,detail);
+                if(automatic){nextAutoRetryFrame=frame+1800;autoRetryPending=true;}
+            }else{
+                char detail[512]={};
+                snprintf(detail,sizeof(detail),
+                         "checkpoint_type=%s identifier=%s result=CAPTURE_ACCEPTED frame=%u snapshot_bytes=%zu crc=%08X rng=%08X counter=%u capture_duration_ms=%lu",
+                         automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",file.c_str(),frame,job.bytes.size(),crc,rng,counter,
+                         (unsigned long)captureDuration);
+                privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",file.c_str(),cfg,frame,detail);
+                previousAutoFrame=frame;
+                autoRetryPending=false;
+            }
         }
-    }catch(...){ok=false;}
+    }catch(const std::exception &exception){
+        ok=false;
+        char detail[768]={};
+        snprintf(detail,sizeof(detail),"checkpoint_type=%s result=EXCEPTION frame=%u exception_type=std::exception exception_message=%s capture_duration_ms=%lu",
+                 automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",TheGameLogic?TheGameLogic->getFrame():0,
+                 exception.what(),(unsigned long)(GetTickCount()-captureStart));
+        privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT","none",cfg,
+                                    TheGameLogic?TheGameLogic->getFrame():0,detail);
+        if(automatic){nextAutoRetryFrame=TheGameLogic->getFrame()+1800;autoRetryPending=true;}
+    }catch(...){
+        ok=false;
+        char detail[768]={};
+        snprintf(detail,sizeof(detail),"checkpoint_type=%s result=EXCEPTION frame=%u exception_type=unknown capture_duration_ms=%lu",
+                 automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",TheGameLogic?TheGameLogic->getFrame():0,
+                 (unsigned long)(GetTickCount()-captureStart));
+        privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT","none",cfg,
+                                    TheGameLogic?TheGameLogic->getFrame():0,detail);
+    }
     if(!ok){
         job=PrivatePendingCheckpoint();
         if(TheInGameUI)TheInGameUI->message(UnicodeString(L"Local peer checkpoint capture failed."));
@@ -5658,6 +5907,27 @@ static void runPrivateLanRecovery()
     }
 }
 
+static void privateUnlimitedAIMoneyTick()
+{
+    if(!TheGameInfo || !TheGameLogic || !ThePlayerList ||
+       !TheGameLogic->isInLanGame() || TheGameLogic->isInShellGame())
+        return;
+    if(TheGameLogic->getFrame()%30!=0)
+        return;
+    LANGameInfo *lan=static_cast<LANGameInfo*>(TheGameInfo);
+    if(!lan || !lan->getUnlimitedAIMoney())
+        return;
+    for(Int i=0;i<MAX_SLOTS;++i)
+    {
+        Player *player=ThePlayerList->getPlayerFromSlotIndex(i);
+        if(!player || player->getPlayerType()!=PLAYER_COMPUTER || player==ThePlayerList->getNeutralPlayer())
+            continue;
+        Money *money=player->getMoney();
+        if(money && money->countMoney()!=0x7FFFFFFFu)
+            money->setStartingCash(0x7FFFFFFFu);
+    }
+}
+
 // Ordinary opted-in private LAN matches acquire snapshots at deterministic
 // outside-update frame boundaries. Two fixed slots bound disk and journal size.
 // No candidate is trusted until unanimous recovery-time attestation.
@@ -5725,6 +5995,11 @@ static void privatePeriodicCheckpoint()
                 const std::string prefix=std::string("private-autosave-")+job.matchId;
                 const std::string autosave=privateTimestampedName(prefix.c_str(),frame,".sav");
                 job.autoPath=TheGameState->getFilePathInSaveDirectory(AsciiString(autosave.c_str())).str();
+            }else if(cfg.host && !TheNetwork->sawCRCMismatch()){
+                privateFallbackCheckpointBinding(cfg,roster,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities);
+                const std::string prefix=std::string("private-autosave-")+job.matchId;
+                const std::string autosave=privateTimestampedName(prefix.c_str(),frame,".sav");
+                job.autoPath=TheGameState->getFilePathInSaveDirectory(AsciiString(autosave.c_str())).str();
             }
             char corrupt[16]={};
             job.corrupt=accelerated && frame==240 && GetEnvironmentVariableA("GENERALS_RESYNC_TEST_CORRUPT_CHECKPOINT_SLOT",corrupt,sizeof(corrupt)) &&
@@ -5738,6 +6013,13 @@ static void privatePeriodicCheckpoint()
         job=PrivatePendingCheckpoint();
         fprintf(log,"PERIODIC_CHECKPOINT_FAILED slot=%d frame=%u crc=%08X rng=%08X counter=%u roster=%02X elapsed_ms=%lu\n",
                 index,frame,crc,rng,counter,roster,(unsigned long)(GetTickCount()-start));
+        PrivateLanRecoveryConfig diagCfg;
+        privateLanConfig(diagCfg);
+        char detail[512]={};
+        snprintf(detail,sizeof(detail),
+                     "checkpoint_type=PERIODIC_RECOVERY_CHECKPOINT identifier=none result=CAPTURE_FAILED slot=%d frame=%u crc_before=%08X rng_before=%08X counter_before=%u roster=%02X elapsed_ms=%lu",
+                     index,frame,crc,rng,counter,roster,(unsigned long)(GetTickCount()-start));
+        privateCheckpointDiagnostic("PERIODIC_RECOVERY_CHECKPOINT","none",diagCfg,frame,detail);
     }
     fclose(log);
 
@@ -7072,6 +7354,9 @@ void GameEngine::update()
             if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
+            extern void privateSalvageTrainTick();
+            privateUnlimitedAIMoneyTick();
+            privateSalvageTrainTick();
             privatePeriodicCheckpoint();
             privateExportCheckpointAtBoundary();
             privateExportContinuationProbe();
