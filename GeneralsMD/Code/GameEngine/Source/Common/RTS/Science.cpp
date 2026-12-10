@@ -92,10 +92,11 @@ bool operationSalvageSkillUnlocked(const Object *hero,Int index)
 }
 bool operationSalvageSnipeUnlocked(const Object *hero)
 {
-    if(!operationSalvageSkillUnlocked(hero,5))return false;
-    const Object *container=hero?hero->getContainedBy():nullptr;
-    if(!container)return true;
-    return operationSalvageSkillUnlocked(hero,6);
+    // Driver Snipe is a Rank 2 Jarmen Kell unlock. It applies to the hero
+    // on foot or aboard an allied vehicle/garrison; Garrison Snipe controls
+    // only additional garrison targeting bonuses and never re-locks the
+    // default weapon selection.
+    return operationSalvageSkillUnlocked(hero,5);
 }
 bool operationSalvageSkillMatches(const Player *player,Int index)
 {
