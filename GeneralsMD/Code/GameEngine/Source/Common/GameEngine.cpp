@@ -75,6 +75,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "PrivateLanIncidentTransfer.h"
 #include "GameNetwork/PrivateLanAddress.h"
 #include "GameClient/GadgetCheckBox.h"
+#include "GameClient/ControlBar.h"
 #include "PrivateLanProgress.h"
 #include "PrivateLanDecisionTheme.h"
 #include "Common/NameKeyGenerator.h"
@@ -4385,7 +4386,8 @@ static void privateSalvageSoloRescueProof()
        !operationSalvageOpeningEnabled())return;
     static Int stage=0;
     static UnsignedInt next=0;
-    static ObjectID heroID=INVALID_ID;
+    static ObjectID heroID=INVALID_ID,snipeTargetID=INVALID_ID;
+    static UnsignedInt snipeDeadline=0;
     const UnsignedInt frame=TheGameLogic->getFrame();
     const bool solo=operationSalvageSoloMode();
     const Int doneStage=solo?5:4;
@@ -4470,7 +4472,98 @@ static void privateSalvageSoloRescueProof()
     if(stage==-1)
     {
         if(hero->isContained())return;
+        if(solo)
+        {
+            Player *enemy=nullptr;
+            for(Int i=0;i<ThePlayerList->getPlayerCount();++i)
+            {
+                Player *candidate=ThePlayerList->getNthPlayer(i);
+                if(candidate && candidate->getPlayerType()==PLAYER_COMPUTER &&
+                   hero->getControllingPlayer()->getRelationship(candidate->getDefaultTeam())==ENEMIES){enemy=candidate;break;}
+            }
+            const ThingTemplate *templ=TheThingFactory->findTemplate("AmericaVehicleHumvee");
+            Object *vehicle=enemy && templ?TheThingFactory->newObject(templ,enemy->getDefaultTeam()):nullptr;
+            if(!vehicle){checkpointTrace("SALVAGE_SOLO_QA_FAIL snipe target");stage=doneStage;return;}
+            Coord3D pos=*hero->getPosition();pos.x+=70;pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y);
+            vehicle->setPosition(&pos);
+            const bool eligible=TheActionManager->canSnipeVehicle(hero,vehicle,CMD_FROM_SCRIPT);
+            hero->chooseBestWeaponForTarget(vehicle,PREFER_MOST_DAMAGE,CMD_FROM_SCRIPT);
+            const Weapon *weapon=hero->getCurrentWeapon();
+            const bool selected=weapon && weapon->getDamageType()==DAMAGE_SNIPER;
+            const CommandSet *commands=TheControlBar->findCommandSet(hero->getCommandSetString());
+            const CommandButton *snipeButton=nullptr;
+            for(Int i=0;commands && i<MAX_COMMANDS_PER_SET;++i)
+            {
+                const CommandButton *button=commands->getCommandButton(i);
+                Weapon *buttonWeapon=button && button->getCommandType()==GUI_COMMAND_FIRE_WEAPON?
+                    hero->getWeaponInWeaponSlot(button->getWeaponSlot()):nullptr;
+                if(buttonWeapon && buttonWeapon->getDamageType()==DAMAGE_KILLPILOT){snipeButton=button;break;}
+            }
+            const bool available=snipeButton && TheActionManager->canFireWeaponAtObject(
+                hero,vehicle,CMD_FROM_SCRIPT,snipeButton->getWeaponSlot());
+            Coord3D distant=pos;distant.x+=1200.0f;vehicle->setPosition(&distant);
+            const bool moving=snipeButton && hero->getAbleToAttackSpecificObject(
+                ATTACK_NEW_TARGET,vehicle,CMD_FROM_SCRIPT,snipeButton->getWeaponSlot())==ATTACKRESULT_POSSIBLE_AFTER_MOVING;
+            vehicle->setPosition(&pos);
+            hero->setWeaponLock(PRIMARY_WEAPON,LOCKED_PERMANENTLY);
+            hero->chooseBestWeaponForTarget(vehicle,PREFER_MOST_DAMAGE,CMD_FROM_SCRIPT);
+            const bool locked=hero->getCurrentWeapon() && hero->getCurrentWeapon()->getDamageType()==DAMAGE_SNIPER;
+            const bool availableLocked=snipeButton && TheActionManager->canFireWeaponAtObject(
+                hero,vehicle,CMD_FROM_SCRIPT,snipeButton->getWeaponSlot());
+            hero->releaseWeaponLock(LOCKED_PERMANENTLY);
+            vehicle->setDisabled(DISABLED_UNMANNED);
+            hero->chooseBestWeaponForTarget(vehicle,PREFER_MOST_DAMAGE,CMD_FROM_SCRIPT);
+            const bool fallback=hero->getCurrentWeapon() && hero->getCurrentWeapon()->getDamageType()==DAMAGE_SNIPER;
+            vehicle->clearDisabled(DISABLED_UNMANNED);
+            char details[160];
+            snprintf(details,sizeof(details),"SALVAGE_SOLO_QA_SNIPE eligible=%d rifle=%d button=%d available=%d moving=%d locked=%d availableLocked=%d fallback=%d",
+                eligible,selected,snipeButton!=nullptr,available,moving,locked,availableLocked,fallback);
+            checkpointTrace(details);
+            if(!eligible || !selected || !available || !moving || !locked || !availableLocked || !fallback)
+            {
+                checkpointTrace("SALVAGE_SOLO_QA_FAIL snipe priority");
+                TheGameLogic->destroyObject(vehicle);stage=doneStage;return;
+            }
+            vehicle->getAI()->aiIdle(CMD_FROM_SCRIPT);
+            vehicle->setDisabled(DISABLED_SCRIPT_DISABLED);
+            snipeTargetID=vehicle->getID();snipeDeadline=frame+30*LOGICFRAMES_PER_SECOND;
+            hero->doCommandButtonAtObject(snipeButton,vehicle,CMD_FROM_SCRIPT);
+            hero->chooseBestWeaponForTarget(vehicle,PREFER_MOST_DAMAGE,CMD_FROM_SCRIPT);
+            if(!hero->getCurrentWeapon() || hero->getCurrentWeapon()->getDamageType()!=DAMAGE_KILLPILOT ||
+               hero->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,vehicle,CMD_FROM_SCRIPT)!=ATTACKRESULT_POSSIBLE)
+            {
+                checkpointTrace("SALVAGE_SOLO_QA_FAIL manual lock");
+                TheGameLogic->destroyObject(vehicle);stage=doneStage;return;
+            }
+            stage=-2;
+            return;
+        }
         stage=0;
+    }
+    if(stage==-2)
+    {
+        Object *vehicle=TheGameLogic->findObjectByID(snipeTargetID);
+        if(vehicle && vehicle->isDisabledByType(DISABLED_UNMANNED))
+        {
+            Weapon *snipe=nullptr;
+            for(Int i=0;i<WEAPONSLOT_COUNT;++i)
+            {
+                Weapon *candidate=hero->getWeaponInWeaponSlot((WeaponSlotType)i);
+                if(candidate && candidate->getDamageType()==DAMAGE_KILLPILOT){snipe=candidate;break;}
+            }
+            checkpointTrace(snipe && snipe->getPercentReadyToFire()<1.0f?
+                "SALVAGE_SOLO_QA_MANUAL_SNIPE_PASS":"SALVAGE_SOLO_QA_FAIL snipe cooldown");
+            hero->getAI()->aiIdle(CMD_FROM_SCRIPT);
+            TheGameLogic->destroyObject(vehicle);
+            stage=0;
+        }
+        else if(!vehicle || frame>=snipeDeadline)
+        {
+            checkpointTrace("SALVAGE_SOLO_QA_FAIL snipe execution");
+            if(vehicle)TheGameLogic->destroyObject(vehicle);
+            stage=doneStage;return;
+        }
+        else return;
     }
     extern bool operationSalvageHeroDowned(const Object *);
     extern bool operationSalvageFreeRevivePending();

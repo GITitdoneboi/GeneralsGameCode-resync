@@ -775,16 +775,19 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
        (specificSlot!=(WeaponSlotType)-1 && specificSlot!=PRIMARY_WEAPON)))
         return ATTACKRESULT_INVALID_SHOT;
 	const bool kellArmor=salvageKellArmorRifle(source,victim,burtonRifle);
-    const Int autoSnipe=specificSlot==(WeaponSlotType)-1 && !kellArmor?salvageKellSnipeSlot(source,victim,commandSource):-1;
+    const Int autoSnipe=specificSlot==(WeaponSlotType)-1 && !isCurWeaponLocked() && !kellArmor?
+        salvageKellSnipeSlot(source,victim,commandSource):-1;
     const bool kell=source->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageParticipant(source->getControllingPlayer());
+    const bool autoArmor=kellArmor && autoSnipe<0 && specificSlot==(WeaponSlotType)-1 && !isCurWeaponLocked();
     Bool withinAttackRange = FALSE;
 	const Object *containedBy = source->getContainedBy();
 	Bool hasAWeaponInRange = FALSE;
 	Bool hasAWeapon				 = FALSE;
 	for (Int slot = 0; slot < WEAPONSLOT_COUNT - 1; ++slot)
 	{
-		Weapon *weaponToTestForRange = (burtonAircraft || kellArmor)?burtonRifle:m_weapons[autoSnipe>=0?autoSnipe:
-            (kell && !isCurWeaponLocked() && victim && victim->isKindOf(KINDOF_INFANTRY)?PRIMARY_WEAPON:m_curWeapon)];
+		Weapon *weaponToTestForRange = (burtonAircraft || autoArmor)?burtonRifle:m_weapons[autoSnipe>=0?autoSnipe:
+            (kell && specificSlot>=PRIMARY_WEAPON && specificSlot<WEAPONSLOT_COUNT?specificSlot:
+            (kell && !isCurWeaponLocked() && victim && victim->isKindOf(KINDOF_INFANTRY)?PRIMARY_WEAPON:m_curWeapon))];
 		if ( weaponToTestForRange )
 		{
 			hasAWeapon = TRUE;
@@ -844,8 +847,12 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 			return ATTACKRESULT_INVALID_SHOT;
 
 		Int first, last;
-        if(kellArmor && specificSlot==(WeaponSlotType)-1 && !isCurWeaponLocked()){first=last=PRIMARY_WEAPON;}
+        if(autoArmor){first=last=PRIMARY_WEAPON;}
         else if(autoSnipe>=0){first=last=autoSnipe;}
+		else if( kell && specificSlot != (WeaponSlotType)-1 )
+		{
+			first = last = specificSlot;
+		}
 		else if( isCurWeaponLocked() )
 		{
 			first = m_curWeapon;
@@ -872,7 +879,7 @@ CanAttackResult WeaponSet::getAbleToUseWeaponAgainstTarget( AbleToAttackType att
 			{
 				//Kris: Aug 22, 2003
 				//Surgical fix so Jarmen Kell doesn't get a targeting cursor on enemy vehicles unless he is in snipe mode.
-				if( weapon->getDamageType() == DAMAGE_KILLPILOT && source->isKindOf( KINDOF_HERO ) && (kell || m_curWeapon == PRIMARY_WEAPON) && specificSlot == (WeaponSlotType)-1 && autoSnipe<0 )
+				if( weapon->getDamageType() == DAMAGE_KILLPILOT && source->isKindOf( KINDOF_HERO ) && (kell || m_curWeapon == PRIMARY_WEAPON) && specificSlot == (WeaponSlotType)-1 && autoSnipe<0 && !(kell && isCurWeaponLocked()) )
 				{
 					continue;
 				}
@@ -948,7 +955,10 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
 		then choose the gun and go back to wanting to choose the missile, etc
 	*/
 
-	if(salvageKellArmorRifle(obj,victim,m_weapons[PRIMARY_WEAPON]) && !isCurWeaponLocked())
+    // TheSuperHackers @bugfix Copilot 11/12/2026 Preserve explicit weapon locks while Anti-Tank Rounds are active.
+	if( isCurWeaponLocked() )
+		return TRUE; // Preserve a specifically selected weapon.
+	if(salvageKellArmorRifle(obj,victim,m_weapons[PRIMARY_WEAPON]))
     {m_curWeapon=PRIMARY_WEAPON;return TRUE;}
     const Int autoSnipe=salvageKellSnipeSlot(obj,victim,cmdSource);
     if(autoSnipe>=0)
@@ -956,8 +966,6 @@ Bool WeaponSet::chooseBestWeaponForTarget(const Object* obj, const Object* victi
         m_curWeapon=(WeaponSlotType)autoSnipe;
         return TRUE; // wait for the native reload instead of switching to the rifle
     }
-    if( isCurWeaponLocked() )
-		return TRUE; // I have been forced into choosing a specific weapon, so it is right until someone says otherwise
 
 	if (victim == nullptr)
 	{

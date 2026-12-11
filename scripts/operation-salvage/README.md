@@ -419,7 +419,7 @@ USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Ea
 ### Results rematch and vehicle survival
 
 - The results screen gains a host-controlled Restart button for the retained USA 5 LAN roster. Peers acknowledge the authenticated rematch request; the new match uses the same seed and hero selections and a fresh game port.
-- Jarmen defaults to timed charges against enemy ground vehicles until Driver Sniping is unlocked. He then uses the existing driver-sniper weapon against eligible vehicles and waits for its real cooldown. The button is grey during recharge and an allied-only blue progress bar appears above Jarmen.
+- Jarmen defaults to timed charges against enemy ground vehicles until Driver Sniping is unlocked. He then uses the existing driver-sniper weapon against eligible vehicles and waits for its real cooldown. Active Anti-Tank Rounds take priority for normal attacks; select Driver Sniping manually to capture a vehicle instead. The button is grey during recharge and an allied-only blue progress bar appears above Jarmen.
 - Heroes are ejected before a destroyed vehicle damages its passengers, using the normal containment removal and navigation placement. Ordinary passengers retain the existing death behavior.
 
 ### Garrison sniper and interface update

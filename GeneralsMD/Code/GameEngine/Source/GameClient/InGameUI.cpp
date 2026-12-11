@@ -2875,9 +2875,8 @@ void InGameUI::createMouseoverHint( const GameMessage *msg )
 	*/
 extern Int salvageKellSnipeSlot(const Object *,const Object *,CommandSourceType);
 extern bool operationSalvageSnipeUnlocked(const Object *);
-// Keep target eligibility separate from the cooldown. A ready driver-snipe
-// gets its own crosshair; a recharging Kell does not have a normal rifle
-// attack against a vehicle. Orders may wait for the real reload to finish.
+extern bool operationSalvageAmmoActive(const Object *,Int);
+// Keep target eligibility separate from the cooldown for automatic sniping.
 enum SalvageSnipeCursorState { SALVAGE_SNIPE_NONE, SALVAGE_SNIPE_RECHARGING, SALVAGE_SNIPE_READY };
 static SalvageSnipeCursorState salvageSnipeCursorState(const Object *source,const Object *target)
 {
@@ -2898,11 +2897,13 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
         const Player *local=ThePlayerList->getLocalPlayer();
         if(!source || (!source->isLocallyCommandable() &&
             !operationSalvageHasOwnPassenger(source,local)))continue;
-        if(target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
+        const bool armorRounds=target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
+            source->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageAmmoActive(source,15);
+        if(!armorRounds && target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
            source->getName().startsWithNoCase("salvage_hero_kell") &&
            !operationSalvageSnipeUnlocked(source))
             return Mouse::PLACE_TIMED_CHARGE;
-        const auto state=salvageSnipeCursorState(source,target);
+        const auto state=armorRounds?SALVAGE_SNIPE_NONE:salvageSnipeCursorState(source,target);
         if(state==SALVAGE_SNIPE_READY)return Mouse::SNIPE_VEHICLE;
         if(state==SALVAGE_SNIPE_RECHARGING)recharging=true;
         const ContainModuleInterface *contain=source->getContain();
@@ -2912,11 +2913,13 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
                 {
                     if(!rider || (operationSalvageParticipant(local) &&
                         (!operationSalvageCanExitPassenger(source,rider,local) || rider->getControllingPlayer()!=local)))continue;
-                    if(target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
+                    const bool riderArmor=target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
+                        rider->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageAmmoActive(rider,15);
+                    if(!riderArmor && target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
                        rider->getName().startsWithNoCase("salvage_hero_kell") &&
                        !operationSalvageSnipeUnlocked(rider))
                         return Mouse::PLACE_TIMED_CHARGE;
-                    const auto riderState=salvageSnipeCursorState(rider,target);
+                    const auto riderState=riderArmor?SALVAGE_SNIPE_NONE:salvageSnipeCursorState(rider,target);
                     if(riderState==SALVAGE_SNIPE_NONE ||
                        rider->getAbleToUseWeaponAgainstTarget(ATTACK_NEW_TARGET,target,target->getPosition(),CMD_FROM_PLAYER)!=ATTACKRESULT_POSSIBLE)
                         continue;

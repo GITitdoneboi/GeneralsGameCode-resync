@@ -59,7 +59,7 @@ const SalvageSkill salvageSkills[] = {
     {"SCIENCE_SalvageSniperFrenzy", L"Sniper Frenzy", L"Each consecutive sniper or anti-tank shot increases firing speed and range by 10 percentage points, up to 400% speed and 200% range. Resets when no eligible targets remain in range. Rank 3.", 2,3,-1},
     {"SCIENCE_SalvageIncendiary", L"Overdrive", L"Each consecutive rifle shot increases firing speed by 10 percentage points, up to 150% of normal. Resets when no eligible targets remain in range. Rank 5.",0,5,-1},
     {"SCIENCE_SalvageEMP", L"Conversion Bolts", L"Activate for 20 seconds: shoot nearby enemy infantry every 0.5 seconds and immediately recruit them. No contact required. Recharge 120 seconds. Rank 4.",1,4,-1},
-    {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Rifle hits ground vehicles for 120 damage per shot. Activate for 20 seconds with a 120 second recharge; permanent once unlocked in Solo Mode. Rank 4.",2,4,-1},
+    {"SCIENCE_SalvageAntiTank", L"Anti-Tank Rounds", L"Rifle hits ground vehicles for 120 damage per shot. When active, use Driver Sniping manually to capture vehicles. Activate for 20 seconds with a 120 second recharge; permanent once unlocked in Solo Mode. Rank 4.",2,4,-1},
     {"SCIENCE_SalvageLotusAutoAttack", L"Crossbow Auto-Attack", L"Automatically tranquilize nearby enemy infantry while idle. Rank 3.",1,3,-1},
     {"SCIENCE_SalvageExtraction", L"Emergency Extraction", L"Call a double-health Combat Chinook to airlift the closest fallen ally to an allied Command Center. Revive at 50% health. Recharge 180 seconds. Rank 5.", -1,5,-1}
 };
