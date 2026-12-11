@@ -424,15 +424,20 @@ USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Ea
 ### Results rematch and vehicle survival
 
 - The results screen gains a host-controlled Restart button for the retained USA 5 LAN roster. Peers acknowledge the authenticated rematch request; the new match uses the same seed and hero selections and a fresh game port.
-- Jarmen defaults to timed charges against enemy ground vehicles until Driver Sniping is unlocked. He then uses the existing driver-sniper weapon against eligible vehicles and waits for its real cooldown. Active Anti-Tank Rounds take priority for normal attacks; select Driver Sniping manually to capture a vehicle instead. The button is grey during recharge and an allied-only blue progress bar appears above Jarmen.
+- Jarmen defaults to timed charges against enemy ground vehicles until Driver Sniping is unlocked. Driver Sniping is a manual ability: select it to capture a vehicle, and it waits for its real cooldown. Purchased Anti-Tank Rounds are his automatic attack against enemy vehicles, and manual Driver Sniping remains usable alongside them. The button is grey during recharge and an allied-only blue progress bar appears above Jarmen.
 - Heroes are ejected before a destroyed vehicle damages its passengers, using the normal containment removal and navigation placement. Ordinary passengers retain the existing death behavior.
 
 ### Garrison sniper and interface update
 
 - Colonel Burton's full name appears in the LAN hero selector and the Escape menu restart label is RESTART.
-- Jarmen's automatic driver-snipe selection is available inside firing garrisons; attack hints display the native driver-snipe crosshair. The real weapon recharge indicator follows him into an occupied building or vehicle.
+- Jarmen's manual Driver Snipe is available inside firing garrisons; attack hints display the native driver-snipe crosshair when it is selected. The real weapon recharge indicator follows him into an occupied building or vehicle.
 - All three heroes move 10% faster on foot in Salvage; Lotus retains her prior 20% bonus (32% total above original). Reviving does not force either hero out of stealth.
 
 - Driver-snipe reload retains its original synchronized deadline when Jarmen enters or exits garrisons, gains veterancy, reloads his infantry rifle or reconstructs his weapon set. HUD cooldown queries read the deadline without changing weapon state.
 
 - The sniper crosshair appears only when the real driver-snipe cooldown has finished; the unavailable cursor replaces the attack cursor while recharging, but a queued attack can wait for the ability.
+
+### Jarmen cursor and vehicle veterancy update
+
+- Jarmen defaults to the Bomb Charge cursor and click when targeting enemy buildings. Against vehicles, Bomb Charge stays the default until Driver Snipe is unlocked; Driver Snipe remains usable manually.
+- A vehicle carrying a Salvage hero uses the highest boarded hero's rank: displayed rank, weapon and armor sets, weapon bonuses and health scaling. The vehicle's own rank and XP are restored when the hero exits. Limitation: one-way veterancy upgrade effects (elite/heroic auto-heal, toxin-tractor upgrades) are not borrowed.

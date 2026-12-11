@@ -36,12 +36,16 @@ No divergent save files, unrelated files, or credentials are requested or sent.
    Select a teammate's occupied firing-capable vehicle or garrison to target
    enemies in range with your own passengers without taking over its movement.
    Heroes escape destroyed vehicles onto nearby ground, retaining their health.
-   Jarmen automatically selects driver-snipe against eligible enemy vehicles;
-   the ability recharges using its normal timer, shown by a small blue bar
-   above him or his occupied vehicle/building, and a greyed-out ability icon.
-   The native sniper crosshair appears on valid enemy vehicles, including
-   when he is garrisoned. Valid targets can be sniped again
-   automatically when ready.
+   Jarmen defaults to the Bomb Charge cursor and click on enemy buildings and,
+   until Driver Snipe is unlocked, on vehicles. Purchased Anti-Tank Rounds are his
+   automatic vehicle attack; Driver Snipe is manual. The ability recharges using
+   its normal timer, shown by a small blue bar above him or his occupied
+   vehicle/building, and a greyed-out ability icon. The native sniper crosshair
+   appears on valid enemy vehicles when Driver Snipe is selected, including
+   when he is garrisoned.
+   A vehicle carrying a hero uses the highest boarded hero's rank (display,
+   weapon/armor sets, bonuses, health scaling); its own rank returns when the
+   hero exits. One-way upgrades such as elite auto-heal are not borrowed.
    Barracks and other completed production buildings are shared too.
    Release your selection so another commander can select the building
    and queue units using the shared treasury.
