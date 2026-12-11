@@ -9066,7 +9066,7 @@ static void operationSalvageDownedVisual(Object *hero)
 
 static void operationSalvageSoloTick()
 {
-    if(operationSalvageSolo() && !salvageSoloHealthApplied)
+    if(!salvageSoloHealthApplied && operationSalvageSolo())
     {
         for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
             if(hero->isKindOf(KINDOF_HERO) && operationSalvageParticipant(hero->getControllingPlayer()))
@@ -9077,16 +9077,21 @@ static void operationSalvageSoloTick()
         salvageSoloHealthApplied=TRUE;
     }
     if(!operationSalvageOpeningEnabled() || !salvageFreeRescueAvailableAt(TheGameLogic->getFrame()))return;
+    // TheSuperHackers @performance Copilot 11/12/2026 Find rescue candidates in one world scan.
+    Object *targets[MAX_PLAYER_COUNT]={};
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+    {
+        if(!operationSalvageHeroDowned(o) || o->isDestroyed() || o->isEffectivelyDead())continue;
+        const Int index=salvageFreeRescueIndex(o->getControllingPlayer());
+        if(index<0 || salvageFreeRescue[index].extraction.aircraft!=INVALID_ID || salvageFreeRescue[index].used>=2 ||
+           (targets[index] && targets[index]->getID()<=o->getID()) || salvageExtractionReserved(o))continue;
+        targets[index]=o;
+    }
     for(Int index=0;index<MAX_PLAYER_COUNT;++index)
     {
     auto &rescue=salvageFreeRescue[index];
     if(rescue.extraction.aircraft!=INVALID_ID || rescue.used>=2)continue;
-    Object *target=nullptr;
-    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
-        if(salvageFreeRescueIndex(o->getControllingPlayer())==index &&
-           operationSalvageHeroDowned(o) && !o->isDestroyed() && !o->isEffectivelyDead() &&
-           !salvageExtractionReserved(o) && (!target || o->getID()<target->getID()))
-            target=o;
+    Object *target=targets[index];
     if(!target)continue;
     if(target->isContained())
     {
