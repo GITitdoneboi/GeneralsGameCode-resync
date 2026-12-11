@@ -7223,6 +7223,17 @@ static void runPrivateLanGuiSmoke()
                     GameWindow *soloToggle=TheWindowManager->winGetWindowFromId(options,NAMEKEY("LanGameOptionsMenu.wnd:SalvageSoloToggle"));
                     if(!soloToggle || !soloToggle->winGetEnabled())
                     {testWrite("gui-live-setup-error.txt","SALVAGE_SOLO_CHECKBOX_MISSING");stage=7;return;}
+                    GameWindow *fog=TheWindowManager->winGetWindowFromId(options,NAMEKEY("LanGameOptionsMenu.wnd:CheckboxLimitSuperweapons"));
+                    GameWindow *aiMoney=TheWindowManager->winGetWindowFromId(options,NAMEKEY("LanGameOptionsMenu.wnd:UnlimitedAIMoneyToggle"));
+                    Int sx=0,sy=0,sw=0,sh=0,fx=0,fy=0,fw=0,fh=0,ax=0,ay=0;
+                    if(!fog || !aiMoney)
+                    {testWrite("gui-live-setup-error.txt","SALVAGE_OPTION_CHECKBOX_MISSING");stage=7;return;}
+                    soloToggle->winGetPosition(&sx,&sy);soloToggle->winGetSize(&sw,&sh);
+                    fog->winGetPosition(&fx,&fy);fog->winGetSize(&fw,&fh);
+                    aiMoney->winGetPosition(&ax,&ay);
+                    if(sy!=fy || fy!=ay || sx+sw>fx || fx+fw>ax)
+                    {testWrite("gui-live-setup-error.txt","SALVAGE_OPTION_ALIGNMENT_FAILED");stage=7;return;}
+                    testWrite("salvage-option-alignment.txt","SALVAGE_OPTION_ALIGNMENT_PASS");
                     if(!GadgetCheckBoxIsChecked(soloToggle))GadgetCheckBoxToggle(soloToggle);
                     if(!game->getSalvageSoloMode())
                     {testWrite("gui-live-setup-error.txt","SALVAGE_SOLO_CHECKBOX_FAILED");stage=7;return;}

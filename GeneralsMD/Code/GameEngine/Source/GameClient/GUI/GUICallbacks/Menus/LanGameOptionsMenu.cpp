@@ -364,7 +364,7 @@ static void createSuperweaponDropdown()
             checkboxLimitSuperweapons->winGetSize(&w,&h);
             checkboxSalvageSolo=TheWindowManager->gogoGadgetCheckbox(
                 checkboxLimitSuperweapons->winGetParent(),WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,
-                x,y+h+4,w,h,checkboxLimitSuperweapons->winGetInstanceData(),
+                x-w-12,y,w,h,checkboxLimitSuperweapons->winGetInstanceData(),
                 checkboxLimitSuperweapons->winGetFont(),FALSE);
             if(checkboxSalvageSolo)
             {
