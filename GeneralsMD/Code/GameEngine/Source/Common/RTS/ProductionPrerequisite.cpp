@@ -148,14 +148,15 @@ const ThingTemplate *ProductionPrerequisite::getExistingBuildFacilityTemplate( c
 }
 
 //-----------------------------------------------------------------------------
-// In Operation Salvage, the human commanders can recruit Pathfinders from
-// their barracks without spending a general's promotion on training them.
+// TheSuperHackers @tweak Copilot 11/12/2026 Unlock Pathfinders at rank 5 for Salvage commanders.
 // Use the same requirement check for native production and the UI tooltip.
 static bool productionScienceSatisfied(const Player *player,ScienceType science)
 {
+    if(operationSalvageParticipant(player) && TheScienceStore &&
+       TheScienceStore->getInternalNameForScience(science).compareNoCase("SCIENCE_Pathfinder")==0)
+        return player->getRankLevel()>=5;
     if(player->hasScience(science))return true;
-    return operationSalvageParticipant(player) && TheScienceStore &&
-        TheScienceStore->getInternalNameForScience(science).compareNoCase("SCIENCE_Pathfinder")==0;
+    return false;
 }
 
 Bool ProductionPrerequisite::isSatisfied(const Player *player) const
@@ -317,6 +318,14 @@ UnicodeString ProductionPrerequisite::getRequiresList(const Player *player) cons
 			unitName.concat(L"\n");
 		}
 		requiresList.concat(TheGameText->fetch("CONTROLBAR:GeneralsPromotion", nullptr));
+        if(operationSalvageParticipant(player) && TheScienceStore)
+            for(i=0;i<m_prereqSciences.size();++i)
+                if(TheScienceStore->getInternalNameForScience(m_prereqSciences[i]).compareNoCase("SCIENCE_Pathfinder")==0 &&
+                   player->getRankLevel()<5)
+                {
+                    requiresList.concat(L" (Rank 5)");
+                    break;
+                }
 	}
 
 	// return final list

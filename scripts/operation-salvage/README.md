@@ -411,6 +411,9 @@ each commander's free rescue state.
 
 USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Each FOB plans a compact road-aligned supply centre, power, barracks, defense and factory before construction. Patrols detect nearby player structures by their edges and return to their routes. Garrisoned Burton selects his rifle, can return fire with its extended range and prioritizes visible attackers.
 
+- Sniper Frenzy is a rank 3 Jarmen skill. Each human commander can train Pathfinders from an available Pathfinder-producing barracks at rank 5 without spending a promotion point.
+- Armed Burton and Jarmen can return fire at visible attackers from buildings and vehicles that allow passengers to fire. Closed transports cannot fire passengers' weapons; Lotus's tranquilizer cannot be used while contained.
+
 ### Results rematch and vehicle survival
 
 - The results screen gains a host-controlled Restart button for the retained USA 5 LAN roster. Peers acknowledge the authenticated rematch request; the new match uses the same seed and hero selections and a fresh game port.

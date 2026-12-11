@@ -10813,20 +10813,23 @@ static void operationSalvageLotusAutoAttackTick()
         if(best)hero->doSpecialPowerAtObject(power->getSpecialPowerTemplate(),best,0);
     }
 }
-static void operationSalvageBurtonDefenseTick()
+// TheSuperHackers @feature Copilot 11/12/2026 Let armed garrisoned heroes retaliate against attackers.
+static void operationSalvageGarrisonDefenseTick()
 {
     if(!operationSalvageOpeningEnabled() || TheGameLogic->getFrame()%15)return;
     for(Object *hero=TheGameLogic->getFirstObject();hero;hero=hero->getNextObject())
     {
-        if(!hero->getName().startsWithNoCase("salvage_hero_burton") ||
+        const bool burton=hero->getName().startsWithNoCase("salvage_hero_burton");
+        const bool kell=hero->getName().startsWithNoCase("salvage_hero_kell");
+        if((!burton && !kell) ||
            !operationSalvageParticipant(hero->getControllingPlayer()) || (hero->isDisabled() && !(hero->isDisabledByType(DISABLED_HELD) && hero->getDisabledFlags().count()==1)) ||
            hero->isEffectivelyDead() || hero->isDestroyed())continue;
         Object *building=hero->getContainedBy();
-        if(!building || !building->isKindOf(KINDOF_STRUCTURE) || !building->getContain() ||
-           !building->getContain()->isGarrisonable() || !hero->getAI())continue;
+        if(!building || !(building->isKindOf(KINDOF_STRUCTURE) || building->isKindOf(KINDOF_VEHICLE)) ||
+           !building->getContain() || !building->getContain()->isPassengerAllowedToFire(hero->getID()) || !hero->getAI())continue;
         Weapon *rifle=hero->getWeaponInWeaponSlot(PRIMARY_WEAPON);
         if(!rifle)continue;
-        if(hero->getCurrentWeapon()!=rifle)
+        if(burton && building->isKindOf(KINDOF_STRUCTURE) && hero->getCurrentWeapon()!=rifle)
         {
             hero->releaseWeaponLock(LOCKED_PERMANENTLY);
             hero->setWeaponLock(PRIMARY_WEAPON,LOCKED_TEMPORARILY);
@@ -10846,7 +10849,9 @@ static void operationSalvageBurtonDefenseTick()
                enemy->getShroudedStatus(hero->getControllingPlayer()->getPlayerIndex())!=OBJECTSHROUD_CLEAR)continue;
             const Real d=salvageRoadDistance(*building->getPosition(),*enemy->getPosition());
             if(d>range*range || hero->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,enemy,CMD_FROM_AI)!=ATTACKRESULT_POSSIBLE)continue;
-            bool attacking=enemy->getAI() && enemy->getAI()->getCurrentVictim()==building && enemy->getAI()->isAttacking();
+            const Object *victim=enemy->getAI()?enemy->getAI()->getCurrentVictim():nullptr;
+            bool attacking=enemy->getAI() && (victim==building || victim==hero) && enemy->getAI()->isAttacking();
+            if(!attacking && !(burton && building->isKindOf(KINDOF_STRUCTURE)))continue;
             if(!best || (attacking&&!bestAttacker) || (attacking==bestAttacker &&
                (d<bestDistance || (d==bestDistance && enemy->getID()<best->getID()))))
             {best=enemy;bestDistance=d;bestAttacker=attacking;}
@@ -11415,7 +11420,7 @@ void GameLogic::update()
     salvagePatrolStatusTick();
     operationSalvageGarrisonAlertTick();
     operationSalvageLotusAutoAttackTick();
-    operationSalvageBurtonDefenseTick();
+    operationSalvageGarrisonDefenseTick();
     operationSalvagePerfRecord(7,salvageStamp);salvageStamp=operationSalvagePerfStamp();
 	operationSalvageScoutTick();
     operationSalvagePerfRecord(8,salvageStamp);salvageStamp=operationSalvagePerfStamp();
