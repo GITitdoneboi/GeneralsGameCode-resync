@@ -105,6 +105,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameLogic/CaveSystem.h"
 #include "GameLogic/CrateSystem.h"
 #include "GameLogic/Damage.h"
+#include "GameLogic/ExperienceTracker.h"
 #include "Common/ThingTemplate.h"
 #include "GameLogic/VictoryConditions.h"
 #include "GameLogic/ObjectCreationList.h"
@@ -4637,6 +4638,64 @@ static void privateSalvageMultiRescueProof()
 
 // Isolated solo fixture. Use the actual ability, timer, damage path and
 // stock victory transitions, not a counterfeit result in the test code.
+// TheSuperHackers @feature Copilot 11/12/2026 Exercise borrowed vehicle veterancy through real containment.
+static void privateSalvageVehicleRankProof()
+{
+    if (!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA", nullptr, 0) ||
+        !GetEnvironmentVariableA("GENERALS_SALVAGE_RANK_TEST", nullptr, 0) ||
+        !operationSalvageOpeningEnabled() || TheGameLogic->getFrame() != 50)
+        return;
+    Object *source = nullptr;
+    for (Object *obj = TheGameLogic->getFirstObject(); obj; obj = obj->getNextObject())
+        if (obj->getName().startsWithNoCase("salvage_hero_") &&
+            operationSalvageParticipant(obj->getControllingPlayer())) { source = obj; break; }
+    const ThingTemplate *humvee = TheThingFactory->findTemplate("AmericaVehicleHumvee");
+    if (!source || !humvee) { checkpointTrace("SALVAGE_RANK_FAIL fixture"); return; }
+    Team *team = source->getControllingPlayer()->getDefaultTeam();
+    Object *vehicle = TheThingFactory->newObject(humvee, team);
+    Object *first = TheThingFactory->newObject(source->getTemplate(), team);
+    Object *second = TheThingFactory->newObject(source->getTemplate(), team);
+    if (!vehicle || !first || !second || !vehicle->getContain())
+    {
+        checkpointTrace("SALVAGE_RANK_FAIL spawn");
+        if (vehicle) TheGameLogic->destroyObject(vehicle);
+        if (first) TheGameLogic->destroyObject(first);
+        if (second) TheGameLogic->destroyObject(second);
+        return;
+    }
+    vehicle->setPosition(source->getPosition());
+    first->setPosition(source->getPosition());
+    second->setPosition(source->getPosition());
+    first->setName(AsciiString("salvage_hero_rank_test_first"));
+    second->setName(AsciiString("salvage_hero_rank_test_second"));
+    vehicle->getExperienceTracker()->setVeterancyLevel(LEVEL_VETERAN, FALSE);
+    first->getExperienceTracker()->setVeterancyLevel(LEVEL_ELITE, FALSE);
+    second->getExperienceTracker()->setVeterancyLevel(LEVEL_HEROIC, FALSE);
+    const Int originalXP = vehicle->getExperienceTracker()->getCurrentExperience();
+    const Real originalHealth = vehicle->getBodyModule()->getMaxHealth();
+    ContainModuleInterface *contain = vehicle->getContain();
+    contain->addToContain(first);
+    bool pass = first->getContainedBy() == vehicle && vehicle->getVeterancyLevel() == LEVEL_ELITE &&
+        vehicle->getExperienceTracker()->getCurrentExperience() == originalXP &&
+        vehicle->testWeaponSetFlag(WEAPONSET_ELITE);
+    contain->addToContain(second);
+    pass = pass && second->getContainedBy() == vehicle && vehicle->getVeterancyLevel() == LEVEL_HEROIC &&
+        vehicle->testWeaponSetFlag(WEAPONSET_HERO);
+    second->getExperienceTracker()->setVeterancyLevel(LEVEL_REGULAR, FALSE);
+    pass = pass && vehicle->getVeterancyLevel() == LEVEL_ELITE && vehicle->testWeaponSetFlag(WEAPONSET_ELITE);
+    contain->removeFromContain(first);
+    pass = pass && vehicle->getVeterancyLevel() == LEVEL_REGULAR && !vehicle->testWeaponSetFlag(WEAPONSET_ELITE);
+    contain->removeFromContain(second);
+    pass = pass && vehicle->getVeterancyLevel() == LEVEL_VETERAN &&
+        vehicle->testWeaponSetFlag(WEAPONSET_VETERAN) &&
+        vehicle->getExperienceTracker()->getCurrentExperience() == originalXP &&
+        std::fabs(vehicle->getBodyModule()->getMaxHealth() - originalHealth) < 0.01f;
+    checkpointTrace(pass ? "SALVAGE_RANK_PASS" : "SALVAGE_RANK_FAIL transition");
+    TheGameLogic->destroyObject(first);
+    TheGameLogic->destroyObject(second);
+    TheGameLogic->destroyObject(vehicle);
+}
+
 static void privateSalvageVehicleProof()
 {
     if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
@@ -7688,7 +7747,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageSoloRescueProof(); privateSalvageMultiRescueProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleRankProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageSoloRescueProof(); privateSalvageMultiRescueProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
             extern void privateSalvageTrainTick();

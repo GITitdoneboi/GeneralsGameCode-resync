@@ -246,6 +246,11 @@ void RiderChangeContain::onContaining( Object *rider, Bool wasSelected )
 			//Transfer experience from the rider to the bike.
 			ExperienceTracker *riderTracker = rider->getExperienceTracker();
 			ExperienceTracker *bikeTracker = obj->getExperienceTracker();
+			// TheSuperHackers @feature Copilot 11/12/2026 Keep Salvage hero and bike experience independent.
+			if (!(operationSalvageOpeningEnabled() && operationSalvageParticipant(rider->getControllingPlayer()) &&
+				operationSalvageParticipant(obj->getControllingPlayer()) && obj->getRelationship(rider) == ALLIES &&
+				rider->isKindOf(KINDOF_HERO) && rider->getName().startsWithNoCase("salvage_hero_")))
+			{
 #if !RETAIL_COMPATIBLE_CRC
 			// TheSuperHackers @bugfix Stubbjax 15/12/2025 Copy trainable flag from the rider to prevent
 			// Workers and other untrainable riders from ranking up via the bike's experience tracker.
@@ -253,6 +258,7 @@ void RiderChangeContain::onContaining( Object *rider, Bool wasSelected )
 #endif
 			bikeTracker->setVeterancyLevel( riderTracker->getVeterancyLevel(), FALSE );
 			riderTracker->setExperienceAndLevel( 0, FALSE );
+			}
 
 			break;
 		}
@@ -298,7 +304,10 @@ void RiderChangeContain::onRemoving( Object *rider )
 			//Also clear the object status
 			bike->clearStatus( MAKE_OBJECT_STATUS_MASK( data->m_riders[ i ].m_objectStatusType ) );
 
-			if( rider->getControllingPlayer() != nullptr )
+			if( rider->getControllingPlayer() != nullptr &&
+				!(operationSalvageOpeningEnabled() && operationSalvageParticipant(rider->getControllingPlayer()) &&
+				operationSalvageParticipant(bike->getControllingPlayer()) && bike->getRelationship(rider) == ALLIES &&
+				rider->isKindOf(KINDOF_HERO) && rider->getName().startsWithNoCase("salvage_hero_")) )
 			{
 				//Wow, completely unforseeable game teardown order crash.  SetVeterancyLevel results in a call to player
 				//about upgrade masks.  So if we have a null player, it is game teardown, so don't worry about transferring exp.

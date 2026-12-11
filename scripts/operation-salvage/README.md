@@ -13,7 +13,12 @@ Rescues already underway may finish after ten minutes. A helicopter lost or
 unable to complete its flight uses that rescue; the purchased extraction
 ability retains its separate cooldown.
 The Crew Fire Rate skill increases an occupied allied vehicle's firing rate
-by 50%. The right-hand cooldown bar stacks from the bottom; hero cooldown
+by 50%. An allied vehicle uses the highest boarded Salvage hero's veterancy
+for rank display, weapon and armor sets, weapon bonuses and health scaling;
+its own experience and veterancy resume when the heroes leave. One-way
+veterancy upgrades, such as auto-heal and toxin-tractor upgrades, are not
+borrowed.
+The right-hand cooldown bar stacks from the bottom; hero cooldown
 indicators select the relevant hero, while purchased abilities remain usable
 from their shortcuts.
 

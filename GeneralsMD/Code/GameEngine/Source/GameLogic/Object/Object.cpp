@@ -702,8 +702,45 @@ Object::~Object()
 //-------------------------------------------------------------------------------------------------
 /// this object now contained in "containedBy"
 //-------------------------------------------------------------------------------------------------
+// TheSuperHackers @feature Copilot 11/12/2026 Borrow the highest Salvage hero's veterancy without changing the vehicle's experience.
+static Bool salvageHeroCrewLevel(const Object *vehicle, const Object *extra, const Object *exclude, VeterancyLevel &level)
+{
+	if (!vehicle || !vehicle->isKindOf(KINDOF_VEHICLE) || vehicle->isKindOf(KINDOF_STRUCTURE) ||
+		!vehicle->getContain() || (!extra && !vehicle->getContain()->getContainCount()) ||
+		!operationSalvageOpeningEnabled() || !operationSalvageParticipant(vehicle->getControllingPlayer()))
+		return FALSE;
+
+	Bool found = FALSE;
+	const ContainedItemsList *items = vehicle->getContain()->getContainedItemsList();
+	if (items)
+	{
+		for (ContainedItemsList::const_iterator it = items->begin(); it != items->end(); ++it)
+		{
+			const Object *hero = *it;
+			if (hero && hero != exclude && hero->getContainedBy() == vehicle &&
+				hero->isKindOf(KINDOF_HERO) && hero->getName().startsWithNoCase("salvage_hero_") &&
+				operationSalvageParticipant(hero->getControllingPlayer()) && vehicle->getRelationship(hero) == ALLIES)
+			{
+				const VeterancyLevel candidate = hero->getExperienceTracker()->getVeterancyLevel();
+				if (!found || candidate > level) level = candidate;
+				found = TRUE;
+			}
+		}
+	}
+	if (extra && extra != exclude && extra->getContainedBy() == vehicle &&
+		extra->isKindOf(KINDOF_HERO) && extra->getName().startsWithNoCase("salvage_hero_") &&
+		operationSalvageParticipant(extra->getControllingPlayer()) && vehicle->getRelationship(extra) == ALLIES)
+	{
+		const VeterancyLevel candidate = extra->getExperienceTracker()->getVeterancyLevel();
+		if (!found || candidate > level) level = candidate;
+		found = TRUE;
+	}
+	return found;
+}
+
 void Object::onContainedBy( Object *containedBy )
 {
+	const VeterancyLevel oldContainerLevel = containedBy ? containedBy->getVeterancyLevel() : LEVEL_REGULAR;
 	setStatus( MAKE_OBJECT_STATUS_MASK( OBJECT_STATUS_UNSELECTABLE ) );
 	if (containedBy && containedBy->getContain()->isEnclosingContainerFor(this))
 		setStatus( MAKE_OBJECT_STATUS_MASK( OBJECT_STATUS_MASKED ) );
@@ -711,6 +748,9 @@ void Object::onContainedBy( Object *containedBy )
 		clearStatus( MAKE_OBJECT_STATUS_MASK( OBJECT_STATUS_MASKED ) );
 	m_containedBy = containedBy;
 	m_containedByFrame = TheGameLogic->getFrame();
+
+	if (containedBy && !containedBy->isEffectivelyDead())
+		containedBy->applyVeterancyBonuses(oldContainerLevel, containedBy->getVeterancyLevel(), FALSE);
 
 	DEBUG_ASSERTCRASH(containedBy == nullptr || !containedBy->isDestroyed(),
 		("Object::onContainedBy - Adding to a destroyed container"));
@@ -724,9 +764,14 @@ void Object::onContainedBy( Object *containedBy )
 //-------------------------------------------------------------------------------------------------
 void Object::onRemovedFrom( Object *removedFrom )
 {
+	VeterancyLevel oldContainerLevel = removedFrom ? removedFrom->getVeterancyLevel() : LEVEL_REGULAR;
+	if (removedFrom)
+		salvageHeroCrewLevel(removedFrom, this, nullptr, oldContainerLevel);
 	clearStatus( MAKE_OBJECT_STATUS_MASK2( OBJECT_STATUS_MASKED, OBJECT_STATUS_UNSELECTABLE ) );
 	m_containedBy = nullptr;
 	m_containedByFrame = 0;
+	if (removedFrom && !removedFrom->isEffectivelyDead())
+		removedFrom->applyVeterancyBonuses(oldContainerLevel, removedFrom->getVeterancyLevel(), FALSE);
 
   handlePartitionCellMaintenance(); // get a clean look, now that I am outdoors, again
 
@@ -3194,6 +3239,9 @@ void Object::scoreTheKill( const Object *victim )
 //-------------------------------------------------------------------------------------------------
 VeterancyLevel Object::getVeterancyLevel() const
 {
+	VeterancyLevel level = LEVEL_REGULAR;
+	if (salvageHeroCrewLevel(this, nullptr, nullptr, level))
+		return level;
 	return m_experienceTracker ? m_experienceTracker->getVeterancyLevel() : LEVEL_REGULAR;
 }
 
@@ -3326,6 +3374,33 @@ void Object::onVeterancyLevelChanged( VeterancyLevel oldLevel, VeterancyLevel ne
 	const UpgradeTemplate* up = TheUpgradeCenter->findVeterancyUpgrade(newLevel);
 	if (up)
 		giveUpgrade(up);
+
+	VeterancyLevel crewLevel = LEVEL_REGULAR;
+	if (salvageHeroCrewLevel(this, nullptr, nullptr, crewLevel))
+		oldLevel = newLevel = crewLevel;
+	applyVeterancyBonuses(oldLevel, newLevel, provideFeedback);
+
+	if (m_containedBy && !m_containedBy->isEffectivelyDead() &&
+		isKindOf(KINDOF_HERO) && getName().startsWithNoCase("salvage_hero_") &&
+		operationSalvageParticipant(getControllingPlayer()) &&
+		m_containedBy->getRelationship(this) == ALLIES)
+	{
+		VeterancyLevel otherLevel = LEVEL_REGULAR;
+		if (salvageHeroCrewLevel(m_containedBy, nullptr, this, otherLevel))
+			m_containedBy->applyVeterancyBonuses(MAX(otherLevel, oldLevel), MAX(otherLevel, newLevel), FALSE);
+		else if (m_containedBy->isKindOf(KINDOF_VEHICLE) && !m_containedBy->isKindOf(KINDOF_STRUCTURE) &&
+			operationSalvageOpeningEnabled() && operationSalvageParticipant(m_containedBy->getControllingPlayer()))
+			m_containedBy->applyVeterancyBonuses(oldLevel, newLevel, FALSE);
+	}
+}
+
+void Object::applyVeterancyBonuses( VeterancyLevel oldLevel, VeterancyLevel newLevel, Bool provideFeedback )
+{
+	if (oldLevel == newLevel)
+		return;
+
+	if (!provideFeedback && TheControlBar)
+		TheControlBar->markUIDirty();
 
 	BodyModuleInterface* body = getBodyModule();
 	if (body)

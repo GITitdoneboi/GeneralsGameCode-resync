@@ -60,7 +60,8 @@ Int ExperienceTracker::getExperienceValue( const Object* killer ) const
 	if( killer->getRelationship( m_parent ) == ALLIES )
 		return 0;
 
-	return m_parent->getTemplate()->getExperienceValue(m_currentLevel);
+	// TheSuperHackers @feature Copilot 11/12/2026 Value a vehicle at its active Salvage crew veterancy.
+	return m_parent->getTemplate()->getExperienceValue(m_parent->getVeterancyLevel());
 }
 
 //-------------------------------------------------------------------------------------------------
