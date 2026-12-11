@@ -1103,14 +1103,14 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
             !operationSalvageParticipant(localPlayer)) return COMMAND_HIDDEN;
         const Int seconds=operationSalvageAmmoSeconds(localPlayer,15);
         extern Int operationSalvageAmmoPercentReady(const Player *,Int);
-        if (win) GadgetButtonSetText(win,seconds<-1?L"Active":L"");
+        if (win) GadgetButtonSetText(win,seconds==-2?L"Permanent":seconds<-1?L"Active":L"");
         const Int percent=operationSalvageAmmoPercentReady(localPlayer,15);
         if(percent>=0 && percent<100)
             GadgetButtonDrawInverseClock(applyToWin,percent,m_buildUpClockColor);
         if (obj->isEffectivelyDead() || obj->isDestroyed() ||
             obj->testScriptStatusBit(OBJECT_STATUS_SCRIPT_DISABLED) ||
             obj->isDisabledByType(DISABLED_SCRIPT_DISABLED)) return COMMAND_RESTRICTED;
-        return seconds==0 ? COMMAND_AVAILABLE : seconds==-1 ? COMMAND_RESTRICTED : COMMAND_NOT_READY;
+        return seconds==0 ? COMMAND_AVAILABLE : seconds==-1 || seconds==-2 ? COMMAND_RESTRICTED : COMMAND_NOT_READY;
     }
     if (operationSalvagePassengerContainer(obj,localPlayer))
     {

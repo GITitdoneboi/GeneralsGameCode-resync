@@ -605,7 +605,7 @@ void ControlBar::updateContextPurchaseScience()
                     GadgetButtonDrawInverseClock(w,percent,m_buildUpClockColor);
                 }
                 UnicodeString label;
-                label.set(skill==17?(seconds==-2?L"Extracting":L"Extraction"):seconds<-1?L"Active":skill==13?L"Incendiary":skill==14?L"Conversion":L"Anti-Tank");
+                label.set(skill==17?(seconds==-2?L"Extracting":L"Extraction"):skill==15 && seconds==-2?L"Permanent":seconds<-1?L"Active":skill==13?L"Incendiary":skill==14?L"Conversion":L"Anti-Tank");
                 GadgetButtonSetText(w,label);
             }
             if(player->hasScience(science))w->winSetStatus(WIN_STATUS_ALWAYS_COLOR);
@@ -3992,7 +3992,7 @@ void ControlBar::updateSpecialPowerShortcut()
             const Int skill=operationSalvageSkillIndex(command->getScienceVec()[0]);
             const Int seconds=skill==17?operationSalvageExtractionSeconds(ThePlayerList->getLocalPlayer()):operationSalvageAmmoSeconds(ThePlayerList->getLocalPlayer(),skill);
             win->winEnable(seconds==0);
-            if(seconds<-1 || seconds>0)
+            if((seconds<-1 && !(skill==15 && seconds==-2)) || seconds>0)
             {
                 win->winSetStatus(WIN_STATUS_NOT_READY);
                 const Int percent=skill==17?operationSalvageExtractionPercent(ThePlayerList->getLocalPlayer()):operationSalvageAmmoPercentReady(ThePlayerList->getLocalPlayer(),skill);

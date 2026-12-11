@@ -850,4 +850,5 @@ bool operationSalvageCanPassengerAttack(const Object *container, const Object *p
 bool operationSalvageParticipant(const Player *player);
 bool operationSalvageIsTreasury(const Money *wallet);
 bool operationSalvageOpeningEnabled();
+bool operationSalvageSoloMode();
 void operationSalvageInitializeEconomy();

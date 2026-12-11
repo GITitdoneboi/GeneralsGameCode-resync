@@ -189,6 +189,10 @@ static bool compatSetupDigest(const LANGameInfo *game,CompatDigest &out,unsigned
         (unsigned)game->getSuperweaponRestriction(),(unsigned)game->getCameraHeight(),
         (unsigned)game->oldFactionsOnly(),(unsigned)game->getSalvageFogOfWar()};
     if(!h.add(options,sizeof(options)))return false;
+    if(game->getSalvageSoloMode()){
+        const unsigned soloMode=1u;
+        if(!h.add(&soloMode,sizeof(soloMode)))return false;
+    }
     roster=0;
     for(int i=0;i<MAX_SLOTS;++i){
         const auto slot=game->getConstSlot(i);

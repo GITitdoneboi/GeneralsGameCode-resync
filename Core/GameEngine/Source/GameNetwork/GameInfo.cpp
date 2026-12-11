@@ -319,6 +319,7 @@ void GameInfo::reset()
   m_superweaponRestriction = 0;
   m_cameraHeight = 500;
   m_salvageFogOfWar = FALSE;
+  m_salvageSoloMode = FALSE;
   m_unlimitedAIMoney = FALSE;
   m_startingCash = TheGlobalData->m_defaultStartingCash;
 
@@ -1007,6 +1008,7 @@ static AsciiString buildGameInfoAsciiString(const GameInfo& game, const AsciiStr
 	}
 	// Old Salvage lobbies default to the fully revealed test map.
 	if (game.getSalvageFogOfWar()) optionsString.concat("FW=1;");
+	if (game.getSalvageSoloMode()) optionsString.concat("SO=1;");
 	//add player info for each slot
 	optionsString.concat(slotListID);
 	optionsString.concat('=');
@@ -1133,6 +1135,7 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
   UnsignedShort restriction = 0; // Always the default
   Int cameraHeight = 500;
   Bool salvageFogOfWar = FALSE;
+  Bool salvageSoloMode = FALSE;
   Bool unlimitedAIMoney = FALSE;
 
 	Bool sawMap = FALSE;
@@ -1255,6 +1258,11 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
     {
       if (val.compare("0") != 0 && val.compare("1") != 0) { optionsOk = false; break; }
       unlimitedAIMoney = val.compare("1") == 0;
+    }
+    else if (key.compare("SO") == 0)
+    {
+      if (val.compare("0") != 0 && val.compare("1") != 0) { optionsOk = false; break; }
+      salvageSoloMode = val.compare("1") == 0;
     }
     else if (key.compare("SC") == 0 )
     {
@@ -1636,6 +1644,7 @@ Bool ParseAsciiStringToGameInfo(GameInfo *game, AsciiString options)
 		game->setSuperweaponRestriction(restriction);
 		game->setCameraHeight(cameraHeight);
 		game->setSalvageFogOfWar(salvageFogOfWar);
+		game->setSalvageSoloMode(salvageSoloMode);
 		game->setUnlimitedAIMoney(unlimitedAIMoney);
 		game->setStartingCash(startingCash);
 		game->setOldFactionsOnly(oldFactionsOnly);
@@ -1668,7 +1677,7 @@ void SkirmishGameInfo::xfer( Xfer *xfer )
 #if RTS_GENERALS
 	const XferVersion currentVersion = 2;
 #else
-	const XferVersion currentVersion = 6;
+	const XferVersion currentVersion = 7;
 #endif
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
@@ -1774,6 +1783,12 @@ void SkirmishGameInfo::xfer( Xfer *xfer )
     xfer->xferBool(&m_unlimitedAIMoney);
   else if (xfer->getXferMode() == XFER_LOAD)
     m_unlimitedAIMoney = FALSE;
+#if !RTS_GENERALS
+  if (version >= 7)
+    xfer->xferBool(&m_salvageSoloMode);
+  else if (xfer->getXferMode() == XFER_LOAD)
+    m_salvageSoloMode = FALSE;
+#endif
 
 }
 

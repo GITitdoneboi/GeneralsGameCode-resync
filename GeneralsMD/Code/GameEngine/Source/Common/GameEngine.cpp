@@ -4387,7 +4387,9 @@ static void privateSalvageSoloRescueProof()
     static UnsignedInt next=0;
     static ObjectID heroID=INVALID_ID;
     const UnsignedInt frame=TheGameLogic->getFrame();
-    if(stage==4 || frame<30 || frame<next)return;
+    const bool solo=operationSalvageSoloMode();
+    const Int doneStage=solo?5:4;
+    if(stage==doneStage || frame<30 || frame<next)return;
     Object *hero=heroID==INVALID_ID?nullptr:TheGameLogic->findObjectByID(heroID);
     if(stage==0)
     {
@@ -4401,33 +4403,103 @@ static void privateSalvageSoloRescueProof()
             }
             o=nextObject;
         }
-        if(!hero){checkpointTrace("SALVAGE_SOLO_QA_FAIL missing hero");stage=4;return;}
+        if(!hero){checkpointTrace("SALVAGE_SOLO_QA_FAIL missing hero");stage=doneStage;return;}
         heroID=hero->getID();
         Object *baseline=TheThingFactory->newObject(hero->getTemplate(),hero->getControllingPlayer()->getDefaultTeam());
-        const bool doubled=baseline && baseline->getBodyModule() &&
-            hero->getBodyModule()->getMaxHealth()==2.0f*baseline->getBodyModule()->getMaxHealth();
+        const Real multiplier=operationSalvageSoloMode()?2.0f:1.0f;
+        const bool correctHealth=baseline && baseline->getBodyModule() &&
+            hero->getBodyModule()->getMaxHealth()==multiplier*baseline->getBodyModule()->getMaxHealth();
         if(baseline)TheGameLogic->destroyObject(baseline);
-        checkpointTrace(doubled?"SALVAGE_SOLO_QA_HEALTH_PASS":"SALVAGE_SOLO_QA_FAIL health");
+        checkpointTrace(correctHealth?"SALVAGE_SOLO_QA_HEALTH_PASS":"SALVAGE_SOLO_QA_FAIL health");
+        if(solo)
+        {
+            extern Int operationSalvageSkillRole(const Player *);
+            extern ScienceType operationSalvageSkillId(Int);
+            extern Int operationSalvageAmmoSeconds(const Player *,Int);
+            extern bool operationSalvageAmmoActive(const Object *,Int);
+            extern bool operationSalvageSnipeUnlocked(const Object *);
+            Player *player=hero->getControllingPlayer();
+            GameSlot original=*TheGameInfo->getSlot(1);
+            TheGameInfo->getSlot(1)->setState(SLOT_PLAYER);
+            const bool extraHumanDisabled=!operationSalvageSoloMode();
+            TheGameInfo->setSlot(1,original);
+            TheGameInfo->setSalvageSoloMode(FALSE);
+            const bool optionDisabled=!operationSalvageSoloMode();
+            TheGameInfo->setSalvageSoloMode(TRUE);
+            checkpointTrace(extraHumanDisabled && optionDisabled && operationSalvageSoloMode()?
+                "SALVAGE_SOLO_QA_MODE_GATE_PASS":"SALVAGE_SOLO_QA_FAIL mode gate");
+            bool before=operationSalvageSkillRole(player)==2 && player->getSkillPointsLevelUp()==250 &&
+                operationSalvageAmmoSeconds(player,15)==-1 && !operationSalvageAmmoActive(hero,15) &&
+                !operationSalvageSnipeUnlocked(hero);
+            char details[256];
+            snprintf(details,sizeof(details),"SALVAGE_SOLO_QA_INITIAL before=%d rank=%d next=%d snipe=%d contained=%d points=%d",
+                before,player->getRankLevel(),player->getSkillPointsLevelUp(),operationSalvageSnipeUnlocked(hero),
+                hero->isContained(),player->getSciencePurchasePoints());
+            checkpointTrace(details);
+            player->addSkillPoints(250);
+            before=before && player->getRankLevel()==2 && player->getSkillPointsLevelUp()==750 &&
+                !player->isCapableOfPurchasingScience(operationSalvageSkillId(12)) &&
+                player->attemptToPurchaseScience(operationSalvageSkillId(5)) &&
+                operationSalvageSnipeUnlocked(hero)==!hero->isContained();
+            snprintf(details,sizeof(details),"SALVAGE_SOLO_QA_RANK2 before=%d rank=%d next=%d snipe=%d points=%d",
+                before,player->getRankLevel(),player->getSkillPointsLevelUp(),operationSalvageSnipeUnlocked(hero),
+                player->getSciencePurchasePoints());
+            checkpointTrace(details);
+            player->addSkillPoints(500);
+            before=before && player->getRankLevel()==3 && player->getSkillPointsLevelUp()==1500 &&
+                player->isCapableOfPurchasingScience(operationSalvageSkillId(12)) &&
+                player->attemptToPurchaseScience(operationSalvageSkillId(6)) && operationSalvageSnipeUnlocked(hero);
+            snprintf(details,sizeof(details),"SALVAGE_SOLO_QA_RANK3 before=%d rank=%d next=%d frenzy=%d points=%d",
+                before,player->getRankLevel(),player->getSkillPointsLevelUp(),
+                player->isCapableOfPurchasingScience(operationSalvageSkillId(12)),player->getSciencePurchasePoints());
+            checkpointTrace(details);
+            player->addSkillPoints(750);
+            const bool after=player->getRankLevel()==4 && player->getSkillPointsLevelUp()==3000 &&
+                player->attemptToPurchaseScience(operationSalvageSkillId(15)) &&
+                operationSalvageAmmoSeconds(player,15)==-2 && operationSalvageAmmoActive(hero,15);
+            snprintf(details,sizeof(details),"SALVAGE_SOLO_QA_UPGRADES before=%d after=%d role=%d next=%d ammo=%d active=%d hero=%s",
+                before,after,
+                operationSalvageSkillRole(player),player->getSkillPointsLevelUp(),operationSalvageAmmoSeconds(player,15),
+                operationSalvageAmmoActive(hero,15),hero->getName().str());
+            checkpointTrace(details);
+            checkpointTrace(before && after?"SALVAGE_SOLO_QA_UPGRADES_PASS":"SALVAGE_SOLO_QA_FAIL upgrades");
+        }
+        if(hero->isContained()){stage=-1;return;}
     }
-    if(!hero){checkpointTrace("SALVAGE_SOLO_QA_FAIL hero lost");stage=4;return;}
+    if(!hero){checkpointTrace("SALVAGE_SOLO_QA_FAIL hero lost");stage=doneStage;return;}
+    if(stage==-1)
+    {
+        if(hero->isContained())return;
+        stage=0;
+    }
     extern bool operationSalvageHeroDowned(const Object *);
     extern bool operationSalvageFreeRevivePending();
     if(stage>0)
     {
         if(operationSalvageHeroDowned(hero))
         {
-            if(stage==3 && !operationSalvageFreeRevivePending())
-            {checkpointTrace("SALVAGE_SOLO_QA_LIMIT_PASS");stage=4;}
+            if(stage==(solo?4:3) && !operationSalvageFreeRevivePending())
+            {checkpointTrace("SALVAGE_SOLO_QA_LIMIT_PASS");stage=doneStage;}
             return;
         }
-        Waypoint *start=TheTerrainLogic->getWaypointByName(AsciiString("InitialCameraPosition"));
-        if(!start){checkpointTrace("SALVAGE_SOLO_QA_FAIL start");stage=4;return;}
-        const Real dx=hero->getPosition()->x-start->getLocation()->x;
-        const Real dy=hero->getPosition()->y-start->getLocation()->y;
+        extern bool operationSalvageRescueDestination(const Player *,Coord3D &);
+        Coord3D destination;
+        if(!operationSalvageRescueDestination(hero->getControllingPlayer(),destination))
+        {checkpointTrace("SALVAGE_SOLO_QA_FAIL start");stage=doneStage;return;}
+        const Real dx=hero->getPosition()->x-destination.x;
+        const Real dy=hero->getPosition()->y-destination.y;
         if(dx*dx+dy*dy>120.0f*120.0f || hero->getBodyModule()->getHealth()<=1.0f)
-        {checkpointTrace("SALVAGE_SOLO_QA_FAIL destination");stage=4;return;}
-        checkpointTrace(stage==1?"SALVAGE_SOLO_QA_FIRST_PASS":"SALVAGE_SOLO_QA_SECOND_PASS");
+        {
+            char details[256];
+            snprintf(details,sizeof(details),"SALVAGE_SOLO_QA_FAIL destination stage=%d distance=%.1f health=%.1f",
+                stage,(double)(dx*dx+dy*dy),(double)hero->getBodyModule()->getHealth());
+            checkpointTrace(details);stage=doneStage;return;
+        }
+        if(solo && stage==3 && hero->getControllingPlayer()->getMoney()->countMoney()!=0)
+        {checkpointTrace("SALVAGE_SOLO_QA_FAIL paid cost");stage=doneStage;return;}
+        checkpointTrace(stage==1?"SALVAGE_SOLO_QA_FIRST_PASS":stage==2?"SALVAGE_SOLO_QA_SECOND_PASS":"SALVAGE_SOLO_QA_PAID_PASS");
     }
+    if(solo && stage==2)hero->getControllingPlayer()->getMoney()->setStartingCash(5000);
     DamageInfo dmg;dmg.in.m_damageType=DAMAGE_UNRESISTABLE;dmg.in.m_deathType=DEATH_NORMAL;
     dmg.in.m_sourceID=INVALID_ID;dmg.in.m_amount=1000000;dmg.in.m_kill=TRUE;hero->attemptDamage(&dmg);
     ++stage;next=frame+5;
@@ -7146,6 +7218,15 @@ static void runPrivateLanGuiSmoke()
                 testWrite("gui-auto-key-opt-in.txt",optOut?"OPTED_OUT":"OPTED_IN_NO_KEY");
             }
             if(testSlot==0){
+                if(GetEnvironmentVariableA("GENERALS_SALVAGE_SOLO_LAN_QA",nullptr,0))
+                {
+                    GameWindow *soloToggle=TheWindowManager->winGetWindowFromId(options,NAMEKEY("LanGameOptionsMenu.wnd:SalvageSoloToggle"));
+                    if(!soloToggle || !soloToggle->winGetEnabled())
+                    {testWrite("gui-live-setup-error.txt","SALVAGE_SOLO_CHECKBOX_MISSING");stage=7;return;}
+                    if(!GadgetCheckBoxIsChecked(soloToggle))GadgetCheckBoxToggle(soloToggle);
+                    if(!game->getSalvageSoloMode())
+                    {testWrite("gui-live-setup-error.txt","SALVAGE_SOLO_CHECKBOX_FAILED");stage=7;return;}
+                }
                 if(GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0)){
                     extern bool privateLanLobbyOptedIn();
                     char mapPath[128] = {};
@@ -7333,7 +7414,7 @@ static void runPrivateLanGuiSmoke()
                     // Fixed USA05 lobby already contains the host's selected enemy faction.
                     if(slot->isAI() && GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0))continue;
                     const char *faction = slot->isHuman()
-                        ? (GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0) && testCount==2 ?
+                        ? (GetEnvironmentVariableA("GENERALS_SALVAGE_SOLO_LAN_QA",nullptr,0) ? "FactionGLA" : GetEnvironmentVariableA("GENERALS_SALVAGE_USA05_LAN_TEST",nullptr,0) && testCount==2 ?
                             (n==0?"FactionChina":"FactionGLA") : (n==0?"FactionAmerica":n==1?"FactionChina":"FactionGLA"))
                         : "FactionAmerica";
                     Int factionIndex=-1;

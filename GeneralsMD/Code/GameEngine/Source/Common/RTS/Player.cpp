@@ -2554,12 +2554,13 @@ static Int skillPointsForRank(const Player *player,Int level)
     // Salvage starts at Rank 1; these are cumulative promotion thresholds.
     if(operationSalvageParticipant(player))
     {
+        const Int divisor=operationSalvageSoloMode()?2:1;
         switch(level)
         {
-            case 2: return 500;
-            case 3: return 1500;
-            case 4: return 3000;
-            case 5: return 6000;
+            case 2: return 500/divisor;
+            case 3: return 1500/divisor;
+            case 4: return 3000/divisor;
+            case 5: return 6000/divisor;
         }
     }
     return rank->m_skillPointsNeeded;
@@ -3964,6 +3965,21 @@ bool operationSalvageOpeningEnabled()
 	return true;
 }
 
+// TheSuperHackers @feature Copilot 11/12/2026 Restrict the optional solo rules to a one-human lobby.
+bool operationSalvageSoloMode()
+{
+	if (!operationSalvageOpeningEnabled() || !TheGameLogic->isInLanGame() ||
+		!TheGameInfo || !TheGameInfo->getSalvageSoloMode())
+		return false;
+	Int humans=0;
+	for (Int i=0;i<MAX_SLOTS;++i)
+	{
+		const GameSlot *slot=TheGameInfo->getConstSlot(i);
+		if (slot && slot->isHuman()) ++humans;
+	}
+	return humans==1;
+}
+
 Money *Player::getMoney()
 {
 	// The neutral player's pre-existing serialized wallet is reserved for the
@@ -4405,6 +4421,7 @@ void Player::crc( Xfer *xfer )
             UnsignedInt skills=0;
             for(Int i=0;i<13;++i)
                 if(hasScience(operationSalvageSkillId(i)))skills|=1u<<i;
+            if(operationSalvageSoloMode() && hasScience(operationSalvageSkillId(15)))skills|=1u<<15;
             xfer->xferUnsignedInt(&skills);
         }
     }

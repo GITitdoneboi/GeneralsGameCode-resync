@@ -153,6 +153,16 @@ static bool updatingSalvageFogCheckbox=false;
 static GameWindow *checkboxUnlimitedAIMoney = nullptr;
 static NameKeyType checkboxUnlimitedAIMoneyID = NAMEKEY_INVALID;
 static bool updatingUnlimitedAIMoney=false;
+static GameWindow *checkboxSalvageSolo=nullptr;
+static NameKeyType checkboxSalvageSoloID=NAMEKEY_INVALID;
+static bool updatingSalvageSolo=false;
+static Int salvageHumanCount(const GameInfo *game)
+{
+    Int count=0;
+    for(Int i=0;game && i<MAX_SLOTS;++i)
+        if(game->getConstSlot(i) && game->getConstSlot(i)->isHuman())++count;
+    return count;
+}
 extern bool privateLanLobbyBegin();
 extern bool privateLanLobbyOptedIn();
 extern bool privateLanLobbySetOptIn(bool enabled);
@@ -343,6 +353,25 @@ static void createSuperweaponDropdown()
                 if(GadgetCheckBoxIsChecked(checkboxUnlimitedAIMoney)!=game->getUnlimitedAIMoney())
                     GadgetCheckBoxSetChecked(checkboxUnlimitedAIMoney,game->getUnlimitedAIMoney());
                 updatingUnlimitedAIMoney=false;
+            }
+        }
+        // TheSuperHackers @feature Copilot 11/12/2026 Let the host opt one human into Solo Mode.
+        if(!checkboxSalvageSolo)
+        {
+            checkboxSalvageSoloID=TheNameKeyGenerator->nameToKey("LanGameOptionsMenu.wnd:SalvageSoloToggle");
+            Int x=0,y=0,w=0,h=0;
+            checkboxLimitSuperweapons->winGetPosition(&x,&y);
+            checkboxLimitSuperweapons->winGetSize(&w,&h);
+            checkboxSalvageSolo=TheWindowManager->gogoGadgetCheckbox(
+                checkboxLimitSuperweapons->winGetParent(),WIN_STATUS_ENABLED|WIN_STATUS_IMAGE,
+                x,y+h+4,w,h,checkboxLimitSuperweapons->winGetInstanceData(),
+                checkboxLimitSuperweapons->winGetFont(),FALSE);
+            if(checkboxSalvageSolo)
+            {
+                checkboxSalvageSolo->winSetWindowId(checkboxSalvageSoloID);
+                checkboxSalvageSolo->winSetOwner(parentLanGameOptions);
+                GadgetCheckBoxSetText(checkboxSalvageSolo,UnicodeString(L"Solo Mode"));
+                checkboxSalvageSolo->winSetTooltip(UnicodeString(L"One human only: half promotion XP, double hero health, paid recoveries and permanent unlocked anti-tank rounds."));
             }
         }
         return;
@@ -634,6 +663,19 @@ static void hideSalvageCashLabel(GameWindow *parent, const UnicodeString &label)
 static void lockSalvageLobbyControls()
 {
     if(!fixedSalvageLobby())return;
+    if(checkboxSalvageSolo)
+    {
+        const LANGameInfo *game=TheLAN->GetMyGame();
+        if(game)
+        {
+            updatingSalvageSolo=true;
+            if(GadgetCheckBoxIsChecked(checkboxSalvageSolo)!=game->getSalvageSoloMode())
+                GadgetCheckBoxSetChecked(checkboxSalvageSolo,game->getSalvageSoloMode());
+            updatingSalvageSolo=false;
+            checkboxSalvageSolo->winEnable(game->amIHost() && !salvageLobbyStarting && !game->isGameInProgress() &&
+                (salvageHumanCount(game)==1 || game->getSalvageSoloMode()));
+        }
+    }
     hideSalvageFixedCombo(comboBoxStartingCash);
     hideSalvageCashLabel(parentLanGameOptions,TheGameText->fetch("GUI:StartingMoney"));
     if(checkboxLimitSuperweapons)
@@ -822,6 +864,11 @@ void StartPressed()
 				numHumans++;
 			numUsers++;
 		}
+    if(myGame->getSalvageSoloMode() && salvageHumanCount(myGame)!=1)
+    {
+        TheLAN->OnChat(L"SYSTEM",TheLAN->GetLocalIP(),UnicodeString(L"Solo Mode requires exactly one human player. Turn it off to start multiplayer."),LANAPI::LANCHAT_SYSTEM);
+        return;
+    }
 	}
 
 	// Check for too many players
@@ -1444,7 +1491,7 @@ void InitLanGameGadgets()
 
 void DeinitLanGameGadgets()
 {
-    checkboxResync=nullptr;checkboxUnlimitedAIMoney=nullptr;buttonCheckpoint=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;updatingUnlimitedAIMoney=false;
+    checkboxResync=nullptr;checkboxUnlimitedAIMoney=nullptr;checkboxSalvageSolo=nullptr;buttonCheckpoint=nullptr;resyncEnabled=false;updatingResyncCheckbox=false;updatingUnlimitedAIMoney=false;updatingSalvageSolo=false;
     superweaponDropdown=nullptr;updatingSuperweaponDropdown=false;
     cameraHeightDropdown=nullptr;updatingCameraHeightDropdown=false;
     updatingSalvageFogCheckbox=false;
@@ -1983,6 +2030,22 @@ WindowMsgHandledType LanGameOptionsMenuSystem( GameWindow *window, UnsignedInt m
 				GameWindow *control = (GameWindow *)mData1;
 				Int controlID = control->winGetWindowId();
 
+                if(controlID==checkboxSalvageSoloID)
+                {
+                    LANGameInfo *game=TheLAN->GetMyGame();
+                    if(!updatingSalvageSolo && !s_isIniting && game && game->amIHost() && !salvageLobbyStarting && !game->isGameInProgress())
+                    {
+                        const Bool enabled=GadgetCheckBoxIsChecked(checkboxSalvageSolo);
+                        if((!enabled || salvageHumanCount(game)==1) && enabled!=game->getSalvageSoloMode())
+                        {
+                            game->setSalvageSoloMode(enabled);
+                            game->resetAccepted();
+                            TheLAN->RequestGameOptions(GenerateGameOptionsString(),true);
+                            lanUpdateSlotList();
+                        }
+                    }
+                    return MSG_HANDLED;
+                }
                 if(controlID==checkboxResyncID)
                 {
                     toggleResyncControls();

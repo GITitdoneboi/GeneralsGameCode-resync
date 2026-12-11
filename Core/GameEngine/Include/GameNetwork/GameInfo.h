@@ -202,6 +202,8 @@ public:
   void setSuperweaponRestriction( UnsignedShort restriction ); ///< Set the optional limits on superweapons
   Bool getSalvageFogOfWar() const { return m_salvageFogOfWar; }
   void setSalvageFogOfWar(Bool enabled) { m_salvageFogOfWar = enabled; }
+  Bool getSalvageSoloMode() const { return m_salvageSoloMode; }
+  void setSalvageSoloMode(Bool enabled) { m_salvageSoloMode = enabled; }
   Bool getUnlimitedAIMoney() const { return m_unlimitedAIMoney; }
   void setUnlimitedAIMoney(Bool enabled) { m_unlimitedAIMoney = enabled; }
   Int getCameraHeight() const { return m_cameraHeight; }
@@ -262,6 +264,7 @@ protected:
   UnsignedShort m_superweaponRestriction;
   Int m_cameraHeight;
   Bool m_salvageFogOfWar;
+  Bool m_salvageSoloMode;
   Bool m_unlimitedAIMoney;
   Bool m_oldFactionsOnly; // Only USA, China, GLA -- not USA Air Force General, GLA Toxic General, et al
 };
