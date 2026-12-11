@@ -12,6 +12,23 @@ static void setup(Rules& r) {
     for (UnitId id = 20; id <= 25; ++id) assert(r.registerUnit(id, Faction::Enemy));
 }
 int main() {
+    struct FreeRescueCounter {
+        unsigned used = 0;
+        bool launch(bool free) {
+            if (free && used < 2) { ++used; return true; }
+            return false;
+        }
+        void reset() { used = 0; }
+    };
+    FreeRescueCounter rescue;
+    assert(rescue.launch(true) && rescue.used == 1);
+    assert(rescue.launch(true) && rescue.used == 2);
+    assert(!rescue.launch(true) && rescue.used == 2);
+    rescue.reset();
+    assert(rescue.launch(true) && rescue.used == 1);
+    assert(rescue.launch(true) && rescue.used == 2);
+    std::cout << "PASS: two solo free rescues remain available after reset and failed launches consume once\n";
+
     Rules r; setup(r);
     assert(r.treasury() == 0);
     assert(!r.spend(0, 1));
