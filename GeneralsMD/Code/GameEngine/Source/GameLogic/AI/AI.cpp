@@ -567,6 +567,10 @@ public:
 
 	virtual Bool allow(Object* objOther) override
 	{
+		// TheSuperHackers @bugfix Copilot 11/12/2026 Check garrison range from the available firing point, not just the building centre.
+		Coord3D firePoint;
+		Bool checkedFirePoint = FALSE;
+		Bool useFirePoint = FALSE;
 		for (Int i = 0; i < WEAPONSLOT_COUNT;	i++ )
 		{
 			// ignore empty slots.
@@ -575,6 +579,21 @@ public:
 				continue;
 
 			if (w->isWithinAttackRange(m_obj, objOther))
+				return true;
+
+			if (!checkedFirePoint)
+			{
+				const Object *container = m_obj->getContainedBy();
+				ContainModuleInterface *contain = container ? container->getContain() : nullptr;
+				useFirePoint = operationSalvageOpeningEnabled() &&
+					operationSalvageParticipant(m_obj->getControllingPlayer()) &&
+					m_obj->isKindOf(KINDOF_INFANTRY) && container && container->isKindOf(KINDOF_STRUCTURE) &&
+					contain && contain->isGarrisonable() && contain->isEnclosingContainerFor(m_obj) &&
+					contain->calcBestGarrisonPosition(&firePoint, objOther->getPosition());
+				checkedFirePoint = TRUE;
+			}
+			if (useFirePoint && w->isSourceObjectWithGoalPositionWithinAttackRange(
+				m_obj, &firePoint, objOther, objOther->getPosition()))
 			{
 				return true;
 			}

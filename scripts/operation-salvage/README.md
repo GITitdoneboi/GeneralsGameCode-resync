@@ -413,6 +413,7 @@ USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Ea
 
 - Sniper Frenzy is a rank 3 Jarmen skill. Each human commander can train Pathfinders from an available Pathfinder-producing barracks at rank 5 without spending a promotion point.
 - Armed Burton and Jarmen can return fire at visible attackers from buildings and vehicles that allow passengers to fire. Closed transports cannot fire passengers' weapons; Lotus's tranquilizer cannot be used while contained.
+- Garrisoned infantry can automatically acquire enemies within range of an available building firing point; visibility and line-of-fire restrictions still apply.
 
 ### Results rematch and vehicle survival
 

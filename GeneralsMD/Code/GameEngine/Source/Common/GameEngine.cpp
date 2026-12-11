@@ -100,6 +100,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 
 #include "GameLogic/Armor.h"
 #include "GameLogic/AI.h"
+#include "GameLogic/AIPathfind.h"
 #include "GameLogic/CaveSystem.h"
 #include "GameLogic/CrateSystem.h"
 #include "GameLogic/Damage.h"
@@ -4554,6 +4555,10 @@ static void privateSalvageGarrisonDefenseProof()
        !GetEnvironmentVariableA("GENERALS_SALVAGE_GARRISON_QA",scenario,sizeof(scenario)) ||
        !TheGameLogic->isInSinglePlayerGame() || !operationSalvageOpeningEnabled())return;
     const bool kell=AsciiString(scenario).startsWithNoCase("kell");
+    const bool infantry=AsciiString(scenario).startsWithNoCase("infantry");
+    const int direction=infantry && scenario[8]>='0' && scenario[8]<='3'?scenario[8]-'0':0;
+    const int location=infantry && scenario[9]>='0' && scenario[9]<='8'?scenario[9]-'0':4;
+    const Real distance=infantry && scenario[11]=='1'?150.0f:infantry && scenario[11]=='2'?190.0f:90.0f;
     const unsigned frame=TheGameLogic->getFrame();
     if(frame<120 || frame>450)return;
     static ObjectID heroID=INVALID_ID,buildingID=INVALID_ID,rocketID=INVALID_ID;
@@ -4569,6 +4574,13 @@ static void privateSalvageGarrisonDefenseProof()
         for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
             if(o->getName().startsWithNoCase(kell?"salvage_hero_kell":"salvage_hero_burton"))hero=o;
         if(!hero){checkpointTrace("SALVAGE_DEFENSE_FAIL no_hero");return;}
+        if(infantry)
+        {
+            const char *type=scenario[10]=='t'?"ChinaInfantryTankHunter":
+                scenario[10]=='g'?"GLAInfantryRebel":"AmericaInfantryRanger";
+            hero=TheThingFactory->newObject(TheThingFactory->findTemplate(type),hero->getControllingPlayer()->getDefaultTeam());
+            if(!hero){checkpointTrace("SALVAGE_DEFENSE_FAIL no_infantry");return;}
+        }
         if(hero->isContained())
         {
             Object *container=hero->getContainedBy();
@@ -4582,11 +4594,28 @@ static void privateSalvageGarrisonDefenseProof()
             if(o->isDestroyed()||o->isEffectivelyDead()||!o->getContain()||
                !o->getContain()->isGarrisonable()||o->getContain()->getContainCount()||
                !o->isKindOf(KINDOF_STRUCTURE)||hero->getRelationship(o)==ENEMIES)continue;
-            Real dx=o->getPosition()->x-hero->getPosition()->x,dy=o->getPosition()->y-hero->getPosition()->y,d=dx*dx+dy*dy;
+            Real dx=o->getPosition()->x-(infantry?1690.0f+(location%3-1)*180.0f:hero->getPosition()->x),
+                 dy=o->getPosition()->y-(infantry?1210.0f+(location/3-1)*180.0f:hero->getPosition()->y),d=dx*dx+dy*dy;
             if(d<best){best=d;building=o;}
         }
         if(!building){checkpointTrace("SALVAGE_DEFENSE_FAIL no_building");return;}
         heroID=hero->getID();buildingID=building->getID();
+        if(infantry)
+        {
+            char line[256];
+            snprintf(line,sizeof(line),"SALVAGE_DEFENSE_BUILDING type=%s x=%.1f y=%.1f direction=%d",
+                building->getTemplate()->getName().str(),(double)building->getPosition()->x,(double)building->getPosition()->y,direction);
+            checkpointTrace(line);
+            building->getBodyModule()->setMaxHealth(100000.0f,FULLY_HEAL);
+            for(Object *o=TheGameLogic->getFirstObject();o;)
+            {
+                Object *next=o->getNextObject();
+                const Real dx=o->getPosition()->x-building->getPosition()->x,dy=o->getPosition()->y-building->getPosition()->y;
+                if(o->getControllingPlayer()==enemy && (o->isKindOf(KINDOF_INFANTRY)||o->isKindOf(KINDOF_VEHICLE)) &&
+                   dx*dx+dy*dy<500.0f*500.0f)TheGameLogic->destroyObject(o);
+                o=next;
+            }
+        }
         Coord3D p=*building->getPosition();p.x+=18;
         hero->setPosition(&p);building->getContain()->addToContain(hero);
     }
@@ -4595,10 +4624,15 @@ static void privateSalvageGarrisonDefenseProof()
         if(!hero || !building || hero->getContainedBy()!=building){checkpointTrace("SALVAGE_DEFENSE_FAIL no_garrison");return;}
         rocket=TheThingFactory->newObject(TheThingFactory->findTemplate("AmericaInfantryMissileDefender"),enemy->getDefaultTeam());
         if(!rocket){checkpointTrace("SALVAGE_DEFENSE_FAIL no_rocket");return;}
-        Coord3D p=*building->getPosition();p.x+=90;p.z=TheTerrainLogic->getGroundHeight(p.x,p.y);
+        Coord3D p=*building->getPosition();
+        if(direction==0)p.x+=distance;
+        if(direction==1)p.y+=distance;
+        if(direction==2)p.x-=distance;
+        if(direction==3)p.y-=distance;
+        p.z=TheTerrainLogic->getGroundHeight(p.x,p.y);
         rocket->setPosition(&p);rocketID=rocket->getID();
         rocket->getBodyModule()->setMaxHealth(100000.0f,FULLY_HEAL);
-        if(!kell)hero->setWeaponLock(SECONDARY_WEAPON,LOCKED_PERMANENTLY);
+        if(!kell && !infantry)hero->setWeaponLock(SECONDARY_WEAPON,LOCKED_PERMANENTLY);
         rocket->getAI()->aiAttackObject(building,NO_MAX_SHOTS_LIMIT,CMD_FROM_SCRIPT);
         checkpointTrace("SALVAGE_DEFENSE_ROCKET_ORDER");
     }
@@ -4608,15 +4642,29 @@ static void privateSalvageGarrisonDefenseProof()
         if(lastHit && lastHit->in.m_sourceID==heroID && lastHit->out.m_actualDamageDealt>0)heroHit=true;
         if(rocket && hero->getAI()->getCurrentVictim()==rocket)acquired=true;
         if(frame!=210 && frame!=240 && frame!=270 && frame!=330 && frame!=450)return;
-        char line[260];
-        snprintf(line,sizeof(line),"SALVAGE_DEFENSE frame=%u acquired=%d hit=%d hp=%.1f shroud=%d canattack=%d weapon=%s garrison=%d",
+        char line[400];
+        snprintf(line,sizeof(line),"SALVAGE_DEFENSE frame=%u acquired=%d hit=%d hp=%.1f shroud=%d canattack=%d weapon=%s garrison=%d building_hp=%.1f enemy_attacking=%d blocked=%d",
           frame,(int)acquired,(int)heroHit,rocket?(double)rocket->getBodyModule()->getHealth():0.0,
           rocket?(int)rocket->getShroudedStatus(hero->getControllingPlayer()->getPlayerIndex()):-1,
           rocket?(int)hero->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,rocket,CMD_FROM_AI):-1,
-          hero->getCurrentWeapon()?hero->getCurrentWeapon()->getName().str():"none",hero->getContainedBy()==building);
+          hero->getCurrentWeapon()?hero->getCurrentWeapon()->getName().str():"none",hero->getContainedBy()==building,
+          (double)building->getBodyModule()->getHealth(),rocket && rocket->getAI()->isAttacking(),
+          rocket?TheAI->pathfinder()->isAttackViewBlockedByObstacle(hero,*hero->getPosition(),rocket,*rocket->getPosition()):-1);
         checkpointTrace(line);
-        if(frame==450)checkpointTrace(heroHit && hero->getContainedBy()==building?"SALVAGE_DEFENSE_AUTO_PASS":"SALVAGE_DEFENSE_AUTO_FAIL");
-        if(frame==450 && !hero->isEffectivelyDead())
+        if(frame==450)
+        {
+            bool pass=heroHit && hero->getContainedBy()==building;
+            if(infantry)
+            {
+                const bool underAttack=rocket && building->getBodyModule()->getHealth()<100000.0f;
+                pass=underAttack && hero->getContainedBy()==building &&
+                    (scenario[11]=='2' ? !acquired && !heroHit &&
+                        hero->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,rocket,CMD_FROM_AI)!=ATTACKRESULT_POSSIBLE :
+                        acquired && heroHit);
+            }
+            checkpointTrace(pass?"SALVAGE_DEFENSE_AUTO_PASS":"SALVAGE_DEFENSE_AUTO_FAIL");
+        }
+        if(frame==450 && !infantry && !hero->isEffectivelyDead())
         {
             Player *owner=hero->getControllingPlayer();
             Object *target=TheThingFactory->newObject(TheThingFactory->findTemplate("AmericaVehicleHumvee"),enemy->getDefaultTeam());
