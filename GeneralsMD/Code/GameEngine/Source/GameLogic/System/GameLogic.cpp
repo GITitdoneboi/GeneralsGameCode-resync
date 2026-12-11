@@ -935,6 +935,13 @@ static Bool salvageSoloHealthApplied=FALSE;
 struct SalvageFreeRescue { SalvageExtraction extraction; Coord3D destination={}; Int used=0; ObjectID failedTarget=INVALID_ID; };
 static SalvageFreeRescue salvageFreeRescue[MAX_PLAYER_COUNT];
 static const UnsignedInt salvageFreeRescueCutoff=10*60*LOGICFRAMES_PER_SECOND;
+// TheSuperHackers @bugfix Copilot 12/12/2026 Count only the free rescue attempt that was actually consumed.
+static bool operationSalvageSolo();
+static void consumeSalvageFreeRescue(SalvageFreeRescue &rescue, Bool free, Object *target)
+{
+    if(free && rescue.used<2)++rescue.used;
+    if(free && operationSalvageSolo() && target)rescue.failedTarget=target->getID();
+}
 static constexpr bool salvageFreeRescueAvailableAt(UnsignedInt frame)
 {
     return frame<salvageFreeRescueCutoff;
@@ -5808,6 +5815,8 @@ void GameLogic::tryStartNewGame( Bool loadingSaveGame )
 	const bool salvageNetwork = salvageCampaign && TheGameInfo && isInLanGame();
     salvageSoloHealthApplied=FALSE;salvageSoloRescuesUsed=0;
     salvageSoloExtraction=SalvageExtraction{};salvageSoloDestination={};
+	// TheSuperHackers @bugfix Copilot 12/12/2026 Reset free rescue attempts for each new Salvage campaign.
+	for(auto &rescue:salvageFreeRescue)rescue=SalvageFreeRescue{};
 	if(salvageCampaign)
 	{
 		salvagePreviewPoints.clear();salvageRoadRoutes.clear();salvageRoadAgents.clear();
@@ -9138,8 +9147,7 @@ static void operationSalvageSoloTick()
            !salvagePreviewFindSpot(*container->getPosition(),target->getTemplate(),target->getControllingPlayer(),exit))
         {
             DEBUG_LOG(("Salvage solo rescue unavailable: no safe exit for the downed hero\n"));
-            rescue.used=2;
-            if(operationSalvageSolo())rescue.failedTarget=target->getID();
+            consumeSalvageFreeRescue(rescue, free, target);
             continue;
         }
         container->getContain()->removeFromContain(target,TRUE);
@@ -9151,8 +9159,7 @@ static void operationSalvageSoloTick()
     if(!templ || !operationSalvageRescueDestination(target->getControllingPlayer(),destination))
     {
         DEBUG_LOG(("Salvage solo rescue unavailable: missing aircraft template or starting point\n"));
-        rescue.used=2;
-        if(operationSalvageSolo())rescue.failedTarget=target->getID();
+        consumeSalvageFreeRescue(rescue, free, target);
         continue;
     }
     Object *air=TheThingFactory->newObject(templ,target->getControllingPlayer()->getDefaultTeam());
@@ -9160,8 +9167,7 @@ static void operationSalvageSoloTick()
     {
         DEBUG_LOG(("Salvage solo rescue unavailable: aircraft creation or AI failed\n"));
         if(air)TheGameLogic->destroyObject(air);
-        rescue.used=2;
-        if(operationSalvageSolo())rescue.failedTarget=target->getID();
+        consumeSalvageFreeRescue(rescue, free, target);
         continue;
     }
     Coord3D pos=destination;pos.z=TheTerrainLogic->getGroundHeight(pos.x,pos.y)+80.0f;
