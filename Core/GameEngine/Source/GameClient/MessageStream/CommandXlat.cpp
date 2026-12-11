@@ -324,8 +324,11 @@ extern bool operationSalvageSnipeUnlocked(const Object *);
 static Object *salvagePassengerOnlySelection();
 static Object *salvageJarmenVehicleChargeSource(const Object *target)
 {
-	if(!target || !target->isKindOf(KINDOF_VEHICLE) ||
-	   target->isKindOf(KINDOF_AIRCRAFT))
+	if(!target)
+		return nullptr;
+	// Bomb Charge is always the default against buildings; vehicles only until Driver Snipe is unlocked.
+	const bool structure=target->isKindOf(KINDOF_STRUCTURE);
+	if(!structure && (!target->isKindOf(KINDOF_VEHICLE) || target->isKindOf(KINDOF_AIRCRAFT)))
 		return nullptr;
 	const Player *local=ThePlayerList->getLocalPlayer();
 	if(!local || target->getControllingPlayer()==nullptr ||
@@ -338,7 +341,7 @@ static Object *salvageJarmenVehicleChargeSource(const Object *target)
 			Object *source=*it?(*it)->getObject():nullptr;
 			if(source && source->getName().startsWithNoCase("salvage_hero_kell") &&
 			   source->getControllingPlayer()==local &&
-			   !operationSalvageSnipeUnlocked(source))
+			   (structure || !operationSalvageSnipeUnlocked(source)))
 				return source;
 		}
 	Object *container=salvagePassengerOnlySelection();
@@ -349,7 +352,7 @@ static Object *salvageJarmenVehicleChargeSource(const Object *target)
 			for(Object *rider:*items)
 				if(rider && rider->getName().startsWithNoCase("salvage_hero_kell") &&
 				   rider->getControllingPlayer()==local &&
-				   !operationSalvageSnipeUnlocked(rider))
+				   (structure || !operationSalvageSnipeUnlocked(rider)))
 					return rider;
 	}
 	return nullptr;

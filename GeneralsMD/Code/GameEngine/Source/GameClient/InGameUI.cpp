@@ -2897,6 +2897,8 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
         const Player *local=ThePlayerList->getLocalPlayer();
         if(!source || (!source->isLocallyCommandable() &&
             !operationSalvageHasOwnPassenger(source,local)))continue;
+        if(target->isKindOf(KINDOF_STRUCTURE) && source->getName().startsWithNoCase("salvage_hero_kell"))
+            return Mouse::PLACE_TIMED_CHARGE;
         const bool armorRounds=target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
             source->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageAmmoActive(source,15);
         if(!armorRounds && target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
@@ -2913,6 +2915,8 @@ static Mouse::MouseCursor salvageAttackCursor(const DrawableList *selected,const
                 {
                     if(!rider || (operationSalvageParticipant(local) &&
                         (!operationSalvageCanExitPassenger(source,rider,local) || rider->getControllingPlayer()!=local)))continue;
+                    if(target->isKindOf(KINDOF_STRUCTURE) && rider->getName().startsWithNoCase("salvage_hero_kell"))
+                        return Mouse::PLACE_TIMED_CHARGE;
                     const bool riderArmor=target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
                         rider->getName().startsWithNoCase("salvage_hero_kell") && operationSalvageAmmoActive(rider,15);
                     if(!riderArmor && target->isKindOf(KINDOF_VEHICLE) && !target->isKindOf(KINDOF_AIRCRAFT) &&
