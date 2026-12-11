@@ -4345,6 +4345,11 @@ static void salvageStartHeroInsertion(const Coord3D &drop, Object *const heroes[
         start = {drop.x - 355.0f, drop.y - 64.0f, 0};
         if (!TheTerrainLogic->isUnderwater(start.x, start.y))
             return;
+        // TheSuperHackers @bugfix Copilot 11/12/2026 Enter and leave the hovercraft from the map edge instead of popping in on screen.
+        Region3D extent;
+        TheTerrainLogic->getExtent(&extent);
+        for (Real x = start.x - 40.0f; x > extent.lo.x + 20.0f && TheTerrainLogic->isUnderwater(x, start.y); x -= 40.0f)
+            start.x = x;
         start.z = TheTerrainLogic->getGroundHeight(start.x, start.y);
         stop = {drop.x - 95.0f, drop.y - 64.0f, 0};
         stop.z = TheTerrainLogic->getGroundHeight(stop.x, stop.y);
@@ -4514,7 +4519,8 @@ static void salvageChinookInsertionTick(Object *chinook, const Coord3D &drop, co
 static void salvageHeroInsertionTick()
 {
     const UnsignedInt frame = TheGameLogic->getFrame();
-    if (frame > 36 * LOGICFRAMES_PER_SECOND || !operationSalvageCampaignPreview())
+    // The hovercraft sails in from the map edge, so it needs a longer window than the bus and Chinook.
+    if (frame > 70 * LOGICFRAMES_PER_SECOND || !operationSalvageCampaignPreview())
         return;
     Coord3D stop, departure;
     if (!operationSalvagePoint(AsciiString("salvage_insertion_stop"), stop) ||
@@ -4526,6 +4532,8 @@ static void salvageHeroInsertionTick()
         const AsciiString &name = bus->getName();
         if (name.startsWithNoCase("salvage_insertion_chinook"))
         {
+            if (frame > 36 * LOGICFRAMES_PER_SECOND)
+                return;
             salvageChinookInsertionTick(bus, stop, departure, frame,
                 name.compareNoCase("salvage_insertion_chinook_departing") == 0);
             return;
@@ -4543,7 +4551,9 @@ static void salvageHeroInsertionTick()
             const Real x = bus->getPosition()->x - point.x, y = bus->getPosition()->y - point.y;
             return x*x + y*y;
         };
-        if (arriving && (distanceSquared(stop) <= 25.0f * 25.0f || frame >= 9 * LOGICFRAMES_PER_SECOND))
+        const UnsignedInt arriveLimit = (pier ? 40 : 9) * LOGICFRAMES_PER_SECOND;
+        const UnsignedInt departLimit = (pier ? 65 : 16) * LOGICFRAMES_PER_SECOND;
+        if (arriving && (distanceSquared(stop) <= 25.0f * 25.0f || frame >= arriveLimit))
         {
             Object *passengers[3] = {};
             if (pier)
@@ -4594,7 +4604,7 @@ static void salvageHeroInsertionTick()
             ai->aiMoveToPosition(&departure, CMD_FROM_SCRIPT);
         }
         else if (!arriving && (distanceSquared(departure) <= 35.0f * 35.0f ||
-            frame >= 16 * LOGICFRAMES_PER_SECOND))
+            frame >= departLimit))
             TheGameLogic->destroyObject(bus);
         return;
     }
