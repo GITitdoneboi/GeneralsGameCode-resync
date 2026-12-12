@@ -679,7 +679,7 @@ static bool salvagePreviewFindSpot(const Coord3D &desired, const ThingTemplate *
 struct SalvageEnemyArmy
 {
     const char *hq,*builder,*supply,*power,*barracks,*factory,*defense,*tech,*airfield,*income;
-    const char *collector,*infantry,*rocket,*guard,*tank,*light,*hacker;
+    const char *collector,*infantry,*rocket,*guard,*tank,*light,*hacker,*extraVehicle,*advancedVehicle;
     Int collectorsPerSupply;
 };
 static const SalvageEnemyArmy &salvageEnemyArmy(const Player *owner)
@@ -688,17 +688,20 @@ static const SalvageEnemyArmy &salvageEnemyArmy(const Player *owner)
         "AmericaCommandCenter","AmericaVehicleDozer","AmericaSupplyCenter","AmericaPowerPlant",
         "AmericaBarracks","AmericaWarFactory","AmericaPatriotBattery","AmericaStrategyCenter",
         "AmericaAirfield","AmericaSupplyDropZone","AmericaVehicleChinook","AmericaInfantryRanger",
-        "AmericaInfantryMissileDefender","AmericaInfantryPathfinder","AmericaTankCrusader","AmericaVehicleHumvee",nullptr,2};
+        "AmericaInfantryMissileDefender","AmericaInfantryPathfinder","AmericaTankCrusader","AmericaVehicleHumvee",nullptr,
+        "AmericaTankAvenger","AmericaVehicleTomahawk",2};
     static const SalvageEnemyArmy china={
         "ChinaCommandCenter","ChinaVehicleDozer","ChinaSupplyCenter","ChinaPowerPlant",
         "ChinaBarracks","ChinaWarFactory","ChinaGattlingCannon","ChinaPropagandaCenter",
         "ChinaAirfield",nullptr,"ChinaVehicleSupplyTruck","ChinaInfantryRedguard",
-        "ChinaInfantryTankHunter","ChinaInfantryTankHunter","ChinaTankBattleMaster","ChinaTankGattling","ChinaInfantryHacker",2};
+        "ChinaInfantryTankHunter","ChinaInfantryTankHunter","ChinaTankBattleMaster","ChinaTankGattling","ChinaInfantryHacker",
+        "ChinaTankDragon","ChinaTankOverlord",2};
     static const SalvageEnemyArmy gla={
         "GLACommandCenter","GLAInfantryWorker","GLASupplyStash",nullptr,
         "GLABarracks","GLAArmsDealer","GLAStingerSite","GLAPalace",
         nullptr,"GLABlackMarket","GLAInfantryWorker","GLAInfantryRebel",
-        "GLAInfantryTunnelDefender","GLAInfantryTunnelDefender","GLATankScorpion","GLAVehicleTechnical",nullptr,4};
+        "GLAInfantryTunnelDefender","GLAInfantryTunnelDefender","GLATankScorpion","GLAVehicleTechnical",nullptr,
+        "GLAVehicleQuadCannon","GLAVehicleRocketBuggy",4};
     if(owner && owner->getPlayerTemplate())
     {
         const AsciiString &faction=owner->getPlayerTemplate()->getName();
@@ -10454,26 +10457,38 @@ static Int salvageHackerEconomy(Player *owner)
 static void operationSalvageArmyProduce(Player *owner,Int active)
 {
     const auto &army=salvageEnemyArmy(owner);
-    Int rangers=0,missiles=0,tanks=0,humvees=0;
+    const char *infantryTypes[3]={army.infantry,army.rocket,army.guard};
+    const char *vehicleTypes[4]={army.tank,army.light,army.extraVehicle,army.advancedVehicle};
+    const Int infantryWeights[3]={4,2,1},vehicleWeights[4]={3,3,2,1};
+    Int infantryCounts[3]={},vehicleCounts[4]={};
     for(Object *unit=TheGameLogic->getFirstObject();unit;unit=unit->getNextObject())
         if(salvageExpansionObjectAlive(unit,owner))
         {
-            const AsciiString &type=unit->getTemplate()->getName();
-            if(type.compareNoCase(army.infantry)==0)++rangers;
-            else if(type.compareNoCase(army.rocket)==0)++missiles;
-            else if(type.compareNoCase(army.tank)==0)++tanks;
-            else if(salvageArmyUnitMatches(unit,army.light))++humvees;
+            for(Int i=0;i<3;++i)
+                if(salvageArmyUnitMatches(unit,infantryTypes[i])){++infantryCounts[i];break;}
+            for(Int i=0;i<4;++i)
+                if(salvageArmyUnitMatches(unit,vehicleTypes[i])){++vehicleCounts[i];break;}
+            ProductionUpdateInterface *production=unit->getProductionUpdateInterface();
+            if(production)
+                for(const ProductionEntry *entry=production->firstProduction();entry;entry=production->nextProduction(entry))
+                {
+                    if(entry->getProductionType()!=PRODUCTION_UNIT || !entry->getProductionObject())continue;
+                    const ThingTemplate *queued=entry->getProductionObject();
+                    for(Int i=0;i<3;++i)
+                        if(infantryTypes[i] && queued->isEquivalentTo(TheThingFactory->findTemplate(infantryTypes[i])))
+                        {infantryCounts[i]+=entry->getProductionQuantityRemaining();break;}
+                    for(Int i=0;i<4;++i)
+                        if(vehicleTypes[i] && queued->isEquivalentTo(TheThingFactory->findTemplate(vehicleTypes[i])))
+                        {vehicleCounts[i]+=entry->getProductionQuantityRemaining();break;}
+                }
         }
     for(Object *factory=TheGameLogic->getFirstObject();factory;factory=factory->getNextObject())
     {
         if(!salvageExpansionObjectAlive(factory,owner) || factory->testStatus(OBJECT_STATUS_UNDER_CONSTRUCTION))continue;
         const AsciiString &type=factory->getTemplate()->getName();
-        const char *plan=nullptr;
-        if(type.compareNoCase(army.barracks)==0)
-            plan=missiles*2<rangers?army.rocket:army.infantry;
-        else if(type.compareNoCase(army.factory)==0)
-            plan=humvees<tanks?army.light:army.tank;
-        else if(type.compareNoCase(army.supply)==0)
+        const bool barracks=type.compareNoCase(army.barracks)==0;
+        const bool warFactory=type.compareNoCase(army.factory)==0;
+        if(type.compareNoCase(army.supply)==0)
         {
             // Native supply collectors scale with each working supply center.
             // Replace lost collectors; do not waste money on empty excess queues.
@@ -10502,18 +10517,43 @@ static void operationSalvageArmyProduce(Player *owner,Int active)
             }
             continue;
         }
+        if(!barracks && !warFactory)continue;
+        ProductionUpdateInterface *production=factory->getProductionUpdateInterface();
+        if(!production || production->getProductionCount()!=0 || factory->isDisabled())continue;
         bool surveyed=false;
         for(const auto &search:salvageExpansionSearches)if(search.stage==5){surveyed=true;break;}
-        if(!plan)continue;
-        const ThingTemplate *unitPlan=TheThingFactory->findTemplate(plan);
-        if(!unitPlan)continue;
-        // Pay the advertised unit cost from funds ABOVE the construction reserve.
         const Int reserve=3500*active+salvageEconomyReserve+(surveyed?3500:0);
-        if(owner->getMoney()->countMoney()<(UnsignedInt)(reserve+unitPlan->calcCostToBuild(owner)) ||
-            !operationSalvageQueueUnit(factory,plan))continue;
-        if(type.compareNoCase(army.barracks)==0)
-        {if(!strcmp(plan,army.infantry))++rangers;else ++missiles;}
-        else {if(!strcmp(plan,army.light))++humvees;else ++tanks;}
+        const char *const *choices=barracks?infantryTypes:vehicleTypes;
+        const Int *weights=barracks?infantryWeights:vehicleWeights;
+        Int *counts=barracks?infantryCounts:vehicleCounts;
+        const Int n=barracks?3:4;
+        bool tried[4]={};
+        const char *plan=nullptr;
+        // TheSuperHackers @feature Copilot 13/12/2026 Balance native faction roles without bypassing production prerequisites.
+        for(Int attempt=0;attempt<n;++attempt)
+        {
+            Int best=-1;
+            for(Int i=0;i<n;++i)
+            {
+                if(tried[i] || !choices[i])continue;
+                // Avengers provide anti-air support and cannot replace ground attackers.
+                if(warFactory && i==2 && !strcmp(choices[i],"AmericaTankAvenger") && counts[i]>=2)continue;
+                bool duplicate=false;
+                for(Int j=0;j<i;++j)
+                    if(choices[j] && !strcmp(choices[i],choices[j])){duplicate=true;break;}
+                if(duplicate)continue;
+                if(best<0 || counts[i]*weights[best]<counts[best]*weights[i])best=i;
+            }
+            if(best<0)break;
+            tried[best]=true;
+            const ThingTemplate *unitPlan=TheThingFactory->findTemplate(choices[best]);
+            if(!unitPlan || owner->getMoney()->countMoney()<(UnsignedInt)(reserve+unitPlan->calcCostToBuild(owner)) ||
+               !operationSalvageQueueUnit(factory,choices[best]))continue;
+            plan=choices[best];
+            ++counts[best];
+            break;
+        }
+        if(!plan)continue;
         AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-production-trace.tsv");
         if(FILE *f=fopen(path.str(),"a"))
         {
@@ -11179,7 +11219,9 @@ static void operationSalvageReinforcementTick()
 		const auto &army=salvageEnemyArmy(owner);
         const AsciiString &type=unit->getTemplate()->getName();
 		if(type.compareNoCase(army.infantry) && type.compareNoCase(army.rocket) &&
-			type.compareNoCase(army.tank) && !salvageArmyUnitMatches(unit,army.light))continue;
+			type.compareNoCase(army.guard) && type.compareNoCase(army.tank) &&
+			!salvageArmyUnitMatches(unit,army.light) && !salvageArmyUnitMatches(unit,army.extraVehicle) &&
+			!salvageArmyUnitMatches(unit,army.advancedVehicle))continue;
 		Int bestRoute=-1,bestNode=0;Real bestScore=1.0e20f;
 		for(Int route=0;route<(Int)salvageRoadRoutes.size();++route)
 		{

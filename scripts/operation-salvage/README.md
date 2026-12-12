@@ -316,8 +316,12 @@ must seize enemy equipment. Other map layouts retain their prior settings.
 The enemy maintains two working dozers and uses legal native build sites,
 construction costs, dependencies and production. Its build-site searches
 can expand around blocked locations. Newly trained Rangers, Missile Defenders,
-Crusaders and Humvees receive a reachable patrol assignment after completing
-their native exit/rally orders. Routes are balanced by distance and active
+Crusaders and Humvees are eligible for patrol assignment after completing
+their native exit/rally orders. Hard-mode production also considers USA
+Pathfinders, Avengers and Tomahawks, China Dragon tanks and Overlords, and
+GLA Quad Cannons and Rocket Buggies. Their normal prerequisites, costs and
+production times still apply; at most two Avengers provide anti-air support.
+Routes are balanced by distance and active
 patrol count; initial reserves, dozers and supply aircraft stay in their
 appropriate roles. The long native follow-path command replaces repeated
 point-to-point movement; combat may interrupt a route and stalled patrols
