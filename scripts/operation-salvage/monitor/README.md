@@ -4,28 +4,23 @@ This is a **partial prototype**, not the requested complete live diagnostics
 subsystem. It reads existing local files and experimental opt-in live data;
 the only game request is a read-only unit lookup. It requires Python 3.9 or newer.
 
-To opt a game process into live streaming, set
-`GENERALS_SALVAGE_DIAGNOSTICS=1` in its environment before starting it.
-Optionally set `GENERALS_SALVAGE_DIAGNOSTICS_SESSION` to the same identifier
-for all local peers in a match (1–64 ASCII letters, digits, `.`, `_` or `-`).
-Without it, the identifier is `unbound-pid-<pid>` and does not identify a
-shared match. Streaming is off by default. Configuration is per process and
-cannot be changed by this monitor.
+Streaming is off by default. In the updated graphical launcher, check
+**Enable diagnostics (experimental)** before pressing Play. The setting applies
+only to that launch and cannot be changed while the game is running.
+Peers use `unbound-pid-<pid>` session identifiers; these do not identify a
+shared match.
 
-For a test package, open PowerShell in its extracted directory and start the
-game from that same window so the game inherits the setting:
+For a test package without the graphical launcher, open PowerShell in its
+extracted directory and start the game with the explicit switch:
 
 ```powershell
-$env:GENERALS_SALVAGE_DIAGNOSTICS = '1'
-$env:GENERALS_SALVAGE_DIAGNOSTICS_SESSION = 'my-test'
-.\Play-Operation-Salvage.ps1
+.\Play-Operation-Salvage.ps1 -Diagnostics
 ```
 
 In another PowerShell window in the package directory, run
 `python .\salvage_monitor.py`. Close the monitor with Ctrl+C. Each peer must
-be started with diagnostics enabled and the same session label; the monitor
-only sees processes on its own machine. Starting the game normally leaves
-streaming disabled.
+be started with diagnostics enabled; the monitor only sees processes on its
+own machine. Starting the game normally leaves streaming disabled.
 
 Run `python salvage_monitor.py` for one-second console summaries and new
 events, or `python salvage_monitor.py --mcp` for a local MCP server over

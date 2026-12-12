@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('Play','Repair','Check')][string]$Mode='Play',[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Offline,[string]$GameDirectory)
+param([ValidateSet('Play','Repair','Check')][string]$Mode='Play',[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Offline,[switch]$Diagnostics,[string]$GameDirectory)
 $ErrorActionPreference='Stop'
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
 $ProgressPreference='SilentlyContinue'
@@ -117,6 +117,8 @@ try{
  }
  if($Mode -eq 'Check'){return}
  $args2=@{ProfileRoot=$profile;GameDirectory=$GameDirectory;NoShortcut=$true;PrepareOnly=($Mode -eq 'Repair');Windowed=$Windowed;Classic=$Classic;SafeMenu=$SafeMenu}
+ # TheSuperHackers @feature Copilot 12/12/2026 Forward opt-in diagnostics only when starting the game.
+ if($Mode -eq 'Play' -and $Diagnostics){$args2.Diagnostics=$true}
  & (Join-Path $dir 'Play-Operation-Salvage.ps1') @args2
 }finally{if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()}
 

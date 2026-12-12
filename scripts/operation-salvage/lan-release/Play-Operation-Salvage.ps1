@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$GameDirectory,[string]$ProfileRoot,[switch]$PrepareOnly,[switch]$Windowed,[switch]$NoShortcut,[switch]$Classic,[switch]$SafeMenu,[switch]$ObserveAI)
+param([string]$GameDirectory,[string]$ProfileRoot,[switch]$PrepareOnly,[switch]$Windowed,[switch]$NoShortcut,[switch]$Classic,[switch]$SafeMenu,[switch]$ObserveAI,[switch]$Diagnostics)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Find-ZeroHour.ps1')
 # TheSuperHackers @bugfix Nate 07/12/2026 Verify launcher files on older PowerShell releases.
@@ -129,6 +129,8 @@ $env:GENERALS_GFX='vulkan'
 if($Classic -or $SafeMenu){$env:GENERALS_POST='0';$env:GENERALS_SHADOWS='0'}
 $env:GENERALS_SALVAGE_LAN_PREVIEW='1'
 if($ObserveAI){$env:GENERALS_SALVAGE_OBSERVE_AI='1'}
+# TheSuperHackers @feature Copilot 12/12/2026 Enable diagnostic streaming only for explicitly selected launches.
+if($Diagnostics){$env:GENERALS_SALVAGE_DIAGNOSTICS='1'}
 $env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
 # The windowed graphics device avoids exclusive fullscreen mode changes.
 # WinMain removes the decorations for the default launch, but -Windowed

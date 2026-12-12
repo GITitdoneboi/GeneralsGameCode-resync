@@ -26,7 +26,9 @@ $fix=Button 'Verify / repair' 373 205 160 43
 $base=Button 'Original game files...' 544 205 190 43
 $display=New-Object Windows.Forms.ComboBox;$display.DropDownStyle='DropDownList';$display.SetBounds(24,263,260,27);[void]$display.Items.AddRange(@('Fullscreen (default)','Windowed','Compatibility mode','Safe menu'));$display.SelectedIndex=0;$form.Controls.Add($display)
 $offline=New-Object Windows.Forms.CheckBox;$offline.Text='Offline mode';$offline.SetBounds(308,263,180,27);$form.Controls.Add($offline)
-$log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.SetBounds(24,310,710,234);$log.BackColor=[Drawing.Color]::FromArgb(15,18,20);$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Anchor='Top,Bottom,Left,Right';$form.Controls.Add($log)
+# TheSuperHackers @feature Copilot 12/12/2026 Allow opt-in experimental diagnostics for the next game launch.
+$diagnostics=New-Object Windows.Forms.CheckBox;$diagnostics.Text='Enable diagnostics (experimental)';$diagnostics.SetBounds(24,300,350,27);$form.Controls.Add($diagnostics)
+$log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.SetBounds(24,338,710,206);$log.BackColor=[Drawing.Color]::FromArgb(15,18,20);$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Anchor='Top,Bottom,Left,Right';$form.Controls.Add($log)
 $artPath=Join-Path $PSScriptRoot 'LauncherBackground.jpg'
 if(Test-Path $artPath){
  $form.ClientSize=New-Object Drawing.Size(1180,570)
@@ -41,12 +43,13 @@ if(Test-Path $artPath){
  $play.SetBounds(775,205,390,42);$check.SetBounds(775,254,190,37);$fix.SetBounds(975,254,190,37)
  $base.SetBounds(775,298,390,37)
  $display.SetBounds(775,344,245,27);$offline.SetBounds(1027,344,138,27)
- $log.SetBounds(775,383,390,165)
+ $diagnostics.SetBounds(775,379,390,27)
+ $log.SetBounds(775,414,390,134)
 }
 
 $script:job=$null;$script:mode='';$script:outFile=$null;$script:errFile=$null;$script:seen=0;$script:errSeen=0
 function Log($s){$log.AppendText($s+[Environment]::NewLine)}
-function SetBusy($busy){foreach($c in @($play,$check,$fix,$base,$display,$offline)){$c.Enabled=!$busy}}
+function SetBusy($busy){foreach($c in @($play,$check,$fix,$base,$display,$offline,$diagnostics)){$c.Enabled=!$busy}}
 function Start-Task($mode){
  if($script:job){return}
  $script:mode=$mode;SetBusy $true;$bar.Value=0;$bar.Style='Marquee';$status.Text='Starting '+$mode.ToLower()+'...'
@@ -80,6 +83,7 @@ function Start-Task($mode){
  }
 
  if($offline.Checked){$args+=' -Offline'}
+ if($mode -eq 'Play' -and $diagnostics.Checked){$args+=' -Diagnostics'}
  switch($display.SelectedIndex){1{$args+=' -Windowed'}2{$args+=' -Classic'}3{$args+=' -SafeMenu'}}
  try{$script:job=Start-Process powershell.exe -ArgumentList $args -WindowStyle Hidden -RedirectStandardOutput $script:outFile -RedirectStandardError $script:errFile -PassThru; $null=$script:job.Handle}
  catch{Log $_.Exception.Message;$status.Text='Could not start worker';SetBusy $false}
