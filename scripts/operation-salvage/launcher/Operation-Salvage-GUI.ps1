@@ -20,6 +20,8 @@ $sub.ForeColor=[Drawing.Color]::FromArgb(164,188,161)
 $status=Label 'Checking for updates...' 24 108 710 25
 $bar=New-Object Windows.Forms.ProgressBar;$bar.SetBounds(24,139,710,22);$form.Controls.Add($bar)
 $version=Label 'Installed release: checking' 24 168 710 25
+# TheSuperHackers @feature Copilot 12/12/2026 Offer launcher updates separately from game updates.
+$launcherUpdate=New-Object Windows.Forms.LinkLabel;$launcherUpdate.Text='Launcher update: checking';$launcherUpdate.SetBounds(24,546,710,20);$launcherUpdate.LinkColor=[Drawing.Color]::LightGreen;$launcherUpdate.Enabled=$false;$form.Controls.Add($launcherUpdate)
 $play=Button 'PLAY' 24 205 155 43;$play.BackColor=[Drawing.Color]::FromArgb(66,101,66)
 $check=Button 'Check for updates' 190 205 172 43
 $fix=Button 'Verify / repair' 373 205 160 43
@@ -45,13 +47,15 @@ if(Test-Path $artPath){
  $display.SetBounds(775,344,245,27);$offline.SetBounds(1027,344,138,27)
  $diagnostics.SetBounds(775,379,390,27)
  $log.SetBounds(775,414,390,134)
+ $launcherUpdate.SetBounds(775,550,390,20)
 }
 
-$script:job=$null;$script:mode='';$script:outFile=$null;$script:errFile=$null;$script:seen=0;$script:errSeen=0
+$script:job=$null;$script:mode='';$script:outFile=$null;$script:errFile=$null;$script:seen=0;$script:errSeen=0;$script:launcherRevision=$null
 function Log($s){$log.AppendText($s+[Environment]::NewLine)}
 function SetBusy($busy){foreach($c in @($play,$check,$fix,$base,$display,$offline,$diagnostics)){$c.Enabled=!$busy}}
 function Start-Task($mode){
  if($script:job){return}
+ if($mode -eq 'Check'){$script:launcherRevision=$null;$launcherUpdate.Enabled=$false;$launcherUpdate.Text='Launcher update: checking'}
  $script:mode=$mode;SetBusy $true;$bar.Value=0;$bar.Style='Marquee';$status.Text='Starting '+$mode.ToLower()+'...'
  $id=[Guid]::NewGuid().ToString('N');$script:outFile=Join-Path $root "$id.out";$script:errFile=Join-Path $root "$id.err";$script:seen=0;$script:errSeen=0
  $worker=Join-Path $PSScriptRoot 'Operation-Salvage-Launcher.ps1'
@@ -96,6 +100,10 @@ function Read-Log($path,[ref]$seen){
   if($line -match '^PROGRESS\|(\d+)\|(.*)$'){
    $n=[Math]::Min(100,[int]$Matches[1]);$status.Text=$Matches[2]
    if($n -eq 5 -or $n -eq 10){$bar.Style='Marquee'}else{$bar.Style='Continuous';$bar.Value=$n}
+  }elseif($line -match '^LAUNCHER-UPDATE\|(available|current|unavailable)\|([a-f0-9]{40})?$'){
+   $script:launcherRevision=if($Matches[1] -eq 'available'){$Matches[2]}else{$null}
+   $launcherUpdate.Enabled=!!$script:launcherRevision
+   $launcherUpdate.Text=switch($Matches[1]){'available'{'Launcher update available - download setup'}'current'{'Launcher is up to date'}default{'Launcher update check unavailable'}}
   }else{Log $line}
  }
  $seen.Value=$lines.Count
@@ -110,12 +118,20 @@ $timer.Add_Tick({
   $script:job.WaitForExit();$code=$script:job.ExitCode;$script:job.Dispose();$script:job=$null;$bar.Style='Continuous'
   if($code -eq 0){$bar.Value=100;$status.Text=if($script:mode -eq 'Play'){'Game closed'}else{'Ready - validation successful'}}
   else{$bar.Value=0;$status.Text='Action failed - see details below'}
+  if($script:mode -eq 'Check' -and $launcherUpdate.Text -eq 'Launcher update: checking'){$launcherUpdate.Text='Launcher update check unavailable'}
   $marker=Join-Path $root 'verified-release.txt';if(Test-Path $marker){$v=(Get-Content $marker -Raw).Trim();$version.Text='Installed release: '+$v.Substring(0,[Math]::Min(9,$v.Length))}
   SetBusy $false
   if($SmokeTest){$status.Text|Set-Content (Join-Path $root 'gui-smoke-test.txt');$form.Close()}
  }
 })
 $play.Add_Click({Start-Task 'Play'});$check.Add_Click({Start-Task 'Check'});$fix.Add_Click({Start-Task 'Repair'})
+$launcherUpdate.Add_LinkClicked({
+ if($script:job -or !$script:launcherRevision){return}
+ try{
+  Start-Process "https://github.com/GITitdoneboi/Operation-Salvage/raw/$($script:launcherRevision)/Operation-Salvage-Setup.exe"
+  Log 'Download opened in your browser. Close the launcher and game before running setup.'
+ }catch{Log "Could not open launcher download: $($_.Exception.Message)"}
+})
 $base.Add_Click({
  $b=Join-Path $PSScriptRoot 'Original-Game-Repair.ps1'
  & $b

@@ -9,7 +9,7 @@ using System.Drawing;
 
 internal static class Installer {
     static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OperationSalvageLauncher");
-    static readonly string[] Required = {"Operation-Salvage-GUI.ps1","Operation-Salvage-Launcher.ps1","Operation-Salvage-Launcher.cmd","Find-ZeroHour.ps1","Original-Game-Repair.ps1","LauncherBackground.jpg","OperationSalvage.ico"};
+    static readonly string[] Required = {"Operation-Salvage-GUI.ps1","Operation-Salvage-Launcher.ps1","Operation-Salvage-Launcher.cmd","Find-ZeroHour.ps1","Original-Game-Repair.ps1","LauncherBackground.jpg","OperationSalvage.ico","LauncherInstaller.cs"};
     [STAThread]
     static int Main(string[] args) {
         Application.EnableVisualStyles();

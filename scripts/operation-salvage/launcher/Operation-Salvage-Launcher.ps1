@@ -26,6 +26,20 @@ function Get-RemoteFile($rev,$name,$dest){
  $url="https://raw.githubusercontent.com/$repo/$rev/$name"
  Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $dest -TimeoutSec 120
 }
+# TheSuperHackers @feature Copilot 12/12/2026 Check the installed launcher independently of the game package.
+function Test-LauncherUpdate($launcherDirectory,$manifestPath){
+ $m=Get-Content -LiteralPath $manifestPath -Raw|ConvertFrom-Json
+ $required=@('Operation-Salvage-GUI.ps1','Operation-Salvage-Launcher.ps1','Operation-Salvage-Launcher.cmd','Find-ZeroHour.ps1','Original-Game-Repair.ps1','LauncherBackground.jpg','OperationSalvage.ico','LauncherInstaller.cs')
+ $names=@($m.files.PSObject.Properties.Name)
+ if($names.Count -ne $required.Count){throw 'Invalid launcher manifest file list'}
+ foreach($name in $required){
+  if($name -cnotin $names -or $m.files.$name -notmatch '^[A-Fa-f0-9]{64}$'){throw "Invalid launcher manifest entry: $name"}
+ }
+ foreach($name in $required){
+  if(!(Hash-Matches (Join-Path $launcherDirectory $name) $m.files.$name)){return 'available'}
+ }
+ return 'current'
+}
 try{
  try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
  if(!$locked){throw 'Another launcher is already running.'}
@@ -41,6 +55,19 @@ try{
    if($meta.sha -notmatch '^[a-f0-9]{40}$'){throw 'Invalid release ID'}
    $candidate=$meta.sha;$online=$true
   }catch{Write-Warning 'GitHub unavailable or repository not public. Trying cached release.'}
+ }
+ if($Mode -eq 'Check'){
+  if($online){
+   $launcherManifest=Join-Path $root ('launcher-manifest-'+[Guid]::NewGuid().ToString('N')+'.json')
+   try{
+    Get-RemoteFile $candidate 'launcher-manifest.json' $launcherManifest
+    $launcherState=Test-LauncherUpdate $PSScriptRoot $launcherManifest
+    Write-Host "LAUNCHER-UPDATE|$launcherState|$candidate"
+   }catch{
+    Write-Warning "Launcher update check unavailable: $($_.Exception.Message)"
+    Write-Host 'LAUNCHER-UPDATE|unavailable|'
+   }finally{if(Test-Path -LiteralPath $launcherManifest){Remove-Item -LiteralPath $launcherManifest -Force}}
+  }else{Write-Host 'LAUNCHER-UPDATE|unavailable|'}
  }
  if(!$candidate){$candidate=$previous}
  if($candidate -notmatch '^[a-f0-9]{40}$'){throw 'No cached release. Connect to the public player repository and retry.'}
