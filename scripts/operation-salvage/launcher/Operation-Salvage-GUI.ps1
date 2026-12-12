@@ -30,6 +30,10 @@ $display=New-Object Windows.Forms.ComboBox;$display.DropDownStyle='DropDownList'
 $offline=New-Object Windows.Forms.CheckBox;$offline.Text='Offline mode';$offline.SetBounds(308,263,180,27);$form.Controls.Add($offline)
 # TheSuperHackers @feature Copilot 12/12/2026 Allow opt-in experimental diagnostics for the next game launch.
 $diagnostics=New-Object Windows.Forms.CheckBox;$diagnostics.Text='Enable diagnostics (experimental)';$diagnostics.SetBounds(24,300,350,27);$form.Controls.Add($diagnostics)
+# TheSuperHackers @feature Copilot 13/12/2026 Explain the experimental recorder before opting in.
+$diagnostics.Add_CheckedChanged({
+ if($diagnostics.Checked){[void][Windows.Forms.MessageBox]::Show($form,'This also enables the experimental traffic incident recorder. It may add overhead, and its effects on multiplayer performance and determinism are unverified. Recordings are incomplete and may miss events.','Experimental diagnostics',[Windows.Forms.MessageBoxButtons]::OK,[Windows.Forms.MessageBoxIcon]::Warning)}
+})
 $log=New-Object Windows.Forms.TextBox;$log.Multiline=$true;$log.ReadOnly=$true;$log.ScrollBars='Vertical';$log.SetBounds(24,338,710,206);$log.BackColor=[Drawing.Color]::FromArgb(15,18,20);$log.ForeColor=[Drawing.Color]::Gainsboro;$log.Font=New-Object Drawing.Font('Consolas',9);$log.Anchor='Top,Bottom,Left,Right';$form.Controls.Add($log)
 $artPath=Join-Path $PSScriptRoot 'LauncherBackground.jpg'
 if(Test-Path $artPath){

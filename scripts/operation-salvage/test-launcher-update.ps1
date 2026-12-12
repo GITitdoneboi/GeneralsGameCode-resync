@@ -36,6 +36,10 @@ try{
  $install=Join-Path $root 'install';$release=Join-Path $root 'release'
  New-Item -ItemType Directory -Path $install,$release|Out-Null
  foreach($name in $names){Copy-Item -LiteralPath (Join-Path $launcher $name) -Destination $install}
+ $worker=Join-Path $install 'Operation-Salvage-Launcher.ps1'
+ $workerSource=Get-Content -LiteralPath $worker -Raw
+ $workerSource.Replace('Local\OperationSalvageUpdater',('Local\OperationSalvageTest'+[Guid]::NewGuid().ToString('N'))) |
+  Set-Content -LiteralPath $worker -Encoding UTF8
  $hashes=[ordered]@{}
  foreach($name in $names){$hashes[$name]=(Get-FileHash -LiteralPath (Join-Path $install $name)).Hash}
  @{files=$hashes}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $release 'launcher-manifest.json')
@@ -54,7 +58,6 @@ try{
   $name=($Uri -split '/')[-1]
   Copy-Item -LiteralPath (Join-Path $release $name) -Destination $OutFile
  }
- $worker=Join-Path $install 'Operation-Salvage-Launcher.ps1'
  $output=@(& $worker -Mode Check 6>&1 3>&1)|Out-String
  if($output -notmatch 'LAUNCHER-UPDATE\|current\|a{40}' -or $output -notmatch 'Package verified'){throw "Online check failed: $output"}
  Set-Content -LiteralPath (Join-Path $install 'LauncherInstaller.cs') -Value 'older'
@@ -79,13 +82,24 @@ try{
  if(!$failed -or (Test-Path -LiteralPath $env:SALVAGE_TEST_LAUNCH)){throw 'Old package did not reject diagnostics safely'}
  & $worker -Mode Play -GameDirectory 'fixture' 6>&1|Out-Null
  if((Get-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Raw).Trim() -ne 'no diagnostics'){throw 'Old package could not play without diagnostics'}
- $newScript='[CmdletBinding()]param($ProfileRoot,$GameDirectory,[switch]$NoShortcut,[switch]$PrepareOnly,[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Diagnostics) Set-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Value $Diagnostics.IsPresent'
+ $diagnosticsOnly='[CmdletBinding()]param($ProfileRoot,$GameDirectory,[switch]$NoShortcut,[switch]$PrepareOnly,[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Diagnostics) Set-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Value "missing recorder"'
+ Set-Content -LiteralPath $gameScript -Value $diagnosticsOnly
+ $gameFiles['Play-Operation-Salvage.ps1']=(Get-FileHash -LiteralPath $gameScript).Hash
+ @{files=$gameFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $release 'manifest.json')
+ Remove-Item -LiteralPath $env:SALVAGE_TEST_LAUNCH -Force
+ $failed=$false
+ try{& $worker -Mode Play -Diagnostics -GameDirectory 'fixture' 6>&1|Out-Null}catch{
+  if($_.Exception.Message -notmatch 'traffic recorder'){throw}
+  $failed=$true
+ }
+ if(!$failed -or (Test-Path -LiteralPath $env:SALVAGE_TEST_LAUNCH)){throw 'Diagnostics-only package did not reject recorder safely'}
+ $newScript='[CmdletBinding()]param($ProfileRoot,$GameDirectory,[switch]$NoShortcut,[switch]$PrepareOnly,[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Diagnostics,[switch]$TrafficRecorderExperimental) Set-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Value "$($Diagnostics.IsPresent),$($TrafficRecorderExperimental.IsPresent)"'
  Set-Content -LiteralPath $gameScript -Value $newScript
  $gameFiles['Play-Operation-Salvage.ps1']=(Get-FileHash -LiteralPath $gameScript).Hash
  @{files=$gameFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $release 'manifest.json')
  foreach($enabled in $false,$true){
   & $worker -Mode Play -GameDirectory 'fixture' -Diagnostics:$enabled 6>&1|Out-Null
-  if((Get-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Raw).Trim() -ne "$enabled"){throw "Incorrect diagnostics forwarding: $enabled"}
+  if((Get-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Raw).Trim() -ne "$enabled,$enabled"){throw "Incorrect diagnostics and recorder forwarding: $enabled"}
  }
  $published=Join-Path $root 'published';$package=Join-Path $root 'package'
  New-Item -ItemType Directory -Path $published,$package|Out-Null
@@ -97,7 +111,7 @@ try{
  @{sourceRevision=('a'*40);files=$oldFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $published 'manifest.json')
  Set-Content -LiteralPath (Join-Path $package 'new-game.bin') -Value 'new game'
  Set-Content -LiteralPath (Join-Path $package 'Operation-Salvage-Setup.exe') -Value 'stale installer'
- $packageRevision='50d2a746225eeb67b0a632942292fcf8f8b6b6fb'
+ $packageRevision=(& git.exe rev-parse HEAD).Trim()
  $packageScript=Join-Path $package 'Play-Operation-Salvage.ps1'
  & $env:ComSpec /c "git show ${packageRevision}:scripts/operation-salvage/lan-release/Play-Operation-Salvage.ps1 > `"$packageScript`""
  if($LASTEXITCODE -ne 0){throw 'Could not extract the historical package launch script'}

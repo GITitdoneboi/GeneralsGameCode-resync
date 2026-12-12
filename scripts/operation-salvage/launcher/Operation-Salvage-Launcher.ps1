@@ -149,8 +149,10 @@ try{
  if($Mode -eq 'Play' -and $Diagnostics){
   # TheSuperHackers @bugfix Copilot 12/12/2026 Report incompatible cached packages without disabling requested diagnostics.
   $command=Get-Command -Name $gameLauncher -CommandType ExternalScript -ErrorAction Stop
-  if(!$command.Parameters.ContainsKey('Diagnostics')){throw 'This game package does not support diagnostics. Turn off diagnostics or reconnect and check for a newer game update.'}
+  if(!$command.Parameters.ContainsKey('Diagnostics') -or !$command.Parameters.ContainsKey('TrafficRecorderExperimental')){throw 'This game package does not support diagnostics and the traffic recorder. Turn off diagnostics or reconnect and check for a newer game update.'}
   $args2.Diagnostics=$true
+  # TheSuperHackers @feature Copilot 13/12/2026 Require the selected experimental recorder to be supported by the game package.
+  $args2.TrafficRecorderExperimental=$true
  }
  & $gameLauncher @args2
 }finally{if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()}

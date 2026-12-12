@@ -131,8 +131,8 @@ $env:GENERALS_SALVAGE_LAN_PREVIEW='1'
 if($ObserveAI){$env:GENERALS_SALVAGE_OBSERVE_AI='1'}
 # TheSuperHackers @feature Copilot 12/12/2026 Enable diagnostic streaming only for explicitly selected launches.
 if($Diagnostics -or $TrafficRecorderExperimental){$env:GENERALS_SALVAGE_DIAGNOSTICS='1'}
-# TheSuperHackers @feature Copilot 13/12/2026 Require explicit opt-in for the experimental traffic recorder.
-if($TrafficRecorderExperimental){$env:GENERALS_SALVAGE_TRAFFIC_RECORDER_PROTOTYPE='1'}
+# TheSuperHackers @feature Copilot 13/12/2026 Enable the experimental recorder with diagnostics or its explicit CLI switch.
+if($Diagnostics -or $TrafficRecorderExperimental){$env:GENERALS_SALVAGE_TRAFFIC_RECORDER_PROTOTYPE='1'}
 $env:GENERALS_RESYNC_PRIVATE_USERDATA=$profile
 # The windowed graphics device avoids exclusive fullscreen mode changes.
 # WinMain removes the decorations for the default launch, but -Windowed

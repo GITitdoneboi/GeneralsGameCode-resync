@@ -74,18 +74,19 @@ unit lookups time out after two seconds, including while the game is paused.
 Limitations:
 
 - An **experimental, unfinished, disabled-by-default** traffic recorder is
-  intended for isolated testing. Its performance and deterministic behavior
-  in production multiplayer are not verified; it is not a complete incident
-  recorder. The graphical launcher's diagnostics checkbox does **not** enable
-  it. To explicitly opt in for a single launch, run the package's game script
+  intended for isolated testing. It may add overhead; its performance and
+  deterministic behavior in production multiplayer are not verified, and it
+  is not a complete incident recorder. The graphical launcher's diagnostics
+  checkbox enables both diagnostic streaming and the recorder for the next
+  launch. To explicitly opt in for a single launch, run the package's game script
   from PowerShell:
 
   ```powershell
   .\Play-Operation-Salvage.ps1 -TrafficRecorderExperimental
   ```
 
-  This also enables diagnostic streaming for that launch. Normal launches and
-  `-Diagnostics` alone leave the recorder disabled. Direct development
+  This also enables diagnostic streaming for that launch. Normal launches
+  leave both disabled; `-Diagnostics` also enables both. Direct development
   launches require both `GENERALS_SALVAGE_DIAGNOSTICS=1` and
   `GENERALS_SALVAGE_TRAFFIC_RECORDER_PROTOTYPE=1`. It samples every six logic
   frames (five samples per second at 30 logic frames/second) and writes up to

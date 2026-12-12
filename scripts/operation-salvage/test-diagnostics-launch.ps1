@@ -43,7 +43,7 @@ class Fixture {
   & (Join-Path $package 'Play-Operation-Salvage.ps1') -GameDirectory $game -ProfileRoot $profile -NoShortcut -Windowed -Diagnostics:$enabled -TrafficRecorderExperimental:$recorder
   $values=@(Get-Content -LiteralPath (Join-Path $profile 'UserData\fixture-env.txt'))
   $expected=if($enabled -or $recorder){'1'}else{'<unset>'}
-  $expectedRecorder=if($recorder){'1'}else{'<unset>'}
+  $expectedRecorder=if($enabled -or $recorder){'1'}else{'<unset>'}
   if($values.Count -ne 4 -or $values[0] -ne $expected -or $values[1] -ne '<unset>' -or $values[2] -ne '<unset>' -or $values[3] -ne $expectedRecorder){
    throw "Incorrect launch environment for Diagnostics=$enabled Recorder=$recorder : $($values -join ',')"
   }
@@ -62,16 +62,31 @@ class Fixture {
   param([switch]$UseBasicParsing,$Uri,$OutFile,$TimeoutSec)
   Copy-Item -LiteralPath (Join-Path $package (($Uri -split '/')[-1])) -Destination $OutFile
  }
- $worker=Join-Path $PSScriptRoot 'launcher\Operation-Salvage-Launcher.ps1'
+ $worker=Join-Path $root 'Operation-Salvage-Launcher.ps1'
+ $workerSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'launcher\Operation-Salvage-Launcher.ps1') -Raw
+ $workerSource.Replace('Local\OperationSalvageUpdater',('Local\OperationSalvageTest'+[Guid]::NewGuid().ToString('N'))) |
+  Set-Content -LiteralPath $worker -Encoding UTF8
  $output=Join-Path $env:LOCALAPPDATA 'OperationSalvageLAN\087f551ca\UserData\fixture-env.txt'
  foreach($enabled in $false,$true){
   & $worker -Mode Play -GameDirectory $game -Windowed -Diagnostics:$enabled
   $values=@(Get-Content -LiteralPath $output)
   $expected=if($enabled){'1'}else{'<unset>'}
-  if($values.Count -ne 4 -or $values[0] -ne $expected -or $values[1] -ne '<unset>' -or $values[2] -ne '<unset>' -or $values[3] -ne '<unset>'){
+  if($values.Count -ne 4 -or $values[0] -ne $expected -or $values[1] -ne '<unset>' -or $values[2] -ne '<unset>' -or $values[3] -ne $expected){
    throw "Incorrect full launcher environment for Diagnostics=$enabled : $($values -join ',')"
   }
   Write-Host "Full launcher Diagnostics=$enabled verified"
+ }
+ $oldWorker=Join-Path $root 'old-launcher.ps1'
+ $oldContent=& git.exe show '878392acb66e8ff9479071a118ec8a28d4c05eac:scripts/operation-salvage/launcher/Operation-Salvage-Launcher.ps1'
+ if($LASTEXITCODE -ne 0){throw 'Cannot read published launcher for compatibility test'}
+ ($oldContent -join "`n").Replace('Local\OperationSalvageUpdater',('Local\OperationSalvageTest'+[Guid]::NewGuid().ToString('N'))) |
+  Set-Content -LiteralPath $oldWorker -Encoding UTF8
+ foreach($enabled in $false,$true){
+  & $oldWorker -Mode Play -GameDirectory $game -Windowed -Diagnostics:$enabled
+  $values=@(Get-Content -LiteralPath $output)
+  $expected=if($enabled){'1'}else{'<unset>'}
+  if($values.Count -ne 4 -or $values[0] -ne $expected -or $values[3] -ne $expected){throw "Published launcher compatibility failed for Diagnostics=$enabled"}
+  Write-Host "Published launcher Diagnostics=$enabled verified"
  }
 } finally {
  if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
