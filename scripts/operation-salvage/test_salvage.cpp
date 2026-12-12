@@ -1,4 +1,5 @@
 #include "SalvageRules.h"
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 #include <random>
@@ -53,6 +54,7 @@ int main() {
             name.find("ChinaTankEmperor") != std::string::npos) return std::string("GattlingCannon");
         if (name.find("ChinaVehicleHelix") != std::string::npos ||
             name.find("ChinaHelix") != std::string::npos) return std::string("HelixAbility");
+        if (name.find("GLATankMarauder") != std::string::npos) return std::string("JunkRepair");
         return std::string("None");
     };
     assert(crateAbility("AmericaVehicleHumvee") == "TOW");
@@ -72,6 +74,32 @@ int main() {
     assert(crateAbility("ChinaTankOverlord") == "GattlingCannon");
     assert(crateAbility("ChinaVehicleHelix") == "HelixAbility");
     assert(crateAbility("AmericaTankCrusader") == "None");
+    assert(crateAbility("GLATankMarauder") == "JunkRepair");
+
+    struct RandomUpgradeModel {
+        std::vector<std::string> owned;
+        std::vector<std::string> candidates;
+        std::optional<std::string> choose(unsigned roll) const {
+            std::vector<std::string> available;
+            for(const auto &candidate:candidates)
+                if(std::find(owned.begin(),owned.end(),candidate)==owned.end())
+                    available.push_back(candidate);
+            if(available.empty())return std::nullopt;
+            return available[roll%available.size()];
+        }
+    };
+    RandomUpgradeModel overlord;
+    overlord.candidates={"Gattling","Propaganda","BattleBunker"};
+    assert(overlord.choose(0).value()=="Gattling");
+    assert(overlord.choose(1).value()=="Propaganda");
+    overlord.owned={"Gattling","Propaganda"};
+    assert(overlord.choose(2).value()=="BattleBunker");
+    overlord.owned={"Gattling","Propaganda","BattleBunker"};
+    assert(!overlord.choose(0).has_value());
+    RandomUpgradeModel peerA=overlord, peerB=overlord, peerC=overlord;
+    peerA.owned={};peerB.owned={};peerC.owned={};
+    assert(peerA.choose(1)==peerB.choose(1));
+    assert(peerB.choose(1)==peerC.choose(1));
     std::cout << "PASS: Expert Pilot repair plus 25% weapon bonuses and vehicle crate abilities\n";
 
     struct FreeRescueCounter {

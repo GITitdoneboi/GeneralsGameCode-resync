@@ -31,6 +31,10 @@ crate progression.
 GLA Bomb Trucks use their native payload upgrade: Chemical/GC-Chemical
 variants receive the biological bomb, while normal and Demo variants receive
 the high-explosive bomb.
+Vehicle Salvage crates choose randomly between the native applicable upgrades
+that the vehicle does not already have. The choice uses the synchronized
+simulation RNG. If the vehicle has no remaining eligible native upgrade,
+existing non-vehicle Salvage crate behavior continues normally.
 The right-hand cooldown bar stacks from the bottom; hero cooldown
 indicators select the relevant hero, while purchased abilities remain usable
 from their shortcuts.

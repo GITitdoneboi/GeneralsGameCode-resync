@@ -59,7 +59,7 @@ SalvageCrateCollide::~SalvageCrateCollide()
 
 }
 
-// TheSuperHackers @feature Copilot 13/12/2026 Grant native vehicle abilities only to matching Salvage crate vehicles.
+// TheSuperHackers @feature Copilot 13/12/2026 Grant a random applicable native upgrade to matching Salvage crate vehicles.
 bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle)
 {
 	if(!vehicle || !vehicle->isKindOf(KINDOF_VEHICLE) ||
@@ -68,63 +68,79 @@ bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle)
 		return false;
 
 	const AsciiString &name=vehicle->getTemplate()->getName();
-	const char *upgradeName=nullptr;
+	const char *candidateNames[8]={};
+	Int candidateCount=0;
 	if(name.startsWithNoCase("AmericaVehicleHumvee") ||
 		name.startsWithNoCase("CINE_U05_AmericaVehicleHumvee"))
-		upgradeName="Upgrade_AmericaTOWMissile";
+		candidateNames[candidateCount++]="Upgrade_AmericaTOWMissile";
 	else if(name.startsWithNoCase("AmericaTankPaladin") ||
 		name.startsWithNoCase("Lazr_AmericaTankPaladin") ||
 		name.startsWithNoCase("SupW_AmericaTankPaladin"))
-		upgradeName="Upgrade_AmericaCompositeArmor";
+		candidateNames[candidateCount++]="Upgrade_AmericaCompositeArmor";
 	else if(name.startsWithNoCase("AmericaVehicleSentryDrone"))
-		upgradeName="Upgrade_AmericaSentryDroneGun";
+		candidateNames[candidateCount++]="Upgrade_AmericaSentryDroneGun";
 	else if(name.startsWithNoCase("GLATankScorpion") ||
 		name.startsWithNoCase("Chem_GLATankScorpion") ||
 		name.startsWithNoCase("Demo_GLATankScorpion") ||
 		name.startsWithNoCase("Slth_GLATankScorpion"))
-		upgradeName="Upgrade_GLAScorpionRocket";
+		candidateNames[candidateCount++]="Upgrade_GLAScorpionRocket";
 	else if(name.startsWithNoCase("GLAVehicleRocketBuggy") ||
 		name.startsWithNoCase("GLAVehicleCombatBike"))
-		upgradeName="Upgrade_GLABuggyAmmo";
+		candidateNames[candidateCount++]="Upgrade_GLABuggyAmmo";
 	else if(name.startsWithNoCase("GLAVehicleQuadCannon") ||
 		name.startsWithNoCase("GLAVehicleTechnical") ||
 		name.startsWithNoCase("CINE_CarLuxury03") ||
 		name.startsWithNoCase("CINE_U05_Technical"))
-		upgradeName="Upgrade_GLAAPBullets";
+		candidateNames[candidateCount++]="Upgrade_GLAAPBullets";
 	else if(name.startsWithNoCase("GLAVehicleBombTruck"))
-		upgradeName=name.startsWithNoCase("Chem_GLAVehicleBombTruck") ||
+		candidateNames[candidateCount++]=name.startsWithNoCase("Chem_GLAVehicleBombTruck") ||
 			name.startsWithNoCase("GC_Chem_GLAVehicleBombTruck") ?
-			"Upgrade_GLABombTruckBioBomb" :
-			"Upgrade_GLABombTruckHighExplosiveBomb";
+			"Upgrade_GLABombTruckBioBomb" : "Upgrade_GLABombTruckHighExplosiveBomb";
 	else if(name.startsWithNoCase("GLAVehicleScudLauncher"))
-		upgradeName=name.startsWithNoCase("Chem_GLAVehicleScudLauncher") ||
+		candidateNames[candidateCount++]=name.startsWithNoCase("Chem_GLAVehicleScudLauncher") ||
 			name.startsWithNoCase("GLAVehicleScudLauncherHiDef") ?
 			"Chem_Upgrade_GLAAnthraxGamma" : "Upgrade_GLAAnthraxBeta";
+	else if(name.startsWithNoCase("GLATankMarauder"))
+		candidateNames[candidateCount++]="Upgrade_GLAJunkRepair";
 	else if(name.startsWithNoCase("GLAVehicleRadarVan"))
-		upgradeName="Upgrade_GLARadarVanScan";
+		candidateNames[candidateCount++]="Upgrade_GLARadarVanScan";
 	else if(name.startsWithNoCase("ChinaTankDragon") ||
 		name.startsWithNoCase("Nuke_ChinaTankDragon"))
-		upgradeName="Upgrade_ChinaBlackNapalm";
+		candidateNames[candidateCount++]="Upgrade_ChinaBlackNapalm";
 	else if(name.startsWithNoCase("ChinaTankBattleMaster") ||
 		name.startsWithNoCase("Tank_ChinaTankBattleMaster"))
-		upgradeName="Upgrade_ChinaNuclearTanks";
+		candidateNames[candidateCount++]="Upgrade_ChinaNuclearTanks";
 	else if(name.startsWithNoCase("ChinaTankOverlord") ||
 		name.startsWithNoCase("ChinaTankEmperor") ||
 		name.startsWithNoCase("Boss_TankOverlord"))
-		upgradeName="Upgrade_ChinaOverlordGattlingCannon";
+	{
+		candidateNames[candidateCount++]="Upgrade_ChinaOverlordGattlingCannon";
+		candidateNames[candidateCount++]="Upgrade_ChinaOverlordPropagandaTower";
+		candidateNames[candidateCount++]="Upgrade_ChinaOverlordBattleBunker";
+	}
 	else if(name.startsWithNoCase("ChinaVehicleHelix") ||
 		name.startsWithNoCase("Infa_ChinaHelix") ||
 		name.startsWithNoCase("Nuke_Helix"))
-		upgradeName=name.startsWithNoCase("Nuke_Helix") ?
-			"Nuke_Upgrade_HelixNukeBomb" : "Upgrade_ChinaHelixGattlingCannon";
-	if(upgradeName)
 	{
-		const UpgradeTemplate *upgrade=TheUpgradeCenter->findUpgrade(upgradeName);
+		candidateNames[candidateCount++]=name.startsWithNoCase("Nuke_Helix") ?
+			"Nuke_Upgrade_HelixNukeBomb" : "Upgrade_ChinaHelixGattlingCannon";
+		candidateNames[candidateCount++]="Upgrade_ChinaHelixPropagandaTower";
+		candidateNames[candidateCount++]="Upgrade_ChinaHelixBattleBunker";
+	}
+
+	const UpgradeTemplate *available[8]={};
+	Int availableCount=0;
+	for(Int i=0;i<candidateCount;++i)
+	{
+		const UpgradeTemplate *upgrade=TheUpgradeCenter->findUpgrade(candidateNames[i]);
 		if(upgrade && !vehicle->hasUpgrade(upgrade))
-		{
-			vehicle->giveUpgrade(upgrade);
-			return true;
-		}
+			available[availableCount++]=upgrade;
+	}
+	if(availableCount>0)
+	{
+		const Int chosen=GameLogicRandomValue(0,availableCount-1);
+		vehicle->giveUpgrade(available[chosen]);
+		return true;
 	}
 	return false;
 }
