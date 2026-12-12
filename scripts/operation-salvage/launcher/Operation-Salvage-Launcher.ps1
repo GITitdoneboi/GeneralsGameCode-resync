@@ -145,7 +145,13 @@ try{
  if($Mode -eq 'Check'){return}
  $args2=@{ProfileRoot=$profile;GameDirectory=$GameDirectory;NoShortcut=$true;PrepareOnly=($Mode -eq 'Repair');Windowed=$Windowed;Classic=$Classic;SafeMenu=$SafeMenu}
  # TheSuperHackers @feature Copilot 12/12/2026 Forward opt-in diagnostics only when starting the game.
- if($Mode -eq 'Play' -and $Diagnostics){$args2.Diagnostics=$true}
- & (Join-Path $dir 'Play-Operation-Salvage.ps1') @args2
+ $gameLauncher=Join-Path $dir 'Play-Operation-Salvage.ps1'
+ if($Mode -eq 'Play' -and $Diagnostics){
+  # TheSuperHackers @bugfix Copilot 12/12/2026 Report incompatible cached packages without disabling requested diagnostics.
+  $command=Get-Command -Name $gameLauncher -CommandType ExternalScript -ErrorAction Stop
+  if(!$command.Parameters.ContainsKey('Diagnostics')){throw 'This game package does not support diagnostics. Turn off diagnostics or reconnect and check for a newer game update.'}
+  $args2.Diagnostics=$true
+ }
+ & $gameLauncher @args2
 }finally{if($locked){$mutex.ReleaseMutex()};$mutex.Dispose()}
 

@@ -15,6 +15,13 @@ try{
   foreach($f in $m.files.PSObject.Properties){
    if($f.Name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -or (Get-FileHash -LiteralPath (Join-Path $PackageDirectory $f.Name)).Hash -ne $f.Value){throw "Invalid package file: $($f.Name)"}
   }
+  # TheSuperHackers @bugfix Copilot 12/12/2026 Reject packages with a launch script from a different source revision.
+  if($m.sourceRevision -notmatch '^[a-f0-9]{40}$' -or !$m.files.PSObject.Properties['Play-Operation-Salvage.ps1']){throw 'Package must identify its source revision and game launch script'}
+  $sourcePath='scripts/operation-salvage/lan-release/Play-Operation-Salvage.ps1'
+  $expected=& git -C $repo rev-parse --verify "$($m.sourceRevision):$sourcePath"
+  if($LASTEXITCODE -ne 0 -or $expected -notmatch '^[a-f0-9]{40}$'){throw "Cannot verify game launch script at source revision $($m.sourceRevision)"}
+  $actual=& git -C $repo hash-object "--path=$sourcePath" (Join-Path $PackageDirectory 'Play-Operation-Salvage.ps1')
+  if($LASTEXITCODE -ne 0 -or $actual -ne $expected){throw "Game launch script does not match source revision $($m.sourceRevision)"}
   # TheSuperHackers @feature Copilot 12/12/2026 Preserve the separately published launcher when updating game packages.
   foreach($f in $m.files.PSObject.Properties){if($f.Name -notin @('Operation-Salvage-Setup.exe','launcher-manifest.json')){Copy-Item -LiteralPath (Join-Path $PackageDirectory $f.Name) -Destination $stage -Force}}
   foreach($f in $old.files.PSObject.Properties){if($f.Name -notin $m.files.PSObject.Properties.Name -and $f.Name -notin @('Operation-Salvage-Setup.exe','launcher-manifest.json')){Remove-Item -LiteralPath (Join-Path $stage $f.Name)}}

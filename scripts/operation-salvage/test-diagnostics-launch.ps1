@@ -24,7 +24,7 @@ class Fixture {
  $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
  & $compiler /nologo "/out:$(Join-Path $package 'generalszh-salvage-lan.exe')" $src
  if($LASTEXITCODE -ne 0){throw 'Could not compile isolated game fixture'}
- foreach($name in 'SalvageTitle.tga','SalvageLogo.tga','SalvageMenuTheme.mp3'){
+ foreach($name in 'SalvageTitle.tga','SalvageLogo.tga','SalvageMenuTheme.mp3','SLV_CROSSBOW.w3d'){
   Set-Content -LiteralPath (Join-Path $package $name) -Value 'fixture'
  }
  foreach($name in 'INIZH.big','MapsZH.big','W3DZH.big','WindowZH.big','TerrainZH.big','TexturesZH.big','generalszh.exe','Data\Cursors\sccpointer.ani'){
@@ -43,6 +43,30 @@ class Fixture {
    throw "Incorrect launch environment for Diagnostics=$enabled : $($values -join ',')"
   }
   Write-Host "Diagnostics=$enabled environment verified"
+ }
+ $files=[ordered]@{}
+ foreach($name in 'generalszh-salvage-lan.exe','Play-Operation-Salvage.ps1','Find-ZeroHour.ps1','SalvageTitle.tga','SalvageLogo.tga','SalvageMenuTheme.mp3','SLV_CROSSBOW.w3d'){
+  $files[$name]=(Get-FileHash -LiteralPath (Join-Path $package $name)).Hash
+ }
+ @{sourceRevision='0123456789012345678901234567890123456789';files=$files} |
+  ConvertTo-Json | Set-Content -LiteralPath (Join-Path $package 'manifest.json')
+ $env:LOCALAPPDATA=Join-Path $root 'local'
+ function Get-Process { param($Name,[object]$ErrorAction) }
+ function Invoke-RestMethod { param($Uri,$Headers,$TimeoutSec) @{sha=('a'*40)} }
+ function Invoke-WebRequest {
+  param([switch]$UseBasicParsing,$Uri,$OutFile,$TimeoutSec)
+  Copy-Item -LiteralPath (Join-Path $package (($Uri -split '/')[-1])) -Destination $OutFile
+ }
+ $worker=Join-Path $PSScriptRoot 'launcher\Operation-Salvage-Launcher.ps1'
+ $output=Join-Path $env:LOCALAPPDATA 'OperationSalvageLAN\087f551ca\UserData\fixture-env.txt'
+ foreach($enabled in $false,$true){
+  & $worker -Mode Play -GameDirectory $game -Windowed -Diagnostics:$enabled
+  $values=@(Get-Content -LiteralPath $output)
+  $expected=if($enabled){'1'}else{'<unset>'}
+  if($values.Count -ne 3 -or $values[0] -ne $expected -or $values[1] -ne '<unset>' -or $values[2] -ne '<unset>'){
+   throw "Incorrect full launcher environment for Diagnostics=$enabled : $($values -join ',')"
+  }
+  Write-Host "Full launcher Diagnostics=$enabled verified"
  }
 } finally {
  if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}

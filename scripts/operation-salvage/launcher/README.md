@@ -28,3 +28,8 @@ same pinned release commit and links to that commit's installer. Publish the
 setup and ZIP to the public repository's default branch as well so new users
 receive the current launcher. Repeat this process for every launcher change,
 including installer changes.
+
+When publishing a prepared game package, its manifest must identify an
+available source commit and its `Play-Operation-Salvage.ps1` must match that
+commit. Fetch the source commit first if needed. This prevents a compatible
+launcher from being paired with a stale game launch script.

@@ -65,6 +65,28 @@ try{
  if($output -notmatch 'LAUNCHER-UPDATE\|unavailable\|' -or $output -notmatch 'Package verified'){throw "Unavailable manifest disrupted game update: $output"}
  $output=@(& $worker -Mode Check -Offline 6>&1 3>&1)|Out-String
  if($output -notmatch 'LAUNCHER-UPDATE\|unavailable\|' -or $output -notmatch 'Package verified'){throw "Offline cached game check failed: $output"}
+ $gameScript=Join-Path $release 'Play-Operation-Salvage.ps1'
+ $env:SALVAGE_TEST_LAUNCH=Join-Path $root 'launch-result.txt'
+ $oldScript='[CmdletBinding()]param($ProfileRoot,$GameDirectory,[switch]$NoShortcut,[switch]$PrepareOnly,[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu) Set-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Value "no diagnostics"'
+ Set-Content -LiteralPath $gameScript -Value $oldScript
+ $gameFiles['Play-Operation-Salvage.ps1']=(Get-FileHash -LiteralPath $gameScript).Hash
+ @{files=$gameFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $release 'manifest.json')
+ $failed=$false
+ try{& $worker -Mode Play -Diagnostics -GameDirectory 'fixture' 6>&1|Out-Null}catch{
+  if($_.Exception.Message -notmatch 'does not support diagnostics'){throw}
+  $failed=$true
+ }
+ if(!$failed -or (Test-Path -LiteralPath $env:SALVAGE_TEST_LAUNCH)){throw 'Old package did not reject diagnostics safely'}
+ & $worker -Mode Play -GameDirectory 'fixture' 6>&1|Out-Null
+ if((Get-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Raw).Trim() -ne 'no diagnostics'){throw 'Old package could not play without diagnostics'}
+ $newScript='[CmdletBinding()]param($ProfileRoot,$GameDirectory,[switch]$NoShortcut,[switch]$PrepareOnly,[switch]$Windowed,[switch]$Classic,[switch]$SafeMenu,[switch]$Diagnostics) Set-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Value $Diagnostics.IsPresent'
+ Set-Content -LiteralPath $gameScript -Value $newScript
+ $gameFiles['Play-Operation-Salvage.ps1']=(Get-FileHash -LiteralPath $gameScript).Hash
+ @{files=$gameFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $release 'manifest.json')
+ foreach($enabled in $false,$true){
+  & $worker -Mode Play -GameDirectory 'fixture' -Diagnostics:$enabled 6>&1|Out-Null
+  if((Get-Content -LiteralPath $env:SALVAGE_TEST_LAUNCH -Raw).Trim() -ne "$enabled"){throw "Incorrect diagnostics forwarding: $enabled"}
+ }
  $published=Join-Path $root 'published';$package=Join-Path $root 'package'
  New-Item -ItemType Directory -Path $published,$package|Out-Null
  Set-Content -LiteralPath (Join-Path $published 'Operation-Salvage-Setup.exe') -Value 'published installer'
@@ -75,15 +97,19 @@ try{
  @{sourceRevision=('a'*40);files=$oldFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $published 'manifest.json')
  Set-Content -LiteralPath (Join-Path $package 'new-game.bin') -Value 'new game'
  Set-Content -LiteralPath (Join-Path $package 'Operation-Salvage-Setup.exe') -Value 'stale installer'
+ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lan-release\Play-Operation-Salvage.ps1') -Destination $package
  $packageFiles=@{}
- foreach($name in 'Operation-Salvage-Setup.exe','new-game.bin'){$packageFiles[$name]=(Get-FileHash -LiteralPath (Join-Path $package $name)).Hash}
- @{sourceRevision=('b'*40);files=$packageFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $package 'manifest.json')
+ foreach($name in 'Operation-Salvage-Setup.exe','new-game.bin','Play-Operation-Salvage.ps1'){$packageFiles[$name]=(Get-FileHash -LiteralPath (Join-Path $package $name)).Hash}
+ $packageRevision='50d2a746225eeb67b0a632942292fcf8f8b6b6fb'
+ @{sourceRevision=$packageRevision;files=$packageFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $package 'manifest.json')
  $global:salvagePublishVerified=$false
  function git {
   $global:LASTEXITCODE=0
   if($args[0] -eq 'clone'){
    $destination=$args[-1];New-Item -ItemType Directory -Path $destination|Out-Null
    Copy-Item -Path (Join-Path $published '*') -Destination $destination
+  }elseif($args[2] -in @('rev-parse','hash-object')){
+   & git.exe @args
   }elseif($args[2] -eq 'add'){
    $stage=$args[1];$publishedManifest=Get-Content -LiteralPath (Join-Path $stage 'manifest.json') -Raw|ConvertFrom-Json
    if((Get-Content -LiteralPath (Join-Path $stage 'Operation-Salvage-Setup.exe') -Raw).Trim() -ne 'published installer'){throw 'Game publish replaced launcher installer'}
@@ -96,9 +122,19 @@ try{
  }
  & (Join-Path $launcher 'Publish-PlayerRelease.ps1') -PackageDirectory $package
  if(!$global:salvagePublishVerified){throw 'Game publish fixture did not reach staging'}
+ Set-Content -LiteralPath (Join-Path $package 'Play-Operation-Salvage.ps1') -Value $oldScript
+ $packageFiles['Play-Operation-Salvage.ps1']=(Get-FileHash -LiteralPath (Join-Path $package 'Play-Operation-Salvage.ps1')).Hash
+ @{sourceRevision=$packageRevision;files=$packageFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $package 'manifest.json')
+ $global:salvagePublishVerified=$false;$failed=$false
+ try{& (Join-Path $launcher 'Publish-PlayerRelease.ps1') -PackageDirectory $package}catch{
+  if($_.Exception.Message -notmatch 'does not match source revision'){throw}
+  $failed=$true
+ }
+ if(!$failed -or $global:salvagePublishVerified){throw 'Publisher accepted stale game launch script'}
  Write-Host 'Launcher update checks passed'
 }finally{
  if($null -ne $originalLocal){$env:LOCALAPPDATA=$originalLocal}
  Remove-Variable -Name salvagePublishVerified -Scope Global -ErrorAction SilentlyContinue
+ Remove-Item Env:\SALVAGE_TEST_LAUNCH -ErrorAction SilentlyContinue
  if(Test-Path -LiteralPath $root){Remove-Item -LiteralPath $root -Recurse -Force}
 }
