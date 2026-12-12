@@ -15,8 +15,15 @@ try{
   foreach($f in $m.files.PSObject.Properties){
    if($f.Name -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -or (Get-FileHash -LiteralPath (Join-Path $PackageDirectory $f.Name)).Hash -ne $f.Value){throw "Invalid package file: $($f.Name)"}
   }
-  foreach($f in $m.files.PSObject.Properties){Copy-Item -LiteralPath (Join-Path $PackageDirectory $f.Name) -Destination $stage -Force}
-  foreach($f in $old.files.PSObject.Properties){if($f.Name -notin $m.files.PSObject.Properties.Name){Remove-Item -LiteralPath (Join-Path $stage $f.Name)}}
+  # TheSuperHackers @feature Copilot 12/12/2026 Preserve the separately published launcher when updating game packages.
+  foreach($f in $m.files.PSObject.Properties){if($f.Name -notin @('Operation-Salvage-Setup.exe','launcher-manifest.json')){Copy-Item -LiteralPath (Join-Path $PackageDirectory $f.Name) -Destination $stage -Force}}
+  foreach($f in $old.files.PSObject.Properties){if($f.Name -notin $m.files.PSObject.Properties.Name -and $f.Name -notin @('Operation-Salvage-Setup.exe','launcher-manifest.json')){Remove-Item -LiteralPath (Join-Path $stage $f.Name)}}
+  $m.files.PSObject.Properties.Remove('launcher-manifest.json')
+  $setup=Join-Path $stage 'Operation-Salvage-Setup.exe'
+  if(!(Test-Path -LiteralPath $setup -PathType Leaf)){throw 'Published launcher installer is missing'}
+  $setupHash=(Get-FileHash -LiteralPath $setup).Hash
+  if($m.files.PSObject.Properties['Operation-Salvage-Setup.exe']){$m.files.'Operation-Salvage-Setup.exe'=$setupHash}
+  else{$m.files|Add-Member -NotePropertyName 'Operation-Salvage-Setup.exe' -NotePropertyValue $setupHash}
  }else{
   $Binary=(Resolve-Path -LiteralPath $Binary).Path
   $revision=& git -C $repo rev-parse HEAD
@@ -35,7 +42,7 @@ try{
   Copy-Item (Join-Path $repo 'scripts\operation-salvage\monitor\README.md') (Join-Path $stage 'Salvage-Diagnostics-README.md') -Force
   Copy-Item (Join-Path $repo 'LICENSE.md'),(Join-Path $repo 'THIRD_PARTY_NOTICES.md') $stage -Force
   $files=[ordered]@{}
-  Get-ChildItem -LiteralPath $stage -File | Where-Object {$_.Name -ne 'manifest.json'} | Sort-Object Name | ForEach-Object {$files[$_.Name]=(Get-FileHash -LiteralPath $_.FullName).Hash}
+  Get-ChildItem -LiteralPath $stage -File | Where-Object {$_.Name -notin @('manifest.json','launcher-manifest.json')} | Sort-Object Name | ForEach-Object {$files[$_.Name]=(Get-FileHash -LiteralPath $_.FullName).Hash}
   $changed=@($files.Keys|Where-Object {$old.files.$_ -ne $files[$_]})
   if(!$changed.Count -and $files.Count -eq @($old.files.PSObject.Properties).Count){Write-Host 'Latest player files already published.';return}
 
