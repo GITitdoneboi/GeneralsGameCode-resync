@@ -28,6 +28,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/SalvageTelemetry.h"	// This must go first in EVERY cpp file in the GameEngine
 
 #include "Common/AudioAffect.h"
 #include "Common/AudioHandleSpecialValues.h"
@@ -908,6 +909,15 @@ static void salvageClearRecovery(const Object *unit)
 }
 static void salvageTravelTrace(const Object *unit,const char *action,const Coord3D &goal,Int attempt)
 {
+    if(salvageTelemetryEnabled()){
+        char type[256],event[96],json[640];
+        salvageTelemetryEscape(unit->getTemplate()->getName().str(),type,sizeof(type));
+        salvageTelemetryEscape(action,event,sizeof(event));
+        snprintf(json,sizeof(json),"{\"event\":\"%s\",\"id\":%u,\"type\":\"%s\",\"x\":%.1f,\"y\":%.1f,\"goal_x\":%.1f,\"goal_y\":%.1f,\"attempt\":%d}",
+            event,(unsigned)unit->getID(),type,(double)unit->getPosition()->x,(double)unit->getPosition()->y,
+            (double)goal.x,(double)goal.y,attempt);
+        salvageTelemetryEmit("movement",TheGameLogic->getFrame(),json);
+    }
     AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-stuck-trace.tsv");
     if(FILE *out=fopen(path.str(),"a"))
     {
@@ -9470,7 +9480,17 @@ static bool operationSalvageQueueUnit(Object *factory, const char *name)
 static void operationSalvageBuildTrace(const char *plan,const char *site,const char *result,
 		Int canMake,const Int *rejected,Int failedBuild)
 {
-	if(!operationSalvageCampaignPreview() || !std::getenv("GENERALS_SALVAGE_OBSERVE_AI")) return;
+	if(!operationSalvageCampaignPreview())return;
+    if(salvageTelemetryEnabled()){
+        char p[192],s[192],r[96],json[768];
+        salvageTelemetryEscape(plan,p,sizeof(p));salvageTelemetryEscape(site,s,sizeof(s));salvageTelemetryEscape(result,r,sizeof(r));
+        snprintf(json,sizeof(json),"{\"plan\":\"%s\",\"site\":\"%s\",\"result\":\"%s\",\"can_make\":%d,"
+            "\"terrain\":%d,\"flatness\":%d,\"overlap\":%d,\"path\":%d,\"shroud\":%d,\"supplies\":%d,\"other\":%d,\"build_failed\":%d}",
+            p,s,r,canMake,rejected?rejected[1]:0,rejected?rejected[2]:0,rejected?rejected[3]:0,
+            rejected?rejected[4]:0,rejected?rejected[5]:0,rejected?rejected[6]:0,rejected?rejected[7]:0,failedBuild);
+        salvageTelemetryEmit("construction",TheGameLogic->getFrame(),json);
+    }
+    if(!std::getenv("GENERALS_SALVAGE_OBSERVE_AI"))return;
 	AsciiString path=TheGlobalData->getPath_UserData();
 	path.concat("salvage-build-trace.tsv");
 	if(FILE *f=fopen(path.str(),"a"))
@@ -10923,8 +10943,10 @@ static void salvagePatrolStatusTick()
     if(frame%(5*LOGICFRAMES_PER_SECOND))return;
     AsciiString path=TheGlobalData->getPath_UserData();path.concat("salvage-patrol-status.tsv");
     FILE *out=fopen(path.str(),"w");
-    if(!out)return;
-    fprintf(out,"frame\tmap\tid\troute\ttype\tx\ty\tstate\tstalled_seconds\tnearby_patrols\n");
+    // TheSuperHackers @feature Copilot 12/12/2026 Keep live diagnostics independent of the legacy snapshot file.
+    const bool live=salvageTelemetryEnabled();
+    if(!out && !live)return;
+    if(out)fprintf(out,"frame\tmap\tid\troute\ttype\tx\ty\tstate\tstalled_seconds\tnearby_patrols\n");
     for(const auto &agent:salvageRoadAgents)
     {
         Object *u=TheGameLogic->findObjectByID(agent.id);
@@ -10941,12 +10963,20 @@ static void salvagePatrolStatusTick()
         }
         const bool following=ai && ai->getCurrentStateID()==AI_FOLLOW_PATH;
         const char *state=u->isDisabled()?"disabled":!ai?"no_ai":ai->isAttacking()&&ai->getCurrentVictim()?"combat":following?"patrol":ai->isIdle()?"idle":"other";
-        fprintf(out,"%u\t%s\t%u\t%d\t%s\t%.1f\t%.1f\t%s\t%.1f\t%d\n",frame,
+        const double stalled=following && agent.lastProgress && frame>=agent.lastProgress?(double)(frame-agent.lastProgress)/LOGICFRAMES_PER_SECOND:0.0;
+        if(out)fprintf(out,"%u\t%s\t%u\t%d\t%s\t%.1f\t%.1f\t%s\t%.1f\t%d\n",frame,
             TheGlobalData->m_mapName.str(),(unsigned)agent.id,agent.route,u->getTemplate()->getName().str(),
-            (double)u->getPosition()->x,(double)u->getPosition()->y,state,
-            following && agent.lastProgress && frame>=agent.lastProgress?(double)(frame-agent.lastProgress)/LOGICFRAMES_PER_SECOND:0.0,nearby);
+            (double)u->getPosition()->x,(double)u->getPosition()->y,state,stalled,nearby);
+        if(live){
+            char type[256],json[600];
+            salvageTelemetryEscape(u->getTemplate()->getName().str(),type,sizeof(type));
+            snprintf(json,sizeof(json),"{\"id\":%u,\"route\":%d,\"type\":\"%s\",\"x\":%.1f,\"y\":%.1f,"
+                "\"state\":\"%s\",\"stalled_seconds\":%.1f,\"nearby_patrols\":%d}",
+                (unsigned)agent.id,agent.route,type,(double)u->getPosition()->x,(double)u->getPosition()->y,state,stalled,nearby);
+            salvageTelemetryEmit("patrol",frame,json);
+        }
     }
-    fclose(out);
+    if(out)fclose(out);
 }
 
 static void operationSalvageBaseResponseTick()

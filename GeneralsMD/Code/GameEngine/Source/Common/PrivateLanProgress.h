@@ -147,6 +147,15 @@ struct PrivateRecoveryProgressScope {
     void close(){panel.close();privateProgress=nullptr;}
 };
 static void recoveryProgress(RecoveryStage s,unsigned done=0,unsigned total=0,bool send=false) {
+    if(operationSalvageOpeningEnabled() && salvageTelemetryEnabled()){
+        static int previous=-1;static DWORD last=0;
+        const DWORD now=GetTickCount();
+        if(previous!=(int)s || now-last>=1000){
+            char json[192];snprintf(json,sizeof(json),"{\"stage\":%d,\"done\":%u,\"total\":%u,\"sending\":%s}",
+                (int)s,done,total,send?"true":"false");
+            salvageTelemetryEmit("recovery",0,json);previous=(int)s;last=now;
+        }
+    }
     if(privateProgress)privateProgress->update(s,done,total,send);
 }
 static void recoveryHistoricalProgress(){if(privateProgress)privateProgress->checkpoint();}

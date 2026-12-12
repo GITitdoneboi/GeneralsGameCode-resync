@@ -30,6 +30,9 @@ try{
   Copy-Item -LiteralPath $Binary -Destination (Join-Path $stage 'generalszh-salvage-lan.exe') -Force
   Copy-Item (Join-Path $repo 'scripts\operation-salvage\lan-release\*') $stage -Force
   Copy-Item (Join-Path $repo 'scripts\drop-in\Find-ZeroHour.ps1') $stage -Force
+  # TheSuperHackers @feature Copilot 12/12/2026 Include the experimental read-only diagnostics monitor.
+  Copy-Item (Join-Path $repo 'scripts\operation-salvage\monitor\salvage_monitor.py') $stage -Force
+  Copy-Item (Join-Path $repo 'scripts\operation-salvage\monitor\README.md') (Join-Path $stage 'Salvage-Diagnostics-README.md') -Force
   Copy-Item (Join-Path $repo 'LICENSE.md'),(Join-Path $repo 'THIRD_PARTY_NOTICES.md') $stage -Force
   $files=[ordered]@{}
   Get-ChildItem -LiteralPath $stage -File | Where-Object {$_.Name -ne 'manifest.json'} | Sort-Object Name | ForEach-Object {$files[$_.Name]=(Get-FileHash -LiteralPath $_.FullName).Hash}

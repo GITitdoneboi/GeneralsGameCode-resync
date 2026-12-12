@@ -58,6 +58,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "Common/AudioHandleSpecialValues.h"
 #include "GameClient/WindowLayout.h"
 #include "Common/GameEngine.h"
+#include "Common/SalvageTelemetry.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
 #include "Common/MessageStream.h"
@@ -3181,6 +3182,18 @@ static void rememberPrivateCRC(UnsignedInt source,UnsignedInt observed,UnsignedI
     privateCRCHistory[index]={source,observed,expected,sample,outcome};
     if(privateCRCHistoryCount<PRIVATE_CRC_HISTORY_LIMIT)++privateCRCHistoryCount;
     else privateCRCHistoryStart=(privateCRCHistoryStart+1)%PRIVATE_CRC_HISTORY_LIMIT;
+    if(operationSalvageOpeningEnabled() && salvageTelemetryEnabled())
+    {
+        char json[768];int used=snprintf(json,sizeof(json),
+            "{\"event\":\"crc_group\",\"source_frame\":%u,\"expected_mask\":%u,\"received_mask\":%u,\"outcome\":%d,\"peers\":{",
+            source,expected,sample.mask,(int)outcome);
+        bool first=true;
+        for(int n=0;n<MAX_SLOTS && used>0 && used<(int)sizeof(json)-32;++n)
+            if(sample.mask&(1u<<n)){
+                used+=snprintf(json+used,sizeof(json)-used,"%s\"%d\":\"%08X\"",first?"":",",n,sample.crc[n]);first=false;
+            }
+        if(used>0 && used<(int)sizeof(json)-3){memcpy(json+used,"}}",3);salvageTelemetryEmit("crc",observed,json);}
+    }
 }
 static void writePrivateCRCTrace(FILE *log)
 {
@@ -3397,6 +3410,62 @@ static void salvagePerfPrint(FILE *out)
             salvagePerfNames[i],b.peak,salvagePerfNames[i],b.count);
     }
 }
+// TheSuperHackers @feature Copilot 12/12/2026 Sample existing state without altering simulation or waiting for diagnostics clients.
+static void salvageTelemetryUpdate()
+{
+    if(!TheGameLogic || !operationSalvageOpeningEnabled() || !salvageTelemetryEnabled())return;
+    const UnsignedInt frame=TheGameLogic->getFrame();
+    unsigned id=0;char request[33]={};
+    for(unsigned n=0;n<4 && salvageTelemetryTakeUnitRequest(id,request);++n)
+    {
+        Object *o=TheGameLogic->findObjectByID(static_cast<ObjectID>(id));
+        char json[1300];
+        if(!o)
+            snprintf(json,sizeof(json),"{\"request\":\"%s\",\"id\":%u,\"found\":false}",request,id);
+        else
+        {
+            char type[256],name[256];
+            salvageTelemetryEscape(o->getTemplate()->getName().str(),type,sizeof(type));
+            salvageTelemetryEscape(o->getName().str(),name,sizeof(name));
+            const Coord3D *p=o->getPosition();
+            const Player *owner=o->getControllingPlayer();
+            AIUpdateInterface *ai=o->getAI();
+            const bool hasState=ai && ai->hasStateMachine();
+            const Object *victim=ai?ai->getCurrentVictim():nullptr;
+            const Coord3D *goal=hasState?ai->getGoalPosition():nullptr;
+            const BodyModuleInterface *body=o->getBodyModule();
+            snprintf(json,sizeof(json),
+                "{\"request\":\"%s\",\"id\":%u,\"found\":true,\"type\":\"%s\",\"name\":\"%s\","
+                "\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,\"owner\":%d,\"disabled\":%s,\"destroyed\":%s,"
+                "\"contained\":%s,\"health\":%.2f,\"max_health\":%.2f,\"ai_state\":%d,"
+                "\"attacking\":%s,\"victim\":%u,\"goal_x\":%.2f,\"goal_y\":%.2f}",
+                request,id,type,name,(double)p->x,(double)p->y,(double)p->z,owner?owner->getPlayerIndex():-1,
+                o->isDisabled()?"true":"false",o->isDestroyed()?"true":"false",o->isContained()?"true":"false",
+                body?(double)body->getHealth():-1.0,body?(double)body->getMaxHealth():-1.0,
+                hasState?(int)ai->getCurrentStateID():-1,hasState&&ai->isAttacking()?"true":"false",
+                victim?(unsigned)victim->getID():0,goal?(double)goal->x:0.0,goal?(double)goal->y:0.0);
+        }
+        salvageTelemetryEmit("unit",frame,json);
+    }
+    static DWORD lastTime=0;
+    static UnsignedInt lastFrame=0,lastDraw=0;
+    const DWORD now=GetTickCount(),elapsed=now-lastTime;
+    if(lastTime && elapsed<1000)return;
+    const UnsignedInt draws=getW3DDrawCountForDiagnostics();
+    const double simRate=lastTime&&frame>=lastFrame?1000.0*(frame-lastFrame)/elapsed:-1.0;
+    const double drawRate=lastTime&&draws>=lastDraw?1000.0*(draws-lastDraw)/elapsed:-1.0;
+    char json[1024];
+    snprintf(json,sizeof(json),
+        "{\"sim_fps\":%.2f,\"draw_fps\":%.2f,\"target_fps\":%u,\"local_slot\":%d,"
+        "\"router\":%s,\"mismatch\":%s,\"rx_Bps\":%.1f,\"tx_Bps\":%.1f,"
+        "\"logic_avg_ms\":%.3f,\"logic_peak_ms\":%.3f}",
+        simRate,drawRate,TheNetwork?TheNetwork->getFrameRate():0,TheNetwork?TheNetwork->getLocalPlayerID():-1,
+        TheNetwork&&TheNetwork->isPacketRouter()?"true":"false",TheNetwork&&TheNetwork->sawCRCMismatch()?"true":"false",
+        TheNetwork?TheNetwork->getIncomingBytesPerSecond():0.0,TheNetwork?TheNetwork->getOutgoingBytesPerSecond():0.0,
+        salvagePerf[2].count?salvagePerf[2].sum/salvagePerf[2].count:0.0,salvagePerf[2].peak);
+    salvageTelemetryEmit("summary",frame,json);
+    lastTime=now;lastFrame=frame;lastDraw=draws;
+}
 static void privateLanDiagnostics()
 {
     static NetworkInterface *network=nullptr;
@@ -3435,6 +3504,9 @@ static void privateLanDiagnostics()
             time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,frame,
             (unsigned long)elapsed,simRate,TheNetwork->getFrameRate(),renderFps,
             (int)TheNetwork->isPacketRouter(),local,ackMs,inB,outB,inP,outP,unknownP,(int)TheNetwork->sawCRCMismatch());
+        // TheSuperHackers @feature Copilot 12/12/2026 Report startup failures through the existing per-peer diagnostics log.
+        const SalvageTelemetryFailure telemetryFailure=salvageTelemetryFailure();
+        if(telemetryFailure!=SALVAGE_TELEMETRY_OK)fprintf(out," salvage_telemetry_error=%d",(int)telemetryFailure);
         if(TheLAN && TheLAN->GetMyGame()){
             const auto *game=TheLAN->GetMyGame();
             for(Int slot=0;slot<MAX_SLOTS;++slot){
@@ -3559,6 +3631,13 @@ static void privateCheckpointDiagnostic(const char *kind,const char *identifier,
                                         UnsignedInt frame,const char *detail)
 {
     if(!TheGlobalData)return;
+    if(operationSalvageOpeningEnabled() && salvageTelemetryEnabled()){
+        char k[128],d[768],json[1024];
+        salvageTelemetryEscape(kind,k,sizeof(k));salvageTelemetryEscape(detail,d,sizeof(d));
+        snprintf(json,sizeof(json),"{\"kind\":\"%s\",\"detail\":\"%s\",\"local_slot\":%d,\"human_count\":%d}",
+            k,d,cfg.localSlot,cfg.humanCount);
+        salvageTelemetryEmit("checkpoint",frame,json);
+    }
     char previous[512]={};
     privateLatestValidCheckpoint(previous,sizeof(previous));
     AsciiString path=TheGlobalData->getPath_UserData();
@@ -3594,6 +3673,22 @@ static void privateFallbackCheckpointBinding(const PrivateLanRecoveryConfig &cfg
     snprintf(match,33,"%08X%08X%08X%08X",h1,h2,h3,h4);
     snprintf(identity,65,"%08X%08X%08X%08X%08X%08X%08X%08X",
              h1,h2,h3,h4,h1^roster,h2^cfg.localIP,h3^cfg.remoteIP,h4^cfg.port);
+}
+
+// TheSuperHackers @feature Copilot 12/12/2026 Report the binding already selected for a snapshot.
+static void salvageTelemetryBinding(unsigned frame,unsigned roster,bool fallback,const PrivatePendingCheckpoint &job)
+{
+    if(operationSalvageOpeningEnabled() && salvageTelemetryEnabled()){
+        char rules[384],setup[384],match[192],identities[384],json[1500];
+        salvageTelemetryEscape(job.matchRules,rules,sizeof(rules));
+        salvageTelemetryEscape(job.matchSetup,setup,sizeof(setup));
+        salvageTelemetryEscape(job.matchId,match,sizeof(match));
+        salvageTelemetryEscape(job.matchIdentities,identities,sizeof(identities));
+        snprintf(json,sizeof(json),"{\"event\":\"snapshot_binding\",\"roster\":%u,\"fallback\":%s,"
+                 "\"rules\":\"%s\",\"setup\":\"%s\",\"match_id\":\"%s\",\"identity_roster\":\"%s\",\"seed\":%d}",
+                 roster,fallback?"true":"false",rules,setup,match,identities,job.matchSeed);
+        salvageTelemetryEmit("checkpoint",frame,json);
+    }
 }
 
 static void privateExportCheckpointAtBoundary()
@@ -3672,7 +3767,8 @@ static void privateExportCheckpointAtBoundary()
                      automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT",frame,crc,rng,counter,mask,(int)cfg.host);
             privateCheckpointDiagnostic(automatic?"CRASH_AUTOSAVE":"MANUAL_CHECKPOINT","none",cfg,frame,detail);
             privateFallbackCheckpointBinding(cfg,mask,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities);
-        }
+            salvageTelemetryBinding(frame,mask,true,job);
+        }else salvageTelemetryBinding(frame,mask,false,job);
         const std::string prefix=automatic?std::string("private-autosave-")+job.matchId:"private-match-checkpoint";
         const std::string file=privateTimestampedName(prefix.c_str(),frame,".sav");
         AsciiString name(file.c_str());
@@ -3721,7 +3817,8 @@ static void privateExportCheckpointAtBoundary()
             memcpy(job.metadata,meta,sizeof(meta));job.started=GetTickCount();
             if(!privateLanGetCheckpointBinding(meta[4],job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities)){
                 privateFallbackCheckpointBinding(cfg,meta[4],job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities);
-            }
+                salvageTelemetryBinding(frame,meta[4],true,job);
+            }else salvageTelemetryBinding(frame,meta[4],false,job);
             job.thread=CreateThread(nullptr,0,privateCheckpointWorker,&job,0,nullptr);
             ok=job.thread!=nullptr;
             if(!ok){
@@ -6223,7 +6320,15 @@ static void runPrivateLanRecovery()
             else fprintf(log,"PRIVATE_LAN_ARCHIVE_STATE_CHANGED failing safely\n");
         }
         catch(...) { pass=false; }
-        fprintf(log,"PRIVATE_LAN_RECOVERY_ELAPSED_MS=%lu players=%d\n",(unsigned long)(GetTickCount()-recoveryStarted),cfg.humanCount);
+        const DWORD recoveryElapsed=GetTickCount()-recoveryStarted;
+        // TheSuperHackers @feature Copilot 12/12/2026 Report the existing recovery outcome to local diagnostics.
+        if(operationSalvageOpeningEnabled() && salvageTelemetryEnabled()){
+            char json[192];
+            snprintf(json,sizeof(json),"{\"event\":\"complete\",\"result\":\"%s\",\"local_slot\":%d,\"duration_ms\":%lu}",
+                     privateKickLocal?"removed":pass?"pass":"failed",cfg.localSlot,(unsigned long)recoveryElapsed);
+            salvageTelemetryEmit("recovery",frame,json);
+        }
+        fprintf(log,"PRIVATE_LAN_RECOVERY_ELAPSED_MS=%lu players=%d\n",(unsigned long)recoveryElapsed,cfg.humanCount);
         fprintf(log,"%s\n",privateKickLocal?"PRIVATE_LAN_REMOVED_BY_HOST":pass?"PRIVATE_LAN_RECOVERY_PASS":"PRIVATE_LAN_RECOVERY_FAILED");
         if(regression) fprintf(log,"%s\n",pass?"LIVE_RECOVERY_PASS":"LIVE_RECOVERY_FAILED");
         fclose(log);
@@ -6368,11 +6473,13 @@ static void privatePeriodicCheckpoint()
             memcpy(job.metadata,metadata,sizeof(metadata));
             job.started=start;job.captureMs=GetTickCount()-start;
             if(cfg.host && !TheNetwork->sawCRCMismatch() && privateLanGetCheckpointBinding(roster,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities)){
+                salvageTelemetryBinding(frame,roster,false,job);
                 const std::string prefix=std::string("private-autosave-")+job.matchId;
                 const std::string autosave=privateTimestampedName(prefix.c_str(),frame,".sav");
                 job.autoPath=TheGameState->getFilePathInSaveDirectory(AsciiString(autosave.c_str())).str();
             }else if(cfg.host && !TheNetwork->sawCRCMismatch()){
                 privateFallbackCheckpointBinding(cfg,roster,job.matchRules,job.matchSetup,job.matchSeed,job.matchId,job.matchIdentities);
+                salvageTelemetryBinding(frame,roster,true,job);
                 const std::string prefix=std::string("private-autosave-")+job.matchId;
                 const std::string autosave=privateTimestampedName(prefix.c_str(),frame,".sav");
                 job.autoPath=TheGameState->getFilePathInSaveDirectory(AsciiString(autosave.c_str())).str();
@@ -7723,6 +7830,7 @@ void GameEngine::update()
             runPrivateLanGuiSmoke();
             privateCompleteManualExport();
             privateFixtureFinishPoll();
+            salvageTelemetryUpdate();
             privateLanDiagnostics();
             if(privateIntegratedRejoinProbe())return; extern bool privateLanAutoRejoinHold(); if(privateReconnectBootstrap.held || privateLanAutoRejoinHold())return; if(privateReconnectBootstrap.pending)checkpointTrace("REJOIN_BOOTSTRAP before network update");
 
