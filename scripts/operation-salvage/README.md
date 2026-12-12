@@ -18,6 +18,11 @@ for rank display, weapon and armor sets, weapon bonuses and health scaling;
 its own experience and veterancy resume when the heroes leave. One-way
 veterancy upgrades, such as auto-heal and toxin-tractor upgrades, are not
 borrowed.
+Expert Pilot keeps standard Field Repair healing and adds 25% weapon range,
+damage and firing rate to an allied vehicle occupied by a hero with the
+ability. Vehicles can also collect matching vehicle-specific Salvage crate
+abilities: Humvees gain the TOW missile upgrade, while Paladins retain their
+native point-defense laser.
 The right-hand cooldown bar stacks from the bottom; hero cooldown
 indicators select the relevant hero, while purchased abilities remain usable
 from their shortcuts.

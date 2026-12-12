@@ -39,6 +39,7 @@
 #include "Common/Player.h"
 #include "Common/ThingTemplate.h"
 #include "Common/Xfer.h"
+#include "Common/Upgrade.h"
 #include "GameClient/GameText.h"
 #include "GameClient/InGameUI.h"
 #include "GameLogic/ExperienceTracker.h"
@@ -58,6 +59,37 @@ SalvageCrateCollide::~SalvageCrateCollide()
 
 }
 
+// TheSuperHackers @feature Copilot 13/12/2026 Grant native vehicle abilities only to matching Salvage crate vehicles.
+bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle)
+{
+	if(!vehicle || !vehicle->isKindOf(KINDOF_VEHICLE) ||
+		vehicle->isKindOf(KINDOF_STRUCTURE) || vehicle->isDestroyed() || vehicle->isEffectivelyDead() ||
+		!operationSalvageParticipant(vehicle->getControllingPlayer()))
+		return false;
+
+	const AsciiString &name=vehicle->getTemplate()->getName();
+	if(name.compareNoCase("AmericaVehicleHumvee")==0 ||
+		name.compareNoCase("Lazr_AmericaVehicleHumvee")==0 ||
+		name.compareNoCase("SupW_AmericaVehicleHumvee")==0)
+	{
+		const UpgradeTemplate *tow=TheUpgradeCenter->findUpgrade("Upgrade_AmericaTOWMissile");
+		if(tow && !vehicle->hasUpgrade(tow))
+		{
+			vehicle->giveUpgrade(tow);
+			return true;
+		}
+	}
+	if(name.compareNoCase("AmericaTankPaladin")==0 ||
+		name.compareNoCase("Lazr_AmericaTankPaladin")==0 ||
+		name.compareNoCase("SupW_AmericaTankPaladin")==0)
+	{
+		const NameKeyType laserUpdate=NAMEKEY("PointDefenseLaserUpdate");
+		if(vehicle->findUpdateModule(laserUpdate))
+			return true;
+	}
+	return false;
+}
+
 //-------------------------------------------------------------------------------------------------
 Bool SalvageCrateCollide::isValidToExecute( const Object *other ) const
 {
@@ -74,7 +106,19 @@ Bool SalvageCrateCollide::isValidToExecute( const Object *other ) const
 //-------------------------------------------------------------------------------------------------
 Bool SalvageCrateCollide::executeCrateBehavior( Object *other )
 {
-	if(operationSalvageParticipant(other->getControllingPlayer())) { doMoney(other); return TRUE; } else if( eligibleForArmorSet(other) )// No percent chance on this one, if you can get it, you get it.
+	if(operationSalvageParticipant(other->getControllingPlayer()))
+	{
+		if(operationSalvageApplyVehicleUpgradeCrate(other))
+		{
+			AudioEventRTS soundToPlay = TheAudio->getMiscAudio()->m_crateSalvage;
+			soundToPlay.setObjectID(other->getID());
+			TheAudio->addAudioEvent(&soundToPlay);
+		}
+		else
+			doMoney(other);
+		return TRUE;
+	}
+	else if( eligibleForArmorSet(other) )// No percent chance on this one, if you can get it, you get it.
 	{
 		doArmorSet(other);
 

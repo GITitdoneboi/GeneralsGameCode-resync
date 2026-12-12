@@ -37,6 +37,7 @@
 
 // FORWARD REFERENCES /////////////////////////////////////////////////////////////////////////////
 class Thing;
+class Object;
 
 //-------------------------------------------------------------------------------------------------
 class SalvageCrateCollideModuleData : public CrateCollideModuleData
@@ -70,6 +71,9 @@ public:
 			{ "MaxMoney",			INI::parseInt,						nullptr, offsetof( SalvageCrateCollideModuleData, m_maximumMoney ) },
 			{ nullptr, nullptr, nullptr, 0 }
 		};
+
+		// TheSuperHackers @feature Copilot 13/12/2026 Apply vehicle-specific Operation Salvage crate abilities.
+		bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle);
     p.add(dataFieldParse);
 
 	}

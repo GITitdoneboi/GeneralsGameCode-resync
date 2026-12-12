@@ -1951,6 +1951,20 @@ static constexpr WeaponBonusConditionFlags SALVAGE_HERO_CREW_BONUS = 1u << 27;
 static_assert(WEAPONBONUSCONDITION_COUNT <= 27, "Salvage crew flag conflicts with stock flags");
 extern bool operationSalvageSkillUnlocked(const Object *,Int);
 extern bool operationSalvageSnipeUnlocked(const Object *);
+static bool operationSalvageExpertPilotBonus(const Object *source)
+{
+    if(!source || !source->isKindOf(KINDOF_VEHICLE) || source->isKindOf(KINDOF_STRUCTURE) ||
+       !source->getContain() || !source->getContain()->getContainCount() ||
+       !operationSalvageOpeningEnabled() || !operationSalvageParticipant(source->getControllingPlayer()))
+        return false;
+    const ContainedItemsList *items=source->getContain()->getContainedItemsList();
+    if(!items)return false;
+    for(const Object *hero:*items)
+        if(hero && hero->isKindOf(KINDOF_HERO) && hero->getContainedBy()==source &&
+           source->getRelationship(hero)==ALLIES && operationSalvageSkillUnlocked(hero,0))
+            return true;
+    return false;
+}
 WeaponBonusConditionFlags operationSalvageHeroCrewBonusFlags(const Object *source)
 {
     if(!source || !source->isKindOf(KINDOF_VEHICLE) || source->isKindOf(KINDOF_STRUCTURE) ||
@@ -2032,6 +2046,13 @@ void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraB
     if(flags & SALVAGE_HERO_CREW_BONUS)
     {
         bonus.setField(WeaponBonus::RATE_OF_FIRE,bonus.getField(WeaponBonus::RATE_OF_FIRE)*1.5f);
+    }
+    // TheSuperHackers @feature Copilot 13/12/2026 Expert Pilot adds 25% range, damage and firing rate to piloted vehicles.
+    if(operationSalvageExpertPilotBonus(source))
+    {
+        bonus.setField(WeaponBonus::RANGE,bonus.getField(WeaponBonus::RANGE)*1.25f);
+        bonus.setField(WeaponBonus::DAMAGE,bonus.getField(WeaponBonus::DAMAGE)*1.25f);
+        bonus.setField(WeaponBonus::RATE_OF_FIRE,bonus.getField(WeaponBonus::RATE_OF_FIRE)*1.25f);
     }
 }
 

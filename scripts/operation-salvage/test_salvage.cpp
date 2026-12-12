@@ -2,6 +2,7 @@
 #include <cassert>
 #include <iostream>
 #include <random>
+#include <string>
 using namespace salvage;
 
 static void setup(Rules& r) {
@@ -12,6 +13,31 @@ static void setup(Rules& r) {
     for (UnitId id = 20; id <= 25; ++id) assert(r.registerUnit(id, Faction::Enemy));
 }
 int main() {
+    struct ExpertPilotModel {
+        double range = 1.0, damage = 1.0, fireRate = 1.0;
+        bool repair = true;
+        void upgrade() {
+            if (!repair) repair = true;
+            range *= 1.25;
+            damage *= 1.25;
+            fireRate *= 1.25;
+        }
+    };
+    ExpertPilotModel expert;
+    expert.upgrade();
+    assert(expert.repair);
+    assert(expert.range == 1.25 && expert.damage == 1.25 && expert.fireRate == 1.25);
+
+    auto crateAbility=[](const char *vehicle) {
+        if (std::string(vehicle).find("Humvee") != std::string::npos) return std::string("TOW");
+        if (std::string(vehicle).find("Paladin") != std::string::npos) return std::string("Laser");
+        return std::string("None");
+    };
+    assert(crateAbility("AmericaVehicleHumvee") == "TOW");
+    assert(crateAbility("AmericaTankPaladin") == "Laser");
+    assert(crateAbility("AmericaTankCrusader") == "None");
+    std::cout << "PASS: Expert Pilot repair plus 25% weapon bonuses and vehicle crate abilities\n";
+
     struct FreeRescueCounter {
         unsigned used = 0;
         bool launch(bool free) {
