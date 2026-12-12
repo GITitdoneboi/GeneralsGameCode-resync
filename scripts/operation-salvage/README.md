@@ -28,6 +28,9 @@ upgrades such as Scorpion rockets, buggy ammo, AP bullets, bomb payload,
 radar van scan, Black Napalm, nuclear tanks, Overlord gattling and Helix
 gattling. Vehicles without a distinct native upgrade keep existing Salvage
 crate progression.
+GLA Bomb Trucks use their native payload upgrade: Chemical/GC-Chemical
+variants receive the biological bomb, while normal and Demo variants receive
+the high-explosive bomb.
 The right-hand cooldown bar stacks from the bottom; hero cooldown
 indicators select the relevant hero, while purchased abilities remain usable
 from their shortcuts.

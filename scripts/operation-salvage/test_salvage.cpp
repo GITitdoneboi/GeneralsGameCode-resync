@@ -38,7 +38,13 @@ int main() {
             name.find("GLAVehicleCombatBike") != std::string::npos) return std::string("BuggyAmmo");
         if (name.find("GLAVehicleQuadCannon") != std::string::npos ||
             name.find("GLAVehicleTechnical") != std::string::npos) return std::string("APBullets");
-        if (name.find("GLAVehicleBombTruck") != std::string::npos) return std::string("BombPayload");
+        if (name.find("GLAVehicleBombTruck") != std::string::npos)
+        {
+            if (name.find("Chem_") != std::string::npos ||
+                name.find("GC_Chem_") != std::string::npos)
+                return std::string("BioBomb");
+            return std::string("HighExplosiveBomb");
+        }
         if (name.find("GLAVehicleScudLauncher") != std::string::npos) return std::string("AnthraxOrGamma");
         if (name.find("GLAVehicleRadarVan") != std::string::npos) return std::string("RadarVanScan");
         if (name.find("ChinaTankDragon") != std::string::npos) return std::string("BlackNapalm");
@@ -55,7 +61,10 @@ int main() {
     assert(crateAbility("Chem_GLATankScorpion") == "ScorpionRocket");
     assert(crateAbility("GLAVehicleRocketBuggy") == "BuggyAmmo");
     assert(crateAbility("GLAVehicleQuadCannon") == "APBullets");
-    assert(crateAbility("GLAVehicleBombTruck") == "BombPayload");
+    assert(crateAbility("GLAVehicleBombTruck") == "HighExplosiveBomb");
+    assert(crateAbility("Chem_GLAVehicleBombTruck") == "BioBomb");
+    assert(crateAbility("GC_Chem_GLAVehicleBombTruck") == "BioBomb");
+    assert(crateAbility("Demo_GLAVehicleBombTruck") == "HighExplosiveBomb");
     assert(crateAbility("GLAVehicleScudLauncher") == "AnthraxOrGamma");
     assert(crateAbility("GLAVehicleRadarVan") == "RadarVanScan");
     assert(crateAbility("ChinaTankDragon") == "BlackNapalm");
