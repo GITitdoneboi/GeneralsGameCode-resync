@@ -244,7 +244,8 @@ void ControlBar::populatePurchaseScience( Player* player )
     }
     if(salvageRole>=0)
     {
-        const char *labels[]={"Repair","Fire Rate","Remote Demo","Veh Charge","Aircraft",
+        // TheSuperHackers @tweak Copilot 13/12/2026 Show the published Expert Pilot name instead of the obsolete Repair label.
+        const char *labels[]={"Expert Pilot","Fire Rate","Remote Demo","Veh Charge","Aircraft",
             "Driver Snipe","Garrison Snipe","Vehicle Snipe","Bldg Capture","Stealth Heal","Aircraft Hack","Vehicle Hack","Sniper Frenzy","Overdrive","Conversion","Anti-Tank","Auto-Attack","Extraction"};
         Int nextSlot[3]={};
         // Fill each rank group from left to right. Rank 2 always precedes
@@ -272,7 +273,7 @@ void ControlBar::populatePurchaseScience( Player* player )
                 // Each skill references a specific installed cameo, rather than
                 // whichever matching command is encountered first or a rank stripe.
                 static const char *const skillIcons[]={
-                    "SSRepair","SSGattling","SSRemoteDemo","SSRemoteDemo","SNHelixUp01",
+                    "SAPilot","SSGattling","SSRemoteDemo","SSRemoteDemo","SNHelixUp01",
                     "SSSniperAttack","SNBunker","SUbattlebus","SSBLCapture","SSDetox","SSPlaneLaserMissiles","SSVehicleHack","SNFrenzy01","SNFirestorm","SSToxinShells","SNECMAttack","SSSniperAttack","SSChinookDrop"
                 };
                 const Image *icon=TheMappedImageCollection ? TheMappedImageCollection->findImageByName(skillIcons[skill]) : nullptr;
