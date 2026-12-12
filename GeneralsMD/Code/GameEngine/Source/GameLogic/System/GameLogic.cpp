@@ -29,6 +29,7 @@
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
 #include "Common/SalvageTelemetry.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/SalvageTrafficRecorder.h"
 
 #include "Common/AudioAffect.h"
 #include "Common/AudioHandleSpecialValues.h"
@@ -766,6 +767,24 @@ struct SalvageRoadAgent {
 };
 static std::vector<std::vector<Coord3D>> salvageRoadRoutes;
 static std::vector<SalvageRoadAgent> salvageRoadAgents;
+bool salvageTelemetryPatrol(unsigned objectId, int &route, int &next, int &direction,
+                            unsigned &lastProgress, unsigned &trafficWait, bool &truncated,
+                            bool *ordered)
+{
+    unsigned scanned=0;
+    for(const auto &agent:salvageRoadAgents)
+    {
+        if(scanned++==8192){truncated=true;break;}
+        if((unsigned)agent.id==objectId)
+        {
+            route=agent.route;next=agent.next;direction=agent.direction;
+            lastProgress=agent.lastProgress;trafficWait=agent.trafficWait;
+            if(ordered)*ordered=agent.ordered;
+            return true;
+        }
+    }
+    return false;
+}
 static bool salvageRoadAgentAssigned(ObjectID id)
 {
 	for (const auto &agent : salvageRoadAgents)
@@ -3841,6 +3860,19 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     }
     // Assess a swept corridor, including moving objects outside the patrol roster.
     const char *reject="clear";
+    unsigned decisionReason=0,decisionBlocker=0;
+    struct TrafficDecisionCapture {
+        bool enabled;
+        unsigned id,frame;
+        ObjectID &leader;
+        unsigned &blocker,&reason;
+        Real requested,&limited;
+        ~TrafficDecisionCapture(){
+            if(enabled)salvageTrafficRecordDecision(id,frame,(unsigned)leader,blocker,
+                reason?reason:(limited<requested?(leader!=INVALID_ID?4u:5u):0u),requested,limited);
+        }
+    } decisionCapture={salvageTrafficRecorderEnabled(),(unsigned)unit->getID(),frame,
+                       leader,decisionBlocker,decisionReason,originalSpeed,speed};
     // Sample the queued route, allowing short consecutive segments and gentle bends.
     auto routePoint=[&](Real distance,Real offset,Coord3D &out)->bool
     {
@@ -3876,9 +3908,10 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
             const Real d=ahead*i/steps;
             const Real blend=(std::min)(1.0f,(Real)i/steps*(ahead<1?1.0f:2.0f));
             Coord3D point;
-            if(!routePoint(d,actual+(offset-actual)*blend,point)){reject="route_length_or_bend";return false;}
-            if(TheTerrainLogic->isUnderwater(point.x,point.y)||!ai->isValidLocomotorPosition(&point) ||
-               !TheAI->pathfinder()->isGroundPathPassable(false,prev,unit->getLayer(),point,1)){reject="terrain";return false;}
+            if(!routePoint(d,actual+(offset-actual)*blend,point)){reject="route_length_or_bend";decisionReason=3;decisionBlocker=0;return false;}
+            if(TheTerrainLogic->isUnderwater(point.x,point.y)){reject="terrain";decisionReason=6;decisionBlocker=0;return false;}
+            if(!ai->isValidLocomotorPosition(&point)){reject="terrain";decisionReason=7;decisionBlocker=0;return false;}
+            if(!TheAI->pathfinder()->isGroundPathPassable(false,prev,unit->getLayer(),point,1)){reject="terrain";decisionReason=8;decisionBlocker=0;return false;}
             const Real time=d/(std::max)(0.5f,maxSpeed);
             for(Object *o=iter->first();o;o=iter->next())
             {
@@ -3892,13 +3925,14 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
                     const Real x=o->getPosition()->x+(v?v->x*t:0)-point.x;
                     const Real y=o->getPosition()->y+(v?v->y*t:0)-point.y;
                     if(x*x+y*y<margin*margin){
-                        reject=o->getID()==ignore?"target_clearance":o->isKindOf(KINDOF_INFANTRY)?"infantry":o->isKindOf(KINDOF_VEHICLE)?"vehicle":"structure";return false;
+                        reject=o->getID()==ignore?"target_clearance":o->isKindOf(KINDOF_INFANTRY)?"infantry":o->isKindOf(KINDOF_VEHICLE)?"vehicle":"structure";
+                        decisionReason=2;decisionBlocker=(unsigned)o->getID();return false;
                     }
                 }
             }
             prev=point;
         }
-        reject="clear";return true;
+        reject="clear";decisionReason=0;decisionBlocker=0;return true;
     };
     auto passLog=[&](const char *event){
         if(!sample && strcmp(event,"start") && strcmp(event,"completed"))return;
@@ -4010,6 +4044,12 @@ void operationSalvagePatrolSteering(Object *unit, Coord3D &goal, Real remaining,
     traffic->trafficOffset+=(std::max)(-step,(std::min)(step,desired-traffic->trafficOffset));
     auto logTraffic=[&](const char *result)
     {
+        if(decisionCapture.enabled){
+            if(!strcmp(result,"water"))decisionReason=6;
+            else if(!strcmp(result,"invalid_position"))decisionReason=7;
+            else if(!strcmp(result,"blocked_path"))decisionReason=8;
+            if(decisionReason>=6)decisionBlocker=0;
+        }
         if(!sample || (nearID==INVALID_ID && fabs(traffic->trafficOffset)<0.01f))return;
         AsciiString file=TheGlobalData->getPath_UserData();file.concat("salvage-traffic-predictive.tsv");
         if(FILE *log=fopen(file.str(),"a"))
@@ -11752,6 +11792,8 @@ void GameLogic::update()
 
 
 
+    // Sample after this logic frame so decisions and observed state share its frame number.
+    salvageTrafficSample();
 	// increment world time
 	if (!m_startNewGame)
 	{

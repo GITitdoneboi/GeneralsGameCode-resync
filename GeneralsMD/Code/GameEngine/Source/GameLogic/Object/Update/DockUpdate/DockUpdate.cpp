@@ -28,6 +28,7 @@
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/SalvageTrafficRecorder.h"
 #include "Common/Debug.h"
 #include "Common/Xfer.h"
 #include "GameClient/Drawable.h"
@@ -246,19 +247,28 @@ void DockUpdate::getEnterPosition( Object* docker, Coord3D *position )
 	// If I don't have a bone, you are fine where you are, unless you fly, in which case I should recenter you
 	Coord3D zero;
 	zero.zero();
+	// TheSuperHackers @feature Copilot 12/12/2026 Record entrance positions already requested by gameplay.
+	auto recordEntrance = [&](unsigned source) {
+		if (salvageTrafficRecorderEnabled())
+			salvageTrafficRecordEntrance((unsigned)getObject()->getID(), TheGameLogic->getFrame(),
+				(unsigned)docker->getID(), source, position->x, position->y, position->z);
+	};
 	if( m_enterPosition == zero )
 	{
 		if( docker->isUsingAirborneLocomotor() )
 		{
 			*position = *getObject()->getPosition();
+			recordEntrance(3);
 			return;
 		}
 		*position = *docker->getPosition();
+		recordEntrance(2);
 		return;
 	}
 
 	// take local space position and convert to world space
 	getObject()->convertBonePosToWorldPos( &m_enterPosition, nullptr, position, nullptr );
+	recordEntrance(1);
 
 }
 

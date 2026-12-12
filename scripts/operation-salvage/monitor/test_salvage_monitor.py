@@ -165,7 +165,7 @@ class MonitorTests(unittest.TestCase):
         responses = [json.loads(line) for line in output.getvalue().splitlines()]
         self.assertEqual([r["id"] for r in responses], [1, 2, 3, 4, 5])
         self.assertEqual(responses[0]["result"]["protocolVersion"], "2024-11-05")
-        self.assertEqual(len(responses[1]["result"]["tools"]), 4)
+        self.assertEqual(len(responses[1]["result"]["tools"]), 5)
         self.assertEqual(json.loads(responses[2]["result"]["content"][0]["text"])["unit"]["id"], "42")
         self.assertEqual(responses[3]["error"]["code"], -32601)
         self.assertEqual(responses[4]["error"]["code"], -32600)
@@ -190,21 +190,32 @@ class MonitorTests(unittest.TestCase):
         peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         peer.bind(("127.0.0.1", 0))
         peer.settimeout(3)
-        def packet(category, data):
+        def packet(category, data, frame=42):
             return json.dumps({"version": 1, "timestamp": "now", "session": "match",
                                "peer": 123, "port": peer.getsockname()[1],
-                               "category": category, "frame": 42, "dropped": 0,
+                               "category": category, "frame": frame, "dropped": 0,
                                "data": data}).encode()
         try:
             peer.sendto(b"not-json", address)
             peer.sendto(b"x" * 8192, address)
-            peer.sendto(packet("summary", {"sim_fps": 30}), address)
+            peer.sendto(packet("summary", {"sim_fps": 30, "traffic_sample_frame": 36,
+                                            "traffic_ground_units_dropped": 2,
+                                            "traffic_tracking_drops": 4,
+                                            "traffic_blocker_drops": 5,
+                                            "traffic_blocker_event_drops": 6,
+                                            "traffic_decision_event_overwrites": 7}), address)
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline and not any(
                     item["session"] == "match" for item in self.monitor.list_sessions()):
                 time.sleep(0.01)
             summary = sm.invoke(self.monitor, "summary", {"session": "match", "peer": 123})
             self.assertEqual(summary["network"]["sim_fps"], 30)
+            self.assertEqual(summary["network"]["traffic_sample_frame"], 36)
+            self.assertEqual(summary["network"]["traffic_ground_units_dropped"], 2)
+            self.assertEqual(summary["network"]["traffic_tracking_drops"], 4)
+            self.assertEqual(summary["network"]["traffic_blocker_drops"], 5)
+            self.assertEqual(summary["network"]["traffic_blocker_event_drops"], 6)
+            self.assertEqual(summary["network"]["traffic_decision_event_overwrites"], 7)
             self.assertFalse(summary["stale"])
             def respond():
                 request, source = peer.recvfrom(1024)
@@ -216,11 +227,15 @@ class MonitorTests(unittest.TestCase):
             result = sm.invoke(self.monitor, "unit", {"session": "match", "peer": 123, "id": 42})
             responder.join()
             self.assertTrue(result["unit"]["found"])
-            peer.sendto(packet("crc", {"peers": {"0": "ABCDEF00"}}), address)
+            peer.sendto(packet("crc", {"peers": {"0": "ABCDEF00"}}, frame=45), address)
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline and self.monitor.events.empty():
                 time.sleep(0.01)
             self.assertEqual(self.monitor.events.get_nowait()["category"], "crc")
+            latest = sm.invoke(self.monitor, "summary", {"session": "match", "peer": 123})
+            self.assertEqual(latest["frame"], 45)
+            self.assertEqual(latest["summary_frame"], 42)
+            self.assertEqual(latest["summary_sampled_at"], "now")
         finally:
             peer.close()
 
@@ -272,6 +287,90 @@ class MonitorTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "timed out"):
                     sm.invoke(self.monitor, "unit", {"session": "live", "peer": 123, "id": 42})
             self.assertEqual(self.monitor.pending, {})
+
+    def test_area_snapshot_reorders_packets_and_retains_frame_and_history(self):
+        with mock.patch.object(sm, "PORT", 0):
+            self.monitor.start()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+            peer.bind(("127.0.0.1", 0))
+            peer.settimeout(3)
+            address = self.monitor.socket.getsockname()
+            def send(category, data, frame=123):
+                packet = {"version": 1, "timestamp": "sent", "session": "live",
+                          "peer": 123, "port": peer.getsockname()[1],
+                          "category": category, "frame": frame, "dropped": 7, "data": data}
+                peer.sendto(json.dumps(packet).encode(), address)
+            send("summary", {})
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not any(
+                    p["session"] == "live" for p in self.monitor.list_sessions()):
+                time.sleep(0.01)
+            def respond():
+                command, _ = peer.recvfrom(1024)
+                action, x, y, radius, token = command.decode().split()
+                self.assertEqual((action, x, y, radius), ("area", "1170", "1170", "200"))
+                send("area", {"request": token, "kind": "object", "index": 1, "id": 1090})
+                send("area", {"request": token, "kind": "meta", "count": 2, "matched": 2,
+                              "scanned": 50, "scan_truncated": False, "x": 1170, "y": 1170,
+                              "radius": 200, "captured_at": "2026-12-12T00:00:00Z"})
+                send("area", {"request": token, "kind": "object", "index": 0, "id": 1137})
+            responder = threading.Thread(target=respond)
+            responder.start()
+            result = sm.invoke(self.monitor, "area_snapshot", {"session": "live", "peer": 123,
+                                                               "x": 1170, "y": 1170, "radius": 200})
+            responder.join()
+            self.assertTrue(result["complete"])
+            self.assertEqual(result["frame"], 123)
+            self.assertEqual([o["id"] for o in result["objects"]], [1137, 1090])
+            self.assertEqual(result["missing_indices"], [])
+            self.assertEqual(result["game_dropped_before"], 7)
+            records = self.history.read("live", 123, 0, 10)
+            self.assertEqual(records[0]["timestamp"], "2026-12-12T00:00:00Z")
+            self.assertEqual(records[0]["category"], "area_snapshot")
+            self.assertEqual(records[0]["data"], result)
+            self.assertEqual(self.monitor.pending, {})
+
+    def test_area_snapshot_reports_loss_truncation_and_bad_frame(self):
+        with mock.patch.object(sm, "PORT", 0):
+            self.monitor.start()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+            peer.bind(("127.0.0.1", 0))
+            peer.settimeout(3)
+            address = self.monitor.socket.getsockname()
+            def send(category, data, frame=123):
+                peer.sendto(json.dumps({"version": 1, "timestamp": "sent", "session": "live",
+                                        "peer": 123, "port": peer.getsockname()[1],
+                                        "category": category, "frame": frame, "dropped": 1,
+                                        "data": data}).encode(), address)
+            send("summary", {})
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not any(
+                    p["session"] == "live" for p in self.monitor.list_sessions()):
+                time.sleep(0.01)
+            def respond(wrong_frame):
+                command, _ = peer.recvfrom(1024)
+                token = command.decode().split()[-1]
+                send("area", {"request": token, "kind": "meta", "count": 2, "matched": 70,
+                              "scanned": 8192, "scan_truncated": True, "x": 0, "y": 0,
+                              "radius": 100, "captured_at": "capture"})
+                send("area", {"request": token, "kind": "object", "index": 0, "id": 5},
+                     frame=124 if wrong_frame else 123)
+            for wrong_frame in (False, True):
+                responder = threading.Thread(target=respond, args=(wrong_frame,))
+                responder.start()
+                with mock.patch.object(sm, "UNIT_TIMEOUT", 0.1):
+                    result = sm.invoke(self.monitor, "area_snapshot",
+                                       {"session": "live", "peer": 123, "x": 0, "y": 0, "radius": 100})
+                responder.join()
+                self.assertFalse(result["complete"])
+                self.assertFalse(result["transport_complete"])
+                self.assertFalse(result["scope_complete"])
+                self.assertEqual(result["missing_indices"], [1])
+                self.assertIn("frame" if wrong_frame else "timed out", result["error"])
+            self.assertEqual(self.monitor.pending, {})
+            with self.assertRaisesRegex(ValueError, "radius"):
+                sm.invoke(self.monitor, "area_snapshot",
+                          {"session": "live", "peer": 123, "x": 0, "y": 0, "radius": 2001})
 
     @unittest.skipUnless(os.name == "nt", "Windows UDP owner table")
     def test_native_socket_owner_check(self):

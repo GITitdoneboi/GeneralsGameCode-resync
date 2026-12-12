@@ -42,6 +42,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Module/SpecialAbilityUpdate.h"
 #include "GameLogic/Module/BodyModule.h"
+#include "GameLogic/Module/PhysicsUpdate.h"
 #include "GameLogic/Module/StickyBombUpdate.h"
 #include "GameLogic/PartitionManager.h"
 #include <cmath>
@@ -59,6 +60,7 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "GameClient/WindowLayout.h"
 #include "Common/GameEngine.h"
 #include "Common/SalvageTelemetry.h"
+#include "Common/SalvageTrafficRecorder.h"
 #include "Common/INI.h"
 #include "Common/INIException.h"
 #include "Common/MessageStream.h"
@@ -3410,11 +3412,261 @@ static void salvagePerfPrint(FILE *out)
             salvagePerfNames[i],b.peak,salvagePerfNames[i],b.count);
     }
 }
+// TheSuperHackers @feature Copilot 12/12/2026 Capture bounded, read-only traffic evidence at one simulation frame.
+static void salvageTelemetryArea(int x, int y, unsigned radius, const char *request, UnsignedInt frame)
+{
+    const unsigned maxObjects=64, maxScan=8192;
+    struct AreaObject { Object *object; Real distance; };
+    AreaObject nearest[maxObjects];
+    unsigned count=0, matched=0, scanned=0;
+    Object *o=TheGameLogic->getFirstObject();
+    const Real radiusSquared=(Real)radius*(Real)radius;
+    for(;o && scanned<maxScan;o=o->getNextObject())
+    {
+        ++scanned;
+        if(o->isDestroyed() || o->isEffectivelyDead())continue;
+        const Coord3D *p=o->getPosition();
+        const Real dx=p->x-(Real)x,dy=p->y-(Real)y,distance=dx*dx+dy*dy;
+        if(distance>radiusSquared)continue;
+        ++matched;
+        unsigned index=0;
+        while(index<count && nearest[index].distance<=distance)++index;
+        if(index>=maxObjects)continue;
+        if(count<maxObjects)++count;
+        for(unsigned j=count-1;j>index;--j)nearest[j]=nearest[j-1];
+        nearest[index].object=o;nearest[index].distance=distance;
+    }
+    SYSTEMTIME now;
+    GetSystemTime(&now);
+    char json[1400];
+    snprintf(json,sizeof(json),
+        "{\"request\":\"%s\",\"kind\":\"meta\",\"count\":%u,\"matched\":%u,"
+        "\"scanned\":%u,\"scan_truncated\":%s,\"x\":%d,\"y\":%d,\"radius\":%u,"
+        "\"captured_at\":\"%04u-%02u-%02uT%02u:%02u:%02u.%03uZ\"}",
+        request,count,matched,scanned,o?"true":"false",x,y,radius,
+        now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond,now.wMilliseconds);
+    salvageTelemetryEmit("area",frame,json);
+    for(unsigned i=0;i<count;++i)
+    {
+        Object *unit=nearest[i].object;
+        char type[192],name[192];
+        salvageTelemetryEscape(unit->getTemplate()->getName().str(),type,sizeof(type));
+        salvageTelemetryEscape(unit->getName().str(),name,sizeof(name));
+        const Coord3D *p=unit->getPosition();
+        const Player *owner=unit->getControllingPlayer();
+        AIUpdateInterface *ai=unit->getAI();
+        const bool hasState=ai && ai->hasStateMachine();
+        const Coord3D *goal=hasState?ai->getGoalPosition():nullptr;
+        const Object *victim=ai?ai->getCurrentVictim():nullptr;
+        const PhysicsBehavior *physics=unit->getPhysics();
+        const Coord3D *velocity=physics?physics->getVelocity():nullptr;
+        const GeometryInfo &geometry=unit->getGeometryInfo();
+        int route=-1,next=-1,direction=0;
+        unsigned lastProgress=0,trafficWait=0;
+        bool patrolTruncated=false;
+        const bool patrol=ai && salvageTelemetryPatrol((unsigned)unit->getID(),route,next,direction,lastProgress,trafficWait,patrolTruncated);
+        snprintf(json,sizeof(json),
+            "{\"request\":\"%s\",\"kind\":\"object\",\"index\":%u,\"id\":%u,"
+            "\"type\":\"%s\",\"name\":\"%s\",\"x\":%.2f,\"y\":%.2f,\"z\":%.2f,"
+            "\"heading\":%.3f,\"radius\":%.2f,\"geometry\":%d,\"major\":%.2f,\"minor\":%.2f,"
+            "\"height\":%.2f,\"owner\":%d,\"structure\":%s,\"vehicle\":%s,\"infantry\":%s,"
+            "\"airborne\":%s,\"disabled\":%s,\"contained\":%s,\"ai_state\":%d,\"idle\":%s,"
+            "\"attacking\":%s,\"victim\":%u,\"goal_known\":%s,\"goal_x\":%.2f,\"goal_y\":%.2f,"
+            "\"path_index\":%d,\"velocity_known\":%s,\"vx\":%.2f,\"vy\":%.2f,"
+            "\"patrol\":%s,\"patrol_scan_truncated\":%s,\"route\":%d,\"route_next\":%d,\"route_direction\":%d,"
+            "\"last_progress\":%u,\"traffic_wait\":%u}",
+            request,i,(unsigned)unit->getID(),type,name,(double)p->x,(double)p->y,(double)p->z,
+            (double)unit->getOrientation(),(double)geometry.getBoundingCircleRadius(),(int)geometry.getGeomType(),
+            (double)geometry.getMajorRadius(),(double)geometry.getMinorRadius(),
+            (double)geometry.getMaxHeightAbovePosition(),owner?owner->getPlayerIndex():-1,
+            unit->isKindOf(KINDOF_STRUCTURE)?"true":"false",unit->isKindOf(KINDOF_VEHICLE)?"true":"false",
+            unit->isKindOf(KINDOF_INFANTRY)?"true":"false",unit->isAirborneTarget()?"true":"false",
+            unit->isDisabled()?"true":"false",unit->isContained()?"true":"false",
+            hasState?(int)ai->getCurrentStateID():-1,hasState&&ai->isIdle()?"true":"false",
+            hasState&&ai->isAttacking()?"true":"false",victim?(unsigned)victim->getID():0,
+            goal?"true":"false",goal?(double)goal->x:0.0,goal?(double)goal->y:0.0,
+            hasState?ai->friend_getCurrentGoalPathIndex():-1,
+            velocity?"true":"false",velocity?(double)velocity->x:0.0,velocity?(double)velocity->y:0.0,
+            patrol?"true":"false",patrolTruncated?"true":"false",route,next,direction,lastProgress,trafficWait);
+        salvageTelemetryEmit("area",frame,json);
+    }
+}
+// TheSuperHackers @feature Copilot 12/12/2026 Sample an opt-in traffic prototype without issuing simulation commands.
+struct SalvageTrafficCoverage {
+    bool available;
+    unsigned frame, groundSeen, groundDropped, environmentDropped, scanTruncated, pathEventDrops, commandEventDrops, commandEventOverwrites;
+    unsigned trackingDrops, blockerDrops, decisionDrops, entranceDrops, entranceOverwrites, blockerEventDrops, decisionEventOverwrites, pathEventOverwrites;
+};
+static SalvageTrafficCoverage salvageTrafficCoverage={};
+
+void salvageTrafficSample()
+{
+    if(!operationSalvageOpeningEnabled() || !salvageTrafficRecorderEnabled())return;
+    const unsigned frame=TheGameLogic->getFrame();
+    static unsigned previous=0,lastIncident=0,trackingDrops=0;
+    struct Track { unsigned id,lastMove,lastSeen; Real x,y; };
+    static Track tracks[2048]={};
+    static SalvageTrafficSample sample={};
+    if(frame<previous){
+        memset(tracks,0,sizeof(tracks));salvageTrafficResetDecisions();lastIncident=0;trackingDrops=0;
+        salvageTrafficCoverage=SalvageTrafficCoverage{};
+    }
+    if(frame==previous || frame%6)return;
+    previous=frame;
+    memset(&sample,0,sizeof(sample));sample.frame=frame;
+    FILETIME utc;GetSystemTimeAsFileTime(&utc);sample.utcLow=utc.dwLowDateTime;sample.utcHigh=utc.dwHighDateTime;
+    LARGE_INTEGER start,frequency;QueryPerformanceCounter(&start);QueryPerformanceFrequency(&frequency);
+    Object *o=TheGameLogic->getFirstObject();
+    int replaceIndex=SALVAGE_TRAFFIC_MAX_OBJECTS-1;
+    for(;o && sample.scanned<8192;o=o->getNextObject())
+    {
+        ++sample.scanned;
+        const bool mobile=o->isKindOf(KINDOF_INFANTRY) || o->isKindOf(KINDOF_VEHICLE);
+        if(o->isDestroyed() || o->isEffectivelyDead() ||
+           (o->getLayer()!=LAYER_GROUND && (!mobile || o->isAirborneTarget())))continue;
+        const GeometryInfo &geometry=o->getGeometryInfo();
+        if(geometry.getBoundingCircleRadius()<=0 && !mobile)continue;
+        const bool groundUnit=mobile && !o->isAirborneTarget();
+        const int recordIndex=salvageTrafficReserveObject(sample,groundUnit,replaceIndex);
+        if(recordIndex<0)continue;
+        SalvageTrafficObject &record=sample.objects[recordIndex];
+        memset(&record,0,sizeof(record));
+        const Coord3D *p=o->getPosition();
+        const Player *owner=o->getControllingPlayer();
+        AIUpdateInterface *ai=o->getAI();
+        const bool hasState=ai && ai->hasStateMachine();
+        const Coord3D *goal=hasState?ai->getGoalPosition():nullptr;
+        const PhysicsBehavior *physics=o->getPhysics();
+        const Coord3D *velocity=physics?physics->getVelocity():nullptr;
+        bool patrolTruncated=false,patrolOrdered=false;
+        const bool patrol=ai && salvageTelemetryPatrol((unsigned)o->getID(),record.route,record.routeNext,
+            record.routeDirection,record.lastProgress,record.trafficWait,patrolTruncated,&patrolOrdered);
+        const bool following=hasState && ai->getCurrentStateID()==AI_FOLLOW_PATH &&
+            !ai->isAttacking() && !o->isDisabled() && !o->isContained();
+        const bool stalledEligible=patrol && hasState && !ai->isAttacking() &&
+            !o->isDisabled() && !o->isContained() &&
+            (following || (patrolOrdered && (ai->isWaitingForPath() || ai->isIdle())));
+        record.id=(unsigned)o->getID();record.owner=owner?owner->getPlayerIndex():-1;
+        const StateID currentState=hasState?ai->getCurrentStateID():INVALID_STATE_ID;
+        const StateID temporaryState=hasState?ai->getTemporaryStateID():INVALID_STATE_ID;
+        record.aiState=currentState==INVALID_STATE_ID?-1:(int)currentState;
+        record.temporaryState=temporaryState==INVALID_STATE_ID?-1:(int)temporaryState;
+        const Object *goalObject=hasState?ai->getGoalObject():nullptr;
+        record.goalObject=goalObject?(unsigned)goalObject->getID():0;
+        record.pathIndex=hasState?ai->friend_getCurrentGoalPathIndex():-1;
+        record.flags=(o->isKindOf(KINDOF_INFANTRY)?1u:0u)|(o->isKindOf(KINDOF_VEHICLE)?2u:0u)|
+            (o->isKindOf(KINDOF_STRUCTURE)?4u:0u)|(o->isContained()?8u:0u)|(o->isDisabled()?16u:0u)|
+            (hasState?32u:0u)|(goal?64u:0u)|(velocity?128u:0u)|(patrol?256u:0u)|
+            (following?512u:0u)|(patrolTruncated?1024u:0u)|(groundUnit?SALVAGE_TRAFFIC_GROUND_UNIT:0u)|
+            (patrolOrdered?33554432u:0u)|(stalledEligible?67108864u:0u);
+        bool recentDecision=false;
+        if(salvageTrafficReadDecision(record.id,frame,record,&recentDecision))record.flags|=2048u;
+        if(recentDecision)record.flags|=536870912u;
+        if(salvageTrafficReadEntrance(record.id,frame,record))record.flags|=524288u;
+        if(salvageTrafficReadPathEvent(record.id,frame,record))record.flags|=2097152u;
+        if(ai && salvageTrafficReadCommandEvent(record.id,frame,record))record.flags|=134217728u;
+        record.x=p->x;record.y=p->y;record.z=p->z;record.heading=o->getOrientation();
+        if(velocity){record.vx=velocity->x;record.vy=velocity->y;}
+        if(physics)record.lastCollidee=(unsigned)physics->getLastCollidee();
+        bool recentBlockers=false;
+        if(salvageTrafficReadBlockers(record.id,frame,record,&recentBlockers))record.flags|=262144u;
+        if(recentBlockers)record.flags|=268435456u;
+        if(goal){record.goalX=goal->x;record.goalY=goal->y;}
+        record.geometry=(int)geometry.getGeomType();record.majorRadius=geometry.getMajorRadius();
+        record.minorRadius=geometry.getMinorRadius();record.height=geometry.getMaxHeightAbovePosition();
+        record.boundingRadius=geometry.getBoundingCircleRadius();
+        record.layer=(int)o->getLayer();
+        record.blockedFrames=-1;record.lastCommandSource=-1;
+        record.pathCellX=record.pathCellY=record.goalCellX=record.goalCellY=-1;
+        if(velocity)record.vz=velocity->z;
+        if(ai){
+            record.blockedFrames=ai->getNumFramesBlocked();
+            record.blockedSpeedLimit=ai->getBlockedSpeedLimit();record.bumpSpeedLimit=ai->getBumpSpeedLimit();
+            if(ai->isTrafficBlocked())record.flags|=131072u;
+            record.lastCommandSource=(int)ai->getLastCommandSource();
+            record.desiredSpeed=ai->getDesiredSpeed();
+            const ICoord2D *current=ai->getCurPathfindCell(),*target=ai->getPathfindGoalCell();
+            record.pathCellX=current->x;record.pathCellY=current->y;
+            record.goalCellX=target->x;record.goalCellY=target->y;
+            record.flags|=16777216u;
+            record.locomotorSurfaces=(unsigned)ai->getLocomotorSet().getValidSurfaces();
+            Pathfinder::DiagnosticGroundCell cell;
+            Pathfinder *pathfinder=TheAI?TheAI->pathfinder():nullptr;
+            if(pathfinder && o->getLayer()==LAYER_GROUND &&
+               pathfinder->inspectGroundCell(current->x,current->y,cell)){
+                record.flags|=4194304u;record.currentCellType=cell.type;
+                record.currentCellFlags=cell.flags;record.currentCellSurfaces=cell.surfaces;
+                record.currentCellObstacle=cell.obstacle;record.currentCellOccupant=cell.occupant;
+                record.currentCellGoal=cell.goal;
+            }
+            if(pathfinder && pathfinder->inspectGroundCell(target->x,target->y,cell)){
+                record.flags|=8388608u;record.goalGroundCellType=cell.type;
+                record.goalGroundCellFlags=cell.flags;record.goalGroundCellSurfaces=cell.surfaces;
+                record.goalGroundCellObstacle=cell.obstacle;record.goalGroundCellOccupant=cell.occupant;
+                record.goalGroundCellGoal=cell.goal;
+            }
+            if(ai->isWaitingForPath())record.flags|=8192u;
+            if(ai->isBlockedAndStuck())record.flags|=16384u;
+            if(ai->getPath())record.flags|=32768u;
+            if(ai->getCurLocomotor()){
+                record.flags|=4096u;
+                record.maxLocomotorSpeed=ai->getCurLocomotorSpeed();
+            }
+            if(hasState){
+                const Coord3D *pathPoint=ai->friend_getGoalPathPosition(record.pathIndex);
+                if(pathPoint){record.flags|=65536u;record.pathX=pathPoint->x;record.pathY=pathPoint->y;record.pathZ=pathPoint->z;}
+            }
+        }
+        strncpy(record.type,o->getTemplate()->getName().str(),sizeof(record.type)-1);
+        if(!groundUnit || !stalledEligible)continue;
+        Track *track=salvageTrafficFindSlot(tracks,record.id,frame,&Track::lastSeen);
+        if(!track){++sample.trackingDrops;continue;}
+        const Real dx=record.x-track->x,dy=record.y-track->y;
+        if(track->id!=record.id || dx*dx+dy*dy>16.0f || frame-track->lastSeen>12){
+            track->id=record.id;track->x=record.x;track->y=record.y;track->lastMove=frame;
+        }
+        track->lastSeen=frame;
+        if(!sample.incidentObject && frame-track->lastMove>=6*LOGICFRAMES_PER_SECOND &&
+           (!lastIncident || frame-lastIncident>=60*LOGICFRAMES_PER_SECOND)){
+            sample.incidentObject=record.id;
+        }
+    }
+    sample.scanTruncated=o?1u:0u;
+    sample.blockerDrops=salvageTrafficBlockerDrops();
+    sample.decisionDrops=salvageTrafficDecisionDrops();
+    sample.entranceDrops=salvageTrafficEntranceDrops();
+    sample.entranceOverwrites=salvageTrafficEntranceOverwrites();
+    sample.pathEventDrops=salvageTrafficPathEventDrops();
+    sample.commandEventDrops=salvageTrafficCommandEventDrops();
+    sample.commandEventOverwrites=salvageTrafficCommandEventOverwrites();
+    sample.blockerEventDrops=salvageTrafficBlockerEventDrops();
+    sample.decisionEventOverwrites=salvageTrafficDecisionEventOverwrites();
+    sample.pathEventOverwrites=salvageTrafficPathEventOverwrites();
+    salvageTrafficNoteSample();
+    trackingDrops+=sample.trackingDrops;
+    salvageTrafficCoverage={true,frame,sample.groundUnitsSeen,sample.groundUnitsDropped,
+        sample.environmentDropped,sample.scanTruncated,sample.pathEventDrops,sample.commandEventDrops,sample.commandEventOverwrites,
+        trackingDrops,sample.blockerDrops,sample.decisionDrops,sample.entranceDrops,sample.entranceOverwrites,
+        sample.blockerEventDrops,sample.decisionEventOverwrites,sample.pathEventOverwrites};
+    LARGE_INTEGER end;QueryPerformanceCounter(&end);
+    if(frequency.QuadPart>0 && end.QuadPart>=start.QuadPart)
+        sample.captureMicros=(unsigned)((end.QuadPart-start.QuadPart)*1000000.0/(double)frequency.QuadPart);
+    LARGE_INTEGER enqueueStart;QueryPerformanceCounter(&enqueueStart);
+    const bool submitted=salvageTrafficRecorderSubmit(sample,TheGlobalData->getPath_UserData().str());
+    LARGE_INTEGER afterEnqueue;QueryPerformanceCounter(&afterEnqueue);
+    if(frequency.QuadPart>0 && afterEnqueue.QuadPart>=enqueueStart.QuadPart)
+        salvageTrafficRecorderNoteEnqueue((unsigned)((afterEnqueue.QuadPart-enqueueStart.QuadPart)*1000000.0/(double)frequency.QuadPart));
+    if(submitted && sample.incidentObject)
+        lastIncident=frame;
+}
 // TheSuperHackers @feature Copilot 12/12/2026 Sample existing state without altering simulation or waiting for diagnostics clients.
 static void salvageTelemetryUpdate()
 {
     if(!TheGameLogic || !operationSalvageOpeningEnabled() || !salvageTelemetryEnabled())return;
     const UnsignedInt frame=TheGameLogic->getFrame();
+    int x=0,y=0;unsigned radius=0;char areaRequest[33]={};
+    if(salvageTelemetryTakeAreaRequest(x,y,radius,areaRequest))
+        salvageTelemetryArea(x,y,radius,areaRequest,frame);
     unsigned id=0;char request[33]={};
     for(unsigned n=0;n<4 && salvageTelemetryTakeUnitRequest(id,request);++n)
     {
@@ -3454,15 +3706,34 @@ static void salvageTelemetryUpdate()
     const UnsignedInt draws=getW3DDrawCountForDiagnostics();
     const double simRate=lastTime&&frame>=lastFrame?1000.0*(frame-lastFrame)/elapsed:-1.0;
     const double drawRate=lastTime&&draws>=lastDraw?1000.0*(draws-lastDraw)/elapsed:-1.0;
-    char json[1024];
+    char json[1536];
     snprintf(json,sizeof(json),
         "{\"sim_fps\":%.2f,\"draw_fps\":%.2f,\"target_fps\":%u,\"local_slot\":%d,"
         "\"router\":%s,\"mismatch\":%s,\"rx_Bps\":%.1f,\"tx_Bps\":%.1f,"
-        "\"logic_avg_ms\":%.3f,\"logic_peak_ms\":%.3f}",
+        "\"logic_avg_ms\":%.3f,\"logic_peak_ms\":%.3f,\"traffic_recorder_enabled\":%s,"
+        "\"traffic_recorder_failure\":%u,\"traffic_recorder_file_error\":%u,\"traffic_recorder_dropped\":%u,"
+        "\"traffic_incident_state\":%u,\"traffic_incident_frame\":%u,\"traffic_incident_object\":%u,"
+        "\"traffic_enqueue_peak_us\":%u,\"traffic_sample_available\":%s,\"traffic_sample_frame\":%u,"
+        "\"traffic_ground_units_seen\":%u,\"traffic_ground_units_dropped\":%u,"
+        "\"traffic_environment_dropped\":%u,\"traffic_scan_truncated\":%s,"
+        "\"traffic_path_event_drops\":%u,\"traffic_command_event_drops\":%u,\"traffic_command_event_overwrites\":%u,"
+        "\"traffic_tracking_drops\":%u,\"traffic_blocker_drops\":%u,\"traffic_decision_drops\":%u,"
+        "\"traffic_entrance_drops\":%u,\"traffic_entrance_overwrites\":%u,\"traffic_blocker_event_drops\":%u,"
+        "\"traffic_decision_event_overwrites\":%u,\"traffic_path_event_overwrites\":%u}",
         simRate,drawRate,TheNetwork?TheNetwork->getFrameRate():0,TheNetwork?TheNetwork->getLocalPlayerID():-1,
         TheNetwork&&TheNetwork->isPacketRouter()?"true":"false",TheNetwork&&TheNetwork->sawCRCMismatch()?"true":"false",
         TheNetwork?TheNetwork->getIncomingBytesPerSecond():0.0,TheNetwork?TheNetwork->getOutgoingBytesPerSecond():0.0,
-        salvagePerf[2].count?salvagePerf[2].sum/salvagePerf[2].count:0.0,salvagePerf[2].peak);
+        salvagePerf[2].count?salvagePerf[2].sum/salvagePerf[2].count:0.0,salvagePerf[2].peak,
+        salvageTrafficRecorderEnabled()?"true":"false",salvageTrafficRecorderFailure(),
+        salvageTrafficRecorderFileError(),salvageTrafficRecorderDrops(),salvageTrafficRecorderIncidentState(),
+        salvageTrafficRecorderIncidentFrame(),salvageTrafficRecorderIncidentObject(),salvageTrafficRecorderEnqueuePeak(),
+        salvageTrafficCoverage.available?"true":"false",salvageTrafficCoverage.frame,
+        salvageTrafficCoverage.groundSeen,salvageTrafficCoverage.groundDropped,
+        salvageTrafficCoverage.environmentDropped,salvageTrafficCoverage.scanTruncated?"true":"false",
+        salvageTrafficCoverage.pathEventDrops,salvageTrafficCoverage.commandEventDrops,salvageTrafficCoverage.commandEventOverwrites,
+        salvageTrafficCoverage.trackingDrops,salvageTrafficCoverage.blockerDrops,salvageTrafficCoverage.decisionDrops,
+        salvageTrafficCoverage.entranceDrops,salvageTrafficCoverage.entranceOverwrites,salvageTrafficCoverage.blockerEventDrops,
+        salvageTrafficCoverage.decisionEventOverwrites,salvageTrafficCoverage.pathEventOverwrites);
     salvageTelemetryEmit("summary",frame,json);
     lastTime=now;lastFrame=frame;lastDraw=draws;
 }

@@ -67,7 +67,7 @@ MAX_READ = 256 * 1024
 MAX_LINE = 16 * 1024
 PORT = 46193
 UNIT_TIMEOUT = 2.0
-NATIVE_CATEGORIES = {"summary", "unit", "crc", "checkpoint", "recovery",
+NATIVE_CATEGORIES = {"summary", "unit", "area", "crc", "checkpoint", "recovery",
                      "construction", "movement", "patrol"}
 TELEMETRY_FAILURES = {
     "1": "invalid_session", "2": "event_creation", "3": "thread_creation",
@@ -464,12 +464,19 @@ class Monitor:
                                 frame=frame, port=port, transport_dropped=message["dropped"])
                     if category == "summary" and "network" in self.categories:
                         item["network"] = data
+                        item["summary_frame"] = frame
+                        item["summary_sampled_at"] = message["timestamp"]
                     if category == "unit":
                         pending = self.pending.get(data.get("request"))
-                        if pending and pending["key"] == key and pending["id"] == data.get("id"):
+                        if pending and pending.get("kind") == "unit" and pending["key"] == key and pending["id"] == data.get("id"):
                             pending["data"] = data
                             pending["event"].set()
-                if category not in ("summary", "unit") and category in self.categories:
+                    if category == "area":
+                        pending = self.pending.get(data.get("request"))
+                        if (pending and pending.get("kind") == "area" and
+                                pending["key"] == key and pending["port"] == port):
+                            self.receive_area(pending, frame, data)
+                if category not in ("summary", "unit", "area") and category in self.categories:
                     self.emit({"timestamp": message["timestamp"], "session": session, "peer": peer,
                                "category": category, "data": {"frame": frame, **data}})
             except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
@@ -484,7 +491,7 @@ class Monitor:
     def inspect_unit(self, session, peer, unit_id):
         key = (session, peer)
         token = secrets.token_hex(16)
-        pending = {"event": threading.Event(), "key": key, "id": unit_id, "data": None}
+        pending = {"event": threading.Event(), "kind": "unit", "key": key, "id": unit_id, "data": None}
         with self.lock:
             item = self.native.get(key)
             if not item or time.monotonic() - item["seen"] > 5:
@@ -499,6 +506,87 @@ class Monitor:
             if not pending["event"].wait(UNIT_TIMEOUT):
                 raise ValueError("unit request timed out; game may be paused or telemetry packets dropped")
             return {"unit": pending["data"], "scope": "live_object", "sampled_at": utc_now()}
+        finally:
+            with self.lock:
+                self.pending.pop(token, None)
+
+    def receive_area(self, pending, frame, data):
+        if data.get("kind") == "meta":
+            count, matched, scanned = data.get("count"), data.get("matched"), data.get("scanned")
+            valid = (type(count) is int and 0 <= count <= 64
+                     and type(matched) is int and count <= matched <= 8192
+                     and type(scanned) is int and matched <= scanned <= 8192
+                     and type(data.get("scan_truncated")) is bool
+                     and isinstance(data.get("captured_at"), str)
+                     and (data.get("x"), data.get("y"), data.get("radius")) == pending["area"])
+            if not valid or (pending["meta"] is not None and pending["meta"] != (frame, data)):
+                pending["error"] = "invalid or conflicting snapshot metadata"
+            else:
+                pending["meta"] = (frame, data)
+        elif data.get("kind") == "object":
+            index = data.get("index")
+            if type(index) is not int or not 0 <= index < 64 or type(data.get("id")) is not int:
+                pending["error"] = "invalid snapshot object"
+            elif index in pending["objects"] and pending["objects"][index] != (frame, data):
+                pending["error"] = "conflicting snapshot object"
+            else:
+                pending["objects"][index] = (frame, data)
+        else:
+            pending["error"] = "invalid snapshot packet"
+        if pending["meta"] is not None:
+            expected_frame, meta = pending["meta"]
+            if any(index >= meta["count"] or obj_frame != expected_frame
+                   for index, (obj_frame, _) in pending["objects"].items()):
+                pending["error"] = "snapshot packets disagree on frame or count"
+            if all(index in pending["objects"] for index in range(meta["count"])):
+                pending["event"].set()
+        if pending["error"]:
+            pending["event"].set()
+
+    def inspect_area(self, session, peer, x, y, radius):
+        key = (session, peer)
+        token = secrets.token_hex(16)
+        pending = {"event": threading.Event(), "kind": "area", "key": key,
+                   "area": (x, y, radius), "meta": None, "objects": {}, "error": None}
+        with self.lock:
+            item = self.native.get(key)
+            if not item or time.monotonic() - item["seen"] > 5:
+                raise ValueError("live peer is unavailable or stale")
+            areas = [p for p in self.pending.values() if p.get("kind") == "area"]
+            if len(areas) >= 4 or any(p["key"] == key for p in areas):
+                raise ValueError("too many pending area snapshots")
+            pending["port"] = item["port"]
+            dropped_before = item.get("transport_dropped", 0)
+            self.pending[token] = pending
+        try:
+            self.socket.sendto(("area %d %d %d %s" % (x, y, radius, token)).encode("ascii"),
+                               ("127.0.0.1", pending["port"]))
+            pending["event"].wait(UNIT_TIMEOUT)
+            with self.lock:
+                meta = pending["meta"]
+                objects = dict(pending["objects"])
+                error = pending["error"]
+                dropped_after = self.native.get(key, {}).get("transport_dropped", dropped_before)
+            metadata = meta[1] if meta else None
+            missing = ([i for i in range(metadata["count"]) if i not in objects]
+                       if metadata else None)
+            transport_complete = bool(metadata is not None and not missing and not error)
+            scope_complete = bool(metadata is not None and not metadata["scan_truncated"]
+                                  and metadata["matched"] == metadata["count"])
+            result = {
+                "request": token, "frame": meta[0] if meta else None,
+                "metadata": metadata, "objects": [objects[i][1] for i in sorted(objects)],
+                "transport_complete": transport_complete, "scope_complete": scope_complete,
+                "complete": transport_complete and scope_complete,
+                "missing_indices": missing,
+                "error": error or (None if transport_complete else "snapshot timed out or packets were lost"),
+                "game_dropped_before": dropped_before, "game_dropped_after": dropped_after,
+                "monitor_event_queue_dropped": self.dropped,
+            }
+            self.history.add({"timestamp": metadata["captured_at"] if metadata else utc_now(),
+                              "session": session, "peer": peer,
+                              "category": "area_snapshot", "data": result})
+            return result
         finally:
             with self.lock:
                 self.pending.pop(token, None)
@@ -543,6 +631,11 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"session": {"type": "string"},
                      "peer": {"type": "integer"}, "id": {"type": "integer"}},
                      "required": ["session", "peer", "id"]}},
+    {"name": "area_snapshot", "description": "Capture a bounded single-frame snapshot of nearby objects; incomplete results explicitly report truncation or missing packets.",
+     "inputSchema": {"type": "object", "properties": {"session": {"type": "string"},
+                     "peer": {"type": "integer"}, "x": {"type": "integer"},
+                     "y": {"type": "integer"}, "radius": {"type": "integer"}},
+                     "required": ["session", "peer", "x", "y", "radius"]}},
     {"name": "history", "description": "Read bounded, locally recorded diagnostic events.",
      "inputSchema": {"type": "object", "properties": {"session": {"type": "string"},
                      "peer": {"type": "integer"}, "after": {"type": "integer"},
@@ -578,6 +671,15 @@ def invoke(monitor, name, args):
             return monitor.inspect_unit(session, peer, args["id"])
         unit = data["units"].get(str(args["id"]))
         return {"unit": unit, "scope": data["unit_scope"], "sampled_at": data["sampled_at"]}
+    if name == "area_snapshot":
+        if data.get("transport") != "live_udp" or "units" not in monitor.categories:
+            raise ValueError("area snapshots require enabled live unit diagnostics")
+        x, y, radius = args["x"], args["y"], args["radius"]
+        if (type(x) is not int or type(y) is not int or type(radius) is not int
+                or not -100000 <= x <= 100000 or not -100000 <= y <= 100000
+                or not 1 <= radius <= 2000):
+            raise ValueError("coordinates must be integers within +/-100000 and radius between 1 and 2000")
+        return monitor.inspect_area(session, peer, x, y, radius)
     raise ValueError("unknown tool")
 
 

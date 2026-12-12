@@ -28,6 +28,7 @@
 // Subsequently : John Ahlquist 2002 and a cast of thousands.
 
 #include "PreRTS.h"	// This must go first in EVERY cpp file in the GameEngine
+#include "Common/SalvageTrafficRecorder.h"
 
 #define DEFINE_LOCOMOTORSET_NAMES					// for TheLocomotorSetNames[]
 #define DEFINE_AUTOACQUIRE_NAMES
@@ -1450,6 +1451,9 @@ Bool AIUpdateInterface::processCollision(PhysicsBehavior *physics, Object *other
 		Bool blocked = blockedBy(other);
 		if (blocked)
 		{
+			// TheSuperHackers @feature Copilot 12/12/2026 Record existing AI blocker decisions without changing them.
+			if (salvageTrafficRecorderEnabled())
+				salvageTrafficRecordBlocker((unsigned)getObject()->getID(), TheGameLogic->getFrame(), (unsigned)other->getID());
 			if (getObject()->isKindOf(KINDOF_INFANTRY))
 			{
 				// Panic bounces around.
@@ -1712,27 +1716,39 @@ Bool AIUpdateInterface::computePath( PathfindServicesInterface *pathServices, Co
 	}
 
 	PathfindLayerEnum destinationLayer = TheTerrainLogic->getLayerForDestination(destination);
+	unsigned pathObservation=0;
 	if (TheAI->pathfinder()->validMovementPosition( getObject()->getCrusherLevel()>0, destinationLayer, m_locomotorSet, destination ) == FALSE)
 	{
+		pathObservation|=1u;
 		theNewPath = nullptr;
 	}
 	else
 	{
 		// compute a ground-based path
 		if (m_isBlockedAndStuck) {
+			pathObservation|=16u;
 			theNewPath = pathServices->patchPath( getObject(), m_locomotorSet,
 				getPath(), m_isBlockedAndStuck);
 		}	else {
 			theNewPath = pathServices->findPath( getObject(), m_locomotorSet, getObject()->getPosition(),
 				destination);
 		}
+		if (!theNewPath) pathObservation|=32u;
 	}
 	if (theNewPath==nullptr && m_path==nullptr) {
+		pathObservation|=2u;
 		Real pathCostFactor = 0.0f;
 		theNewPath = pathServices->findClosestPath( getObject(), m_locomotorSet, getObject()->getPosition(),
 			destination, m_isBlockedAndStuck, pathCostFactor, FALSE );
 		m_retryPath = true;
+		pathObservation|=theNewPath?4u:8u;
 	}
+	if (!theNewPath) pathObservation|=64u;
+	if (m_path) pathObservation|=128u;
+	// TheSuperHackers @feature Copilot 12/12/2026 Observe existing pathfinding results without retrying or changing them.
+	if (salvageTrafficRecorderEnabled())
+		salvageTrafficRecordPathEvent((unsigned)getObject()->getID(), TheGameLogic->getFrame(),
+			pathObservation, originalDestination.x, originalDestination.y, originalDestination.z);
 	TheAI->pathfinder()->setIgnoreObstacleID( INVALID_ID );
 	if (theNewPath) {
 		// destroy previous path
@@ -2652,7 +2668,10 @@ void AIUpdateInterface::aiDoCommand(const AICommandParms* parms)
 	}
 #endif
 
-
+	// TheSuperHackers @feature Copilot 12/12/2026 Observe accepted base AI command dispatch without changing it.
+	if (TheGameLogic && salvageTrafficRecorderEnabled())
+		salvageTrafficRecordCommandEvent((unsigned)getObject()->getID(), TheGameLogic->getFrame(),
+			(int)parms->m_cmd, (int)parms->m_cmdSource);
 	switch (parms->m_cmd)
 	{
 		case AICMD_MOVE_TO_POSITION:

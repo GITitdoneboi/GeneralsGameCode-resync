@@ -9,17 +9,21 @@
 namespace {
 const unsigned QUEUE_SIZE = 256;
 const unsigned REQUEST_SIZE = 32;
+const unsigned AREA_REQUEST_SIZE = 4;
 const unsigned MESSAGE_SIZE = 1536;
 const unsigned MONITOR_PORT = 46193;
 struct Message { char category[24]; unsigned frame; char data[MESSAGE_SIZE]; };
 struct UnitRequest { unsigned id; char token[33]; };
+struct AreaRequest { int x, y; unsigned radius; char token[33]; };
 struct Telemetry {
     CRITICAL_SECTION lock;
     HANDLE wake;
     Message messages[QUEUE_SIZE];
     UnitRequest requests[REQUEST_SIZE];
+    AreaRequest areaRequests[AREA_REQUEST_SIZE];
     unsigned read, write, count;
     unsigned requestRead, requestWrite, requestCount;
+    unsigned areaRead, areaWrite, areaCount;
     volatile LONG dropped;
     volatile LONG failed;
     char session[65];
@@ -44,7 +48,7 @@ static bool safeToken(const char *text, size_t max)
 static void receiveRequests(SOCKET socket)
 {
     for (unsigned i = 0; i < REQUEST_SIZE; ++i) {
-        char buffer[96] = {};
+        char buffer[128] = {};
         sockaddr_in from = {};
         int fromLen = sizeof(from);
         const int length = recvfrom(socket, buffer, sizeof(buffer) - 1, 0,
@@ -53,14 +57,30 @@ static void receiveRequests(SOCKET socket)
         if (from.sin_addr.s_addr != htonl(INADDR_LOOPBACK) ||
             from.sin_port != htons(MONITOR_PORT)) continue;
         unsigned id = 0;
+        int x = 0, y = 0;
+        unsigned radius = 0;
         char token[33] = {}, extra = 0;
-        if (sscanf(buffer, "unit %u %32s %c", &id, token, &extra) != 2 || !safeToken(token, 32))
+        const bool unit = sscanf(buffer, "unit %u %32s %c", &id, token, &extra) == 2;
+        const bool area = !unit && sscanf(buffer, "area %7d %7d %5u %32s %c",
+            &x, &y, &radius, token, &extra) == 4 &&
+            x >= -100000 && x <= 100000 && y >= -100000 && y <= 100000 &&
+            radius >= 1 && radius <= 2000;
+        if ((!unit && !area) || !safeToken(token, 32))
             continue;
         if (!TryEnterCriticalSection(&telemetry.lock)) {
             InterlockedIncrement(&telemetry.dropped);
             continue;
         }
-        if (telemetry.requestCount == REQUEST_SIZE) InterlockedIncrement(&telemetry.dropped);
+        if (area) {
+            if (telemetry.areaCount == AREA_REQUEST_SIZE) InterlockedIncrement(&telemetry.dropped);
+            else {
+                AreaRequest &r = telemetry.areaRequests[telemetry.areaWrite];
+                r.x = x; r.y = y; r.radius = radius;
+                memcpy(r.token, token, strlen(token) + 1);
+                telemetry.areaWrite = (telemetry.areaWrite + 1) % AREA_REQUEST_SIZE;
+                ++telemetry.areaCount;
+            }
+        } else if (telemetry.requestCount == REQUEST_SIZE) InterlockedIncrement(&telemetry.dropped);
         else {
             UnitRequest &r = telemetry.requests[telemetry.requestWrite];
             r.id = id;
@@ -213,6 +233,21 @@ bool salvageTelemetryTakeUnitRequest(unsigned &objectId, char requestId[33])
         memcpy(requestId, item.token, sizeof(item.token));
         telemetry.requestRead = (telemetry.requestRead + 1) % REQUEST_SIZE;
         --telemetry.requestCount;
+    }
+    LeaveCriticalSection(&telemetry.lock);
+    return available;
+}
+
+bool salvageTelemetryTakeAreaRequest(int &x, int &y, unsigned &radius, char requestId[33])
+{
+    if (!salvageTelemetryEnabled() || !TryEnterCriticalSection(&telemetry.lock)) return false;
+    const bool available = telemetry.areaCount != 0;
+    if (available) {
+        const AreaRequest &item = telemetry.areaRequests[telemetry.areaRead];
+        x = item.x; y = item.y; radius = item.radius;
+        memcpy(requestId, item.token, sizeof(item.token));
+        telemetry.areaRead = (telemetry.areaRead + 1) % AREA_REQUEST_SIZE;
+        --telemetry.areaCount;
     }
     LeaveCriticalSection(&telemetry.lock);
     return available;

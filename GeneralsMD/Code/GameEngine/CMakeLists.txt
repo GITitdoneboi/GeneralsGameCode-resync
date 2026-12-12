@@ -567,6 +567,7 @@ set(GAMEENGINE_SRC
 #    Source/Common/DiscreteCircle.cpp
     Source/Common/GameEngine.cpp
     Source/Common/SalvageTelemetry.cpp
+    Source/Common/SalvageTrafficRecorder.cpp
     Source/Common/GameLOD.cpp
     Source/Common/GameMain.cpp
     Source/Common/GlobalData.cpp

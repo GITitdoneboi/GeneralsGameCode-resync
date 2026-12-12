@@ -22,6 +22,7 @@ Copy-Item (Join-Path $PSScriptRoot 'lan-release\*') $stage
 Copy-Item (Join-Path $root 'scripts\drop-in\Find-ZeroHour.ps1') $stage
 # TheSuperHackers @feature Copilot 12/12/2026 Include the experimental read-only diagnostics monitor.
 Copy-Item (Join-Path $PSScriptRoot 'monitor\salvage_monitor.py') $stage
+Copy-Item (Join-Path $PSScriptRoot 'monitor\traffic_record.py') $stage
 Copy-Item (Join-Path $PSScriptRoot 'monitor\README.md') (Join-Path $stage 'Salvage-Diagnostics-README.md')
 Copy-Item $Binary (Join-Path $stage 'generalszh-salvage-lan.exe')
 Copy-Item (Join-Path $root 'LICENSE.md'),(Join-Path $root 'THIRD_PARTY_NOTICES.md') $stage

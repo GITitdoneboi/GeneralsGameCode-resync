@@ -15,7 +15,8 @@ class Fixture {
   string path=Path.Combine(Environment.GetEnvironmentVariable("GENERALS_RESYNC_PRIVATE_USERDATA"),"fixture-env.txt");
   File.WriteAllText(path,(Environment.GetEnvironmentVariable("GENERALS_SALVAGE_DIAGNOSTICS")??"<unset>")+"\n"+
    (Environment.GetEnvironmentVariable("GENERALS_SALVAGE_DIAGNOSTICS_SESSION")??"<unset>")+"\n"+
-   (Environment.GetEnvironmentVariable("GENERALS_SALVAGE_TEST")??"<unset>"));
+   (Environment.GetEnvironmentVariable("GENERALS_SALVAGE_TEST")??"<unset>")+"\n"+
+   (Environment.GetEnvironmentVariable("GENERALS_SALVAGE_TRAFFIC_RECORDER_PROTOTYPE")??"<unset>"));
  }
 }
 '@
@@ -32,17 +33,21 @@ class Fixture {
  }
  @{sourceRevision='0123456789012345678901234567890123456789';files=@{}} |
   ConvertTo-Json | Set-Content -LiteralPath (Join-Path $package 'manifest.json')
- foreach($enabled in $false,$true){
+ foreach($case in @(@{diagnostics=$false;recorder=$false},@{diagnostics=$true;recorder=$false},@{diagnostics=$false;recorder=$true})){
+  $enabled=$case.diagnostics
+  $recorder=$case.recorder
   $env:GENERALS_SALVAGE_DIAGNOSTICS='1'
   $env:GENERALS_SALVAGE_DIAGNOSTICS_SESSION='inherited'
   $env:GENERALS_SALVAGE_TEST='1'
-  & (Join-Path $package 'Play-Operation-Salvage.ps1') -GameDirectory $game -ProfileRoot $profile -NoShortcut -Windowed -Diagnostics:$enabled
+  $env:GENERALS_SALVAGE_TRAFFIC_RECORDER_PROTOTYPE='1'
+  & (Join-Path $package 'Play-Operation-Salvage.ps1') -GameDirectory $game -ProfileRoot $profile -NoShortcut -Windowed -Diagnostics:$enabled -TrafficRecorderExperimental:$recorder
   $values=@(Get-Content -LiteralPath (Join-Path $profile 'UserData\fixture-env.txt'))
-  $expected=if($enabled){'1'}else{'<unset>'}
-  if($values.Count -ne 3 -or $values[0] -ne $expected -or $values[1] -ne '<unset>' -or $values[2] -ne '<unset>'){
-   throw "Incorrect launch environment for Diagnostics=$enabled : $($values -join ',')"
+  $expected=if($enabled -or $recorder){'1'}else{'<unset>'}
+  $expectedRecorder=if($recorder){'1'}else{'<unset>'}
+  if($values.Count -ne 4 -or $values[0] -ne $expected -or $values[1] -ne '<unset>' -or $values[2] -ne '<unset>' -or $values[3] -ne $expectedRecorder){
+   throw "Incorrect launch environment for Diagnostics=$enabled Recorder=$recorder : $($values -join ',')"
   }
-  Write-Host "Diagnostics=$enabled environment verified"
+  Write-Host "Diagnostics=$enabled Recorder=$recorder environment verified"
  }
  $files=[ordered]@{}
  foreach($name in 'generalszh-salvage-lan.exe','Play-Operation-Salvage.ps1','Find-ZeroHour.ps1','SalvageTitle.tga','SalvageLogo.tga','SalvageMenuTheme.mp3','SLV_CROSSBOW.w3d'){
@@ -63,7 +68,7 @@ class Fixture {
   & $worker -Mode Play -GameDirectory $game -Windowed -Diagnostics:$enabled
   $values=@(Get-Content -LiteralPath $output)
   $expected=if($enabled){'1'}else{'<unset>'}
-  if($values.Count -ne 3 -or $values[0] -ne $expected -or $values[1] -ne '<unset>' -or $values[2] -ne '<unset>'){
+  if($values.Count -ne 4 -or $values[0] -ne $expected -or $values[1] -ne '<unset>' -or $values[2] -ne '<unset>' -or $values[3] -ne '<unset>'){
    throw "Incorrect full launcher environment for Diagnostics=$enabled : $($values -join ',')"
   }
   Write-Host "Full launcher Diagnostics=$enabled verified"

@@ -4,6 +4,10 @@
 bool salvageTelemetryEnabled();
 bool salvageTelemetryEmit(const char *category, unsigned frame, const char *jsonData);
 bool salvageTelemetryTakeUnitRequest(unsigned &objectId, char requestId[33]);
+bool salvageTelemetryTakeAreaRequest(int &x, int &y, unsigned &radius, char requestId[33]);
+bool salvageTelemetryPatrol(unsigned objectId, int &route, int &next, int &direction,
+                            unsigned &lastProgress, unsigned &trafficWait, bool &truncated,
+                            bool *ordered = nullptr);
 enum SalvageTelemetryFailure {
     SALVAGE_TELEMETRY_OK = 0,
     SALVAGE_TELEMETRY_BAD_SESSION,

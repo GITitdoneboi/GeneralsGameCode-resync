@@ -4912,6 +4912,21 @@ Locomotor* Pathfinder::chooseBestLocomotorForPosition(PathfindLayerEnum layer, L
 	}
 }
 
+Bool Pathfinder::inspectGroundCell(Int x, Int y, DiagnosticGroundCell &result) const
+{
+	if (!m_isMapReady || !m_map || x < 0 || y < 0 ||
+		x < m_extent.lo.x || y < m_extent.lo.y || x > m_extent.hi.x || y > m_extent.hi.y)
+		return false;
+	const PathfindCell &cell = m_map[x][y];
+	result.type = (Int)cell.getType();
+	result.flags = (UnsignedInt)cell.getFlags();
+	result.surfaces = (UnsignedInt)validLocomotorSurfacesForCellType(cell.getType());
+	result.obstacle = (UnsignedInt)cell.getObstacleID();
+	result.occupant = (UnsignedInt)cell.getPosUnit();
+	result.goal = (UnsignedInt)cell.getGoalUnit();
+	return true;
+}
+
 //
 // Return true if we can move onto this position
 //

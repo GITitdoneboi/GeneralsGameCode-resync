@@ -97,10 +97,12 @@ try{
  @{sourceRevision=('a'*40);files=$oldFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $published 'manifest.json')
  Set-Content -LiteralPath (Join-Path $package 'new-game.bin') -Value 'new game'
  Set-Content -LiteralPath (Join-Path $package 'Operation-Salvage-Setup.exe') -Value 'stale installer'
- Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lan-release\Play-Operation-Salvage.ps1') -Destination $package
+ $packageRevision='50d2a746225eeb67b0a632942292fcf8f8b6b6fb'
+ $packageScript=Join-Path $package 'Play-Operation-Salvage.ps1'
+ & $env:ComSpec /c "git show ${packageRevision}:scripts/operation-salvage/lan-release/Play-Operation-Salvage.ps1 > `"$packageScript`""
+ if($LASTEXITCODE -ne 0){throw 'Could not extract the historical package launch script'}
  $packageFiles=@{}
  foreach($name in 'Operation-Salvage-Setup.exe','new-game.bin','Play-Operation-Salvage.ps1'){$packageFiles[$name]=(Get-FileHash -LiteralPath (Join-Path $package $name)).Hash}
- $packageRevision='50d2a746225eeb67b0a632942292fcf8f8b6b6fb'
  @{sourceRevision=$packageRevision;files=$packageFiles}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $package 'manifest.json')
  $global:salvagePublishVerified=$false
  function git {

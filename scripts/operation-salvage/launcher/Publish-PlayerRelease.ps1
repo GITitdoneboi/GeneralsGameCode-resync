@@ -46,6 +46,7 @@ try{
   Copy-Item (Join-Path $repo 'scripts\drop-in\Find-ZeroHour.ps1') $stage -Force
   # TheSuperHackers @feature Copilot 12/12/2026 Include the experimental read-only diagnostics monitor.
   Copy-Item (Join-Path $repo 'scripts\operation-salvage\monitor\salvage_monitor.py') $stage -Force
+  Copy-Item (Join-Path $repo 'scripts\operation-salvage\monitor\traffic_record.py') $stage -Force
   Copy-Item (Join-Path $repo 'scripts\operation-salvage\monitor\README.md') (Join-Path $stage 'Salvage-Diagnostics-README.md') -Force
   Copy-Item (Join-Path $repo 'LICENSE.md'),(Join-Path $repo 'THIRD_PARTY_NOTICES.md') $stage -Force
   $files=[ordered]@{}

@@ -476,6 +476,10 @@ public:
 	Bool isQuickPathAvailable( const Coord3D *destination ) const;  ///< does a path (using quick pathfind) exist between us and the destination
 	Int getNumFramesBlocked() const {return m_blockedFrames;}
 	Bool isBlockedAndStuck() const {return m_isBlockedAndStuck;}
+	// TheSuperHackers @feature Copilot 12/12/2026 Expose existing limits to the opt-in traffic recorder.
+	Bool isTrafficBlocked() const {return m_isBlocked;}
+	Real getBlockedSpeedLimit() const {return m_curMaxBlockedSpeed;}
+	Real getBumpSpeedLimit() const {return m_bumpSpeedLimit;}
 	Bool canComputeQuickPath(); ///< Returns true if we can quickly comput a path.  Usually missiles & the like that just move straight to the destination.
 	Bool computeQuickPath(const Coord3D *destination); ///< Computes a quick path to the destination.
 
@@ -637,6 +641,7 @@ public:
 
 	Bool hasStateMachine() const { return m_stateMachine != nullptr; }
 	StateID getCurrentStateID() const { return getStateMachine()->getCurrentStateID(); }	///< return the id of the current state of the machine
+	StateID getTemporaryStateID() const { return getStateMachine()->getTemporaryState(); }
 /// @ todo -- srj sez: JBA NUKE THIS CODE, IT IS EVIL
 	void friend_addToWaypointGoalPath( const Coord3D *pathPoint ) { getStateMachine()->addToGoalPath(pathPoint); }
 

@@ -191,6 +191,12 @@ public:
 
 	void newMap();
 
+	// TheSuperHackers @feature Copilot 12/12/2026 Expose classified ground cells for read-only traffic diagnostics.
+	struct DiagnosticGroundCell {
+		Int type;
+		UnsignedInt flags, surfaces, obstacle, occupant, goal;
+	};
+	Bool inspectGroundCell(Int x, Int y, DiagnosticGroundCell &result) const;
 	PathfindCell *getCell( PathfindLayerEnum layer, Int x, Int y );							///< Return the cell at grid coords (x,y)
 	PathfindCell *getCell( PathfindLayerEnum layer, const Coord3D *pos );				///< Given a position, return associated grid cell
 	PathfindCell *getClippedCell( PathfindLayerEnum layer, const Coord3D *pos );				///< Given a position, return associated grid cell
