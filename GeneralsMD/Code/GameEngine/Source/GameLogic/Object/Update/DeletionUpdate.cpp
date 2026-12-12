@@ -31,6 +31,7 @@
 #include "PreRTS.h"
 #include "Common/RandomValue.h"
 #include "Common/Xfer.h"
+#include "Common/Player.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/DeletionUpdate.h"
@@ -41,8 +42,20 @@ DeletionUpdate::DeletionUpdate( Thing *thing, const ModuleData* moduleData ) : U
 {
 	m_dieFrame = 0;
 	const DeletionUpdateModuleData* d = getDeletionUpdateModuleData();
+	if(operationSalvageOpeningEnabled() && getObject()->isKindOf(KINDOF_CRATE))
+	{
+		makePermanent();
+		return;
+	}
 	UnsignedInt delay = calcSleepDelay(d->m_minFrames, d->m_maxFrames);
 	setWakeFrame(getObject(), UPDATE_SLEEP(delay));
+}
+
+// TheSuperHackers @feature Copilot 13/12/2026 Keep Operation Salvage collectible crates until collection or normal cleanup.
+void DeletionUpdate::makePermanent()
+{
+	m_dieFrame = 0;
+	setWakeFrame(getObject(), UPDATE_SLEEP_FOREVER);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -146,5 +159,7 @@ void DeletionUpdate::loadPostProcess()
 
 	// extend base class
 	UpdateModule::loadPostProcess();
+	if(operationSalvageOpeningEnabled() && getObject()->isKindOf(KINDOF_CRATE))
+		makePermanent();
 
 }

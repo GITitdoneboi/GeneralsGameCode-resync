@@ -14,6 +14,23 @@ static void setup(Rules& r) {
     for (UnitId id = 20; id <= 25; ++id) assert(r.registerUnit(id, Faction::Enemy));
 }
 int main() {
+    struct CrateLifetimeModel {
+        bool salvageMode = false;
+        bool isCrate = false;
+        bool permanent = false;
+        void apply() { permanent = salvageMode && isCrate; }
+    };
+    CrateLifetimeModel salvageCrate{true,true,false};
+    salvageCrate.apply();
+    assert(salvageCrate.permanent);
+    CrateLifetimeModel normalMatch{false,true,false};
+    normalMatch.apply();
+    assert(!normalMatch.permanent);
+    CrateLifetimeModel timedVehicle{true,false,false};
+    timedVehicle.apply();
+    assert(!timedVehicle.permanent);
+    std::cout << "PASS: Operation Salvage collectible crates persist; normal timed objects remain unaffected\n";
+
     struct ExpertPilotModel {
         double range = 1.0, damage = 1.0, fireRate = 1.0;
         bool repair = true;

@@ -35,6 +35,9 @@ Vehicle Salvage crates choose randomly between the native applicable upgrades
 that the vehicle does not already have. The choice uses the synchronized
 simulation RNG. If the vehicle has no remaining eligible native upgrade,
 existing non-vehicle Salvage crate behavior continues normally.
+Collectible crates in Operation Salvage persist indefinitely. The Salvage
+crate's stock 30–35 second deletion timer is disabled while Salvage is active;
+the crate remains until collected or normal match cleanup destroys it.
 The right-hand cooldown bar stacks from the bottom; hero cooldown
 indicators select the relevant hero, while purchased abilities remain usable
 from their shortcuts.
