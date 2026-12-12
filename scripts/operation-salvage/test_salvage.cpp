@@ -29,12 +29,39 @@ int main() {
     assert(expert.range == 1.25 && expert.damage == 1.25 && expert.fireRate == 1.25);
 
     auto crateAbility=[](const char *vehicle) {
-        if (std::string(vehicle).find("Humvee") != std::string::npos) return std::string("TOW");
-        if (std::string(vehicle).find("Paladin") != std::string::npos) return std::string("Laser");
+        const std::string name(vehicle);
+        if (name.find("AmericaVehicleHumvee") != std::string::npos) return std::string("TOW");
+        if (name.find("AmericaTankPaladin") != std::string::npos) return std::string("CompositeArmor");
+        if (name.find("AmericaVehicleSentryDrone") != std::string::npos) return std::string("SentryDroneGun");
+        if (name.find("GLATankScorpion") != std::string::npos) return std::string("ScorpionRocket");
+        if (name.find("GLAVehicleRocketBuggy") != std::string::npos ||
+            name.find("GLAVehicleCombatBike") != std::string::npos) return std::string("BuggyAmmo");
+        if (name.find("GLAVehicleQuadCannon") != std::string::npos ||
+            name.find("GLAVehicleTechnical") != std::string::npos) return std::string("APBullets");
+        if (name.find("GLAVehicleBombTruck") != std::string::npos) return std::string("BombPayload");
+        if (name.find("GLAVehicleScudLauncher") != std::string::npos) return std::string("AnthraxOrGamma");
+        if (name.find("GLAVehicleRadarVan") != std::string::npos) return std::string("RadarVanScan");
+        if (name.find("ChinaTankDragon") != std::string::npos) return std::string("BlackNapalm");
+        if (name.find("ChinaTankBattleMaster") != std::string::npos) return std::string("NuclearTanks");
+        if (name.find("ChinaTankOverlord") != std::string::npos ||
+            name.find("ChinaTankEmperor") != std::string::npos) return std::string("GattlingCannon");
+        if (name.find("ChinaVehicleHelix") != std::string::npos ||
+            name.find("ChinaHelix") != std::string::npos) return std::string("HelixAbility");
         return std::string("None");
     };
     assert(crateAbility("AmericaVehicleHumvee") == "TOW");
-    assert(crateAbility("AmericaTankPaladin") == "Laser");
+    assert(crateAbility("AmericaTankPaladin") == "CompositeArmor");
+    assert(crateAbility("AmericaVehicleSentryDrone") == "SentryDroneGun");
+    assert(crateAbility("Chem_GLATankScorpion") == "ScorpionRocket");
+    assert(crateAbility("GLAVehicleRocketBuggy") == "BuggyAmmo");
+    assert(crateAbility("GLAVehicleQuadCannon") == "APBullets");
+    assert(crateAbility("GLAVehicleBombTruck") == "BombPayload");
+    assert(crateAbility("GLAVehicleScudLauncher") == "AnthraxOrGamma");
+    assert(crateAbility("GLAVehicleRadarVan") == "RadarVanScan");
+    assert(crateAbility("ChinaTankDragon") == "BlackNapalm");
+    assert(crateAbility("ChinaTankBattleMaster") == "NuclearTanks");
+    assert(crateAbility("ChinaTankOverlord") == "GattlingCannon");
+    assert(crateAbility("ChinaVehicleHelix") == "HelixAbility");
     assert(crateAbility("AmericaTankCrusader") == "None");
     std::cout << "PASS: Expert Pilot repair plus 25% weapon bonuses and vehicle crate abilities\n";
 

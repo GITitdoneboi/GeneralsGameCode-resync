@@ -68,24 +68,63 @@ bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle)
 		return false;
 
 	const AsciiString &name=vehicle->getTemplate()->getName();
-	if(name.compareNoCase("AmericaVehicleHumvee")==0 ||
-		name.compareNoCase("Lazr_AmericaVehicleHumvee")==0 ||
-		name.compareNoCase("SupW_AmericaVehicleHumvee")==0)
+	const char *upgradeName=nullptr;
+	if(name.startsWithNoCase("AmericaVehicleHumvee") ||
+		name.startsWithNoCase("CINE_U05_AmericaVehicleHumvee"))
+		upgradeName="Upgrade_AmericaTOWMissile";
+	else if(name.startsWithNoCase("AmericaTankPaladin") ||
+		name.startsWithNoCase("Lazr_AmericaTankPaladin") ||
+		name.startsWithNoCase("SupW_AmericaTankPaladin"))
+		upgradeName="Upgrade_AmericaCompositeArmor";
+	else if(name.startsWithNoCase("AmericaVehicleSentryDrone"))
+		upgradeName="Upgrade_AmericaSentryDroneGun";
+	else if(name.startsWithNoCase("GLATankScorpion") ||
+		name.startsWithNoCase("Chem_GLATankScorpion") ||
+		name.startsWithNoCase("Demo_GLATankScorpion") ||
+		name.startsWithNoCase("Slth_GLATankScorpion"))
+		upgradeName="Upgrade_GLAScorpionRocket";
+	else if(name.startsWithNoCase("GLAVehicleRocketBuggy") ||
+		name.startsWithNoCase("GLAVehicleCombatBike"))
+		upgradeName="Upgrade_GLABuggyAmmo";
+	else if(name.startsWithNoCase("GLAVehicleQuadCannon") ||
+		name.startsWithNoCase("GLAVehicleTechnical") ||
+		name.startsWithNoCase("CINE_CarLuxury03") ||
+		name.startsWithNoCase("CINE_U05_Technical"))
+		upgradeName="Upgrade_GLAAPBullets";
+	else if(name.startsWithNoCase("GLAVehicleBombTruck"))
+		upgradeName=name.startsWithNoCase("Chem_GLAVehicleBombTruck") ||
+			name.startsWithNoCase("GC_Chem_GLAVehicleBombTruck") ?
+			"Upgrade_GLABombTruckBioBomb" :
+			"Upgrade_GLABombTruckHighExplosiveBomb";
+	else if(name.startsWithNoCase("GLAVehicleScudLauncher"))
+		upgradeName=name.startsWithNoCase("Chem_GLAVehicleScudLauncher") ||
+			name.startsWithNoCase("GLAVehicleScudLauncherHiDef") ?
+			"Chem_Upgrade_GLAAnthraxGamma" : "Upgrade_GLAAnthraxBeta";
+	else if(name.startsWithNoCase("GLAVehicleRadarVan"))
+		upgradeName="Upgrade_GLARadarVanScan";
+	else if(name.startsWithNoCase("ChinaTankDragon") ||
+		name.startsWithNoCase("Nuke_ChinaTankDragon"))
+		upgradeName="Upgrade_ChinaBlackNapalm";
+	else if(name.startsWithNoCase("ChinaTankBattleMaster") ||
+		name.startsWithNoCase("Tank_ChinaTankBattleMaster"))
+		upgradeName="Upgrade_ChinaNuclearTanks";
+	else if(name.startsWithNoCase("ChinaTankOverlord") ||
+		name.startsWithNoCase("ChinaTankEmperor") ||
+		name.startsWithNoCase("Boss_TankOverlord"))
+		upgradeName="Upgrade_ChinaOverlordGattlingCannon";
+	else if(name.startsWithNoCase("ChinaVehicleHelix") ||
+		name.startsWithNoCase("Infa_ChinaHelix") ||
+		name.startsWithNoCase("Nuke_Helix"))
+		upgradeName=name.startsWithNoCase("Nuke_Helix") ?
+			"Nuke_Upgrade_HelixNukeBomb" : "Upgrade_ChinaHelixGattlingCannon";
+	if(upgradeName)
 	{
-		const UpgradeTemplate *tow=TheUpgradeCenter->findUpgrade("Upgrade_AmericaTOWMissile");
-		if(tow && !vehicle->hasUpgrade(tow))
+		const UpgradeTemplate *upgrade=TheUpgradeCenter->findUpgrade(upgradeName);
+		if(upgrade && !vehicle->hasUpgrade(upgrade))
 		{
-			vehicle->giveUpgrade(tow);
+			vehicle->giveUpgrade(upgrade);
 			return true;
 		}
-	}
-	if(name.compareNoCase("AmericaTankPaladin")==0 ||
-		name.compareNoCase("Lazr_AmericaTankPaladin")==0 ||
-		name.compareNoCase("SupW_AmericaTankPaladin")==0)
-	{
-		const NameKeyType laserUpdate=NAMEKEY("PointDefenseLaserUpdate");
-		if(vehicle->findUpdateModule(laserUpdate))
-			return true;
 	}
 	return false;
 }

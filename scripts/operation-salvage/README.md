@@ -20,9 +20,14 @@ veterancy upgrades, such as auto-heal and toxin-tractor upgrades, are not
 borrowed.
 Expert Pilot keeps standard Field Repair healing and adds 25% weapon range,
 damage and firing rate to an allied vehicle occupied by a hero with the
-ability. Vehicles can also collect matching vehicle-specific Salvage crate
-abilities: Humvees gain the TOW missile upgrade, while Paladins retain their
-native point-defense laser.
+ability. Vehicles can also collect identifiable native vehicle-specific
+Salvage crate abilities. Humvees gain TOW missiles, Paladins gain composite
+armor (their point-defense laser remains a native ability both before and after
+the crate), and covered GLA/China/America variants gain matching native
+upgrades such as Scorpion rockets, buggy ammo, AP bullets, bomb payload,
+radar van scan, Black Napalm, nuclear tanks, Overlord gattling and Helix
+gattling. Vehicles without a distinct native upgrade keep existing Salvage
+crate progression.
 The right-hand cooldown bar stacks from the bottom; hero cooldown
 indicators select the relevant hero, while purchased abilities remain usable
 from their shortcuts.
