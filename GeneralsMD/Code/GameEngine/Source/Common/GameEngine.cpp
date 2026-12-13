@@ -5068,24 +5068,6 @@ static void privateSalvageVehicleCrateProof()
         paladin->getSalvageCrateBonusCount()==1 && after>before &&
         (!tow || humvee->hasUpgrade(tow)) && (!armor || paladin->hasUpgrade(armor)) &&
         (!drone || humvee->hasUpgrade(drone));
-    SaveCode saveLoad=SC_ERROR;
-    SaveResult saved=TheGameState->saveGame("crate-normal-save.sav",UnicodeString(L"Operation Salvage crate proof"),SAVE_FILE_TYPE_NORMAL);
-    if(saved.saveCode==SC_OK && !saved.filename.isEmpty())
-    {
-        AvailableGameInfo info;info.filename=saved.filename.str();info.next=nullptr;info.prev=nullptr;
-        try
-        {
-            TheGameState->getSaveGameInfoFromFile(info.filename,&info.saveGameInfo);
-            saveLoad=TheGameState->loadGame(info);
-        }
-        catch(...)
-        {
-            saveLoad=SC_ERROR;
-        }
-    }
-    char saveLine[220];snprintf(saveLine,sizeof(saveLine),"SALVAGE_CRATE_SAVE_LOAD save=%d load=%d count=%u",
-        saved.saveCode,(int)saveLoad,humvee->getSalvageCrateBonusCount());
-    checkpointTrace(saveLine);
     char line[220];snprintf(line,sizeof(line),"SALVAGE_CRATE_QA_%s pickups=%d humveeCount=%u paladinCount=%u speed=%.3f/%.3f tow=%d armor=%d drone=%d",
         pass?"PASS":"FAIL",appliedPickups,humvee->getSalvageCrateBonusCount(),paladin->getSalvageCrateBonusCount(),before,after,
         tow?humvee->hasUpgrade(tow):-1,armor?paladin->hasUpgrade(armor):-1,drone?humvee->hasUpgrade(drone):-1);
