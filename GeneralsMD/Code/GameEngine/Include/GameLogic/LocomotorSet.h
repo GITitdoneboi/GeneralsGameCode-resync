@@ -98,6 +98,7 @@ public:
 	void clear();
 
 	void addLocomotor(const LocomotorTemplate* lt);
+	void setSalvageCrateSpeedScalar(Real scalar);
 
 	Locomotor* findLocomotor(LocomotorSurfaceTypeMask t);
 

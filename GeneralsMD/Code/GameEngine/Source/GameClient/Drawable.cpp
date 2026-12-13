@@ -4010,6 +4010,18 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 
 	// draw the image
 	TheDisplay->drawImage(image, screenCenter.x + 1, screenCenter.y + 1, screenCenter.x + 1 + vetBoxWidth, screenCenter.y + 1 + vetBoxHeight);
+	// TheSuperHackers @feature Copilot 13/12/2026 Draw one visual-only crate chevron per collected Salvage crate.
+	const Image *crateImage=s_veterancyImage[LEVEL_VETERAN];
+	const UnsignedInt crateCount=obj->getSalvageCrateBonusCount();
+	if(crateImage)
+		for(UnsignedInt i=0;i<crateCount;++i)
+		{
+			Real x=screenCenter.x+1+vetBoxWidth+(Real)i*(crateImage->getImageWidth()*objScale+2.0f);
+			Real y=screenCenter.y+1;
+			Real width=crateImage->getImageWidth()*objScale;
+			Real height=crateImage->getImageHeight()*objScale;
+			TheDisplay->drawImage(crateImage,x,y,x+width,y+height);
+		}
 
 }
 

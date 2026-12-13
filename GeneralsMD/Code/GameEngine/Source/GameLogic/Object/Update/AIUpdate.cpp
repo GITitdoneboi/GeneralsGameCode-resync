@@ -799,6 +799,17 @@ Real AIUpdateInterface::getCurLocomotorSpeed() const
 }
 
 //=============================================================================
+void AIUpdateInterface::setSalvageCrateBonusCount(UnsignedInt count)
+{
+	Real scalar=1.0f;
+	for(UnsignedInt i=0;i<count;++i)
+		scalar*=1.10f;
+	m_locomotorSet.setSalvageCrateSpeedScalar(scalar);
+	if(m_curLocomotor)
+		m_curLocomotor->setSalvageCrateSpeedScalar(scalar);
+}
+
+//=============================================================================
 void AIUpdateInterface::setLocomotorUpgrade(Bool set)
 {
 	m_upgradedLocomotors = set;

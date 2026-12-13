@@ -31,6 +31,11 @@ crate progression.
 GLA Bomb Trucks use their native payload upgrade: Chemical/GC-Chemical
 variants receive the biological bomb, while normal and Demo variants receive
 the high-explosive bomb.
+Each collected vehicle crate adds 10% weapon damage, 10% firing rate and 10%
+movement speed. Bonuses stack per collected crate without a code cap, and each
+crate adds one visual-only chevron beside the normal veterancy marker. The
+chevron count does not change actual veterancy or hero rank. Native armor and
+drone upgrades remain random among unowned applicable upgrades.
 Eligible Operation Salvage heroes preserve their active stealth when exiting
 friendly vehicles or buildings. Lotus and Kell require their existing innate
 stealth eligibility; firing, ability-using, disabled or otherwise ineligible

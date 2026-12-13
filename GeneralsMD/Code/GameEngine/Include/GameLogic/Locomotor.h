@@ -311,6 +311,8 @@ public:
 		DEBUG_ASSERTCRASH(!(speed <= 0.0f && m_template->m_appearance == LOCO_THRUST), ("THRUST locos may not have zero speeds!"));
 		m_maxSpeed = speed;
 	}
+	void setSalvageCrateSpeedScalar(Real scalar) { m_salvageCrateSpeedScalar=scalar; }
+	Real getSalvageCrateSpeedScalar() const { return m_salvageCrateSpeedScalar; }
 	void setMaxAcceleration(Real accel) { m_maxAccel = accel; }
 	void setMaxBraking(Real braking) { m_maxBraking = braking; }
 	void setMaxTurnRate(Real turn) { m_maxTurnRate = turn; }
@@ -445,6 +447,7 @@ private:
 	Real				m_brakingFactor;
 	Real				m_maxLift;
 	Real				m_maxSpeed;
+	Real				m_salvageCrateSpeedScalar;
 	Real				m_maxAccel;
 	Real				m_maxBraking;
 	Real				m_maxTurnRate;

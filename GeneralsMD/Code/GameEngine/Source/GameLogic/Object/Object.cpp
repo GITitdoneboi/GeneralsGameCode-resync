@@ -3237,6 +3237,18 @@ void Object::scoreTheKill( const Object *victim )
 }
 
 //-------------------------------------------------------------------------------------------------
+// TheSuperHackers @feature Copilot 13/12/2026 Stack visual and combat crate bonuses once per successful vehicle pickup.
+void Object::addSalvageCrateBonus()
+{
+	if(!operationSalvageOpeningEnabled() || !isKindOf(KINDOF_VEHICLE) ||
+		isKindOf(KINDOF_STRUCTURE) || isDestroyed() || isEffectivelyDead())
+		return;
+	++m_salvageCrateBonusCount;
+	if(AIUpdateInterface *ai=getAIUpdateInterface())
+		ai->setSalvageCrateBonusCount(m_salvageCrateBonusCount);
+}
+
+//-------------------------------------------------------------------------------------------------
 VeterancyLevel Object::getVeterancyLevel() const
 {
 	VeterancyLevel level = LEVEL_REGULAR;
@@ -4395,7 +4407,7 @@ void Object::xfer( Xfer *xfer )
 #if RETAIL_COMPATIBLE_CRC
 	const XferVersion currentVersion = 9;
 #else
-	const XferVersion currentVersion = 11;
+	const XferVersion currentVersion = 12;
 #endif
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
@@ -4768,6 +4780,8 @@ void Object::xfer( Xfer *xfer )
 
     if(version>=11)xfer->xferUnsignedInt(&m_salvageRecruitReadyFrame);
     else if(xfer->getXferMode()==XFER_LOAD)m_salvageRecruitReadyFrame=0;
+    if(version>=12)xfer->xferUnsignedInt(&m_salvageCrateBonusCount);
+    else if(xfer->getXferMode()==XFER_LOAD)m_salvageCrateBonusCount=0;
 
 	// Doesn't need to be saved.  These are created as needed.  jba.
 	//m_group;
@@ -4824,6 +4838,8 @@ void Object::loadPostProcess()
 		m_containedBy = TheGameLogic->findObjectByID(m_xferContainedByID);
 	else
 		m_containedBy = nullptr;
+	if(m_ai)
+		m_ai->setSalvageCrateBonusCount(m_salvageCrateBonusCount);
 
 }
 

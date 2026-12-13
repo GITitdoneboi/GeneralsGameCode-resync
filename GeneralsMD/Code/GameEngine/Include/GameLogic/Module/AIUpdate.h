@@ -541,6 +541,7 @@ public:
 	const Coord3D *getCurrentVictimPos() const;
 
 	void setLocomotorUpgrade(Bool set);
+	void setSalvageCrateBonusCount(UnsignedInt count);
 
 	// This function is used to notify the unit that it may have a target of opportunity to attack.
 	void wakeUpAndAttemptToTarget();

@@ -2054,6 +2054,18 @@ void Weapon::computeBonus(const Object *source, WeaponBonusConditionFlags extraB
         bonus.setField(WeaponBonus::DAMAGE,bonus.getField(WeaponBonus::DAMAGE)*1.25f);
         bonus.setField(WeaponBonus::RATE_OF_FIRE,bonus.getField(WeaponBonus::RATE_OF_FIRE)*1.25f);
     }
+    if(operationSalvageOpeningEnabled() && operationSalvageParticipant(source->getControllingPlayer()))
+    {
+        Real crateDamage=1.0f;
+        Real crateFireRate=1.0f;
+        for(UnsignedInt i=0;i<source->getSalvageCrateBonusCount();++i)
+        {
+            crateDamage*=1.10f;
+            crateFireRate*=1.10f;
+        }
+        bonus.setField(WeaponBonus::DAMAGE,bonus.getField(WeaponBonus::DAMAGE)*crateDamage);
+        bonus.setField(WeaponBonus::RATE_OF_FIRE,bonus.getField(WeaponBonus::RATE_OF_FIRE)*crateFireRate);
+    }
 }
 
 //-------------------------------------------------------------------------------------------------

@@ -658,6 +658,7 @@ Locomotor::Locomotor(const LocomotorTemplate* tmpl)
 	m_brakingFactor = 1.0f;
 	m_maxLift = BIGNUM;
 	m_maxSpeed = BIGNUM;
+	m_salvageCrateSpeedScalar = 1.0f;
 	m_maxAccel = BIGNUM;
 	m_maxBraking = BIGNUM;
 	m_maxTurnRate = BIGNUM;
@@ -685,6 +686,8 @@ Locomotor::Locomotor(const Locomotor& that)
 	m_brakingFactor = that.m_brakingFactor;
 	m_maxLift = that.m_maxLift;
 	m_maxSpeed = that.m_maxSpeed;
+	m_salvageCrateSpeedScalar = that.m_salvageCrateSpeedScalar;
+	m_salvageCrateSpeedScalar = that.m_salvageCrateSpeedScalar;
 	m_maxAccel = that.m_maxAccel;
 	m_maxBraking = that.m_maxBraking;
 	m_maxTurnRate = that.m_maxTurnRate;
@@ -743,13 +746,17 @@ void Locomotor::crc( Xfer *xfer )
 void Locomotor::xfer( Xfer *xfer )
 {
 	// version
-	const XferVersion currentVersion = 2;
+	const XferVersion currentVersion = 3;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	if (version>=2) {
 		xfer->xferUnsignedInt(&m_donutTimer);
 	}
+	if(version>=3)
+		xfer->xferReal(&m_salvageCrateSpeedScalar);
+	else if(xfer->getXferMode()==XFER_LOAD)
+		m_salvageCrateSpeedScalar=1.0f;
 
 	xfer->xferCoord3D(&m_maintainPos);
 	xfer->xferReal(&m_brakingFactor);
@@ -807,6 +814,9 @@ Real Locomotor::getMaxSpeedForCondition(BodyDamageType condition) const
         speed *= lotus ? 1.2f * 1.1f * 1.2f : kell ? 1.1f * 1.1f : 1.1f;
 	if (speed > m_maxSpeed)
 		speed = m_maxSpeed;
+
+	// TheSuperHackers @feature Copilot 13/12/2026 Apply unbounded Salvage crate speed stacking after template and damage scaling.
+	speed *= m_salvageCrateSpeedScalar;
 
 	return speed;
 }
@@ -2789,6 +2799,14 @@ void LocomotorSet::addLocomotor(const LocomotorTemplate* lt)
 		}
 
 	}
+}
+
+//-------------------------------------------------------------------------------------------------
+void LocomotorSet::setSalvageCrateSpeedScalar(Real scalar)
+{
+	for(size_t i=0;i<m_locomotors.size();++i)
+		if(m_locomotors[i])
+			m_locomotors[i]->setSalvageCrateSpeedScalar(scalar);
 }
 
 //-------------------------------------------------------------------------------------------------

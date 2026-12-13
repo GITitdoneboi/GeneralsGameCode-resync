@@ -68,15 +68,41 @@ bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle)
 		return false;
 
 	const AsciiString &name=vehicle->getTemplate()->getName();
-	const char *candidateNames[8]={};
+	const char *candidateNames[16]={};
 	Int candidateCount=0;
 	if(name.startsWithNoCase("AmericaVehicleHumvee") ||
 		name.startsWithNoCase("CINE_U05_AmericaVehicleHumvee"))
+	{
 		candidateNames[candidateCount++]="Upgrade_AmericaTOWMissile";
+		candidateNames[candidateCount++]="Upgrade_AmericaBattleDrone";
+		candidateNames[candidateCount++]="Upgrade_AmericaScoutDrone";
+		candidateNames[candidateCount++]="Upgrade_AmericaHellfireDrone";
+	}
 	else if(name.startsWithNoCase("AmericaTankPaladin") ||
 		name.startsWithNoCase("Lazr_AmericaTankPaladin") ||
 		name.startsWithNoCase("SupW_AmericaTankPaladin"))
+	{
 		candidateNames[candidateCount++]="Upgrade_AmericaCompositeArmor";
+		candidateNames[candidateCount++]="Upgrade_AmericaBattleDrone";
+		candidateNames[candidateCount++]="Upgrade_AmericaScoutDrone";
+		candidateNames[candidateCount++]="Upgrade_AmericaHellfireDrone";
+	}
+	else if(name.startsWithNoCase("AmericaVehicleTomahawk") ||
+		name.startsWithNoCase("AmericaVehicleMedic") ||
+		name.startsWithNoCase("AmericaTankCrusader") ||
+		name.startsWithNoCase("AmericaTankAvenger"))
+	{
+		candidateNames[candidateCount++]="Upgrade_AmericaBattleDrone";
+		candidateNames[candidateCount++]="Upgrade_AmericaScoutDrone";
+		candidateNames[candidateCount++]="Upgrade_AmericaHellfireDrone";
+		if(name.startsWithNoCase("AmericaTankAvenger"))
+			candidateNames[candidateCount++]="Upgrade_AmericaCountermeasures";
+	}
+	else if(name.startsWithNoCase("AmericaVehicleBattleDrone") ||
+		name.startsWithNoCase("AmericaVehicleScoutDrone") ||
+		name.startsWithNoCase("AmericaVehicleHellfireDrone") ||
+		name.startsWithNoCase("AmericaVehicleSpyDrone"))
+		candidateNames[candidateCount++]="Upgrade_AmericaDroneArmor";
 	else if(name.startsWithNoCase("AmericaVehicleSentryDrone"))
 		candidateNames[candidateCount++]="Upgrade_AmericaSentryDroneGun";
 	else if(name.startsWithNoCase("GLATankScorpion") ||
@@ -128,7 +154,7 @@ bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle)
 		candidateNames[candidateCount++]="Upgrade_ChinaHelixBattleBunker";
 	}
 
-	const UpgradeTemplate *available[8]={};
+	const UpgradeTemplate *available[16]={};
 	Int availableCount=0;
 	for(Int i=0;i<candidateCount;++i)
 	{
@@ -163,6 +189,10 @@ Bool SalvageCrateCollide::executeCrateBehavior( Object *other )
 {
 	if(operationSalvageParticipant(other->getControllingPlayer()))
 	{
+		Bool vehicle=other->isKindOf(KINDOF_VEHICLE) &&
+			!other->isKindOf(KINDOF_STRUCTURE);
+		if(vehicle)
+			other->addSalvageCrateBonus();
 		if(operationSalvageApplyVehicleUpgradeCrate(other))
 		{
 			AudioEventRTS soundToPlay = TheAudio->getMiscAudio()->m_crateSalvage;

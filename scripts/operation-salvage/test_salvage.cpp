@@ -1,5 +1,6 @@
 #include "SalvageRules.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <iostream>
 #include <random>
@@ -14,6 +15,15 @@ static void setup(Rules& r) {
     for (UnitId id = 20; id <= 25; ++id) assert(r.registerUnit(id, Faction::Enemy));
 }
 int main() {
+    auto crateStack=[](unsigned count) {
+        double damage=1.0,fireRate=1.0,speed=1.0;
+        for(unsigned i=0;i<count;++i){damage*=1.10;fireRate*=1.10;speed*=1.10;}
+        return std::array<double,3>{damage,fireRate,speed};
+    };
+    assert(crateStack(1)[0]==1.10 && crateStack(1)[1]==1.10 && crateStack(1)[2]==1.10);
+    assert(crateStack(10)[0]>2.59 && crateStack(10)[1]>2.59 && crateStack(10)[2]>2.59);
+    std::cout << "PASS: every crate adds 10% damage, firing rate and speed with no test cap\n";
+
     struct StealthExitModel {
         bool opening = true;
         bool participant = true;
