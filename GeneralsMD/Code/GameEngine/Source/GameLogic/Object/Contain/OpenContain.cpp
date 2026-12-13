@@ -709,8 +709,6 @@ void OpenContain::removeFromContainViaIterator( ContainedItemsList::iterator it,
 	if(operationSalvageOpeningEnabled() && rider &&
 		operationSalvageParticipant(rider->getControllingPlayer()) &&
 		rider->getStealth() &&
-		rider->getStatusBits().test(OBJECT_STATUS_STEALTHED) &&
-		!rider->getStatusBits().test(OBJECT_STATUS_DETECTED) &&
 		!rider->getStatusBits().test(OBJECT_STATUS_IS_FIRING_WEAPON) &&
 		!rider->getStatusBits().test(OBJECT_STATUS_IS_USING_ABILITY))
 	{
@@ -774,7 +772,10 @@ void OpenContain::removeFromContainViaIterator( ContainedItemsList::iterator it,
 	{
 		StealthUpdate *stealth=rider->getStealth();
 		if(stealth && stealth->allowedToStealth(rider))
+		{
+			stealth->clearDetection();
 			stealth->receiveGrant(TRUE);
+		}
 	}
 
 }
