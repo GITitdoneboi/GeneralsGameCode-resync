@@ -36,6 +36,7 @@
 #define DEFINE_LOCO_APPEARANCE_NAMES
 
 #include "Common/INI.h"
+#include "Common/Player.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/Locomotor.h"
@@ -746,14 +747,22 @@ void Locomotor::crc( Xfer *xfer )
 void Locomotor::xfer( Xfer *xfer )
 {
 	// version
-	const XferVersion currentVersion = 4;
+	// TheSuperHackers @bugfix Copilot 13/12/2026 Use one locomotor version layout across retail and modern builds.
+	const XferVersion currentVersion = 5;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	if (version>=2) {
 		xfer->xferUnsignedInt(&m_donutTimer);
 	}
-	if(version>=4)
+	if(version>=5)
+	{
+		if(operationSalvageOpeningEnabled())
+			xfer->xferReal(&m_salvageCrateSpeedScalar);
+		else if(xfer->getXferMode()==XFER_LOAD)
+			m_salvageCrateSpeedScalar=1.0f;
+	}
+	else if(version>=4)
 		xfer->xferReal(&m_salvageCrateSpeedScalar);
 	else if(xfer->getXferMode()==XFER_LOAD)
 		m_salvageCrateSpeedScalar=1.0f;

@@ -4404,11 +4404,8 @@ void Object::xfer( Xfer *xfer )
 {
 
 	// Version 10 preserves the exact cached simulation heading.
-#if RETAIL_COMPATIBLE_CRC
-	const XferVersion currentVersion = 10;
-#else
-	const XferVersion currentVersion = 12;
-#endif
+	// TheSuperHackers @bugfix Copilot 13/12/2026 Use one version layout across retail and modern builds.
+	const XferVersion currentVersion = 13;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
@@ -4780,13 +4777,10 @@ void Object::xfer( Xfer *xfer )
 
     if(version>=11)xfer->xferUnsignedInt(&m_salvageRecruitReadyFrame);
     else if(xfer->getXferMode()==XFER_LOAD)m_salvageRecruitReadyFrame=0;
-#if RETAIL_COMPATIBLE_CRC
-    if(version>=10)xfer->xferUnsignedInt(&m_salvageCrateBonusCount);
-    else if(xfer->getXferMode()==XFER_LOAD)m_salvageCrateBonusCount=0;
-#else
-    if(version>=12)xfer->xferUnsignedInt(&m_salvageCrateBonusCount);
-    else if(xfer->getXferMode()==XFER_LOAD)m_salvageCrateBonusCount=0;
-#endif
+    if(version>=13 && operationSalvageOpeningEnabled())
+        xfer->xferUnsignedInt(&m_salvageCrateBonusCount);
+    else if(xfer->getXferMode()==XFER_LOAD)
+        m_salvageCrateBonusCount=0;
 
 	// Doesn't need to be saved.  These are created as needed.  jba.
 	//m_group;
