@@ -3241,6 +3241,8 @@ void Object::scoreTheKill( const Object *victim )
 void Object::setSalvageCrateBonusCount(UnsignedInt count)
 {
 	m_salvageCrateBonusCount=count;
+	extern void operationSalvageSetVehicleCrateCount(const Object *,UnsignedInt);
+	operationSalvageSetVehicleCrateCount(this,count);
 	if(AIUpdateInterface *ai=getAIUpdateInterface())
 		ai->setSalvageCrateBonusCount(count);
 }
@@ -4412,14 +4414,12 @@ void Object::xfer( Xfer *xfer )
 {
 
 	// Version 10 preserves the exact cached simulation heading.
-	// Preserve the exact ordinary-match versions. Only active Salvage saves use
-	// the unique custom Object version 13.
 #if RETAIL_COMPATIBLE_CRC
 	const XferVersion legacyCurrentVersion = 9;
 #else
 	const XferVersion legacyCurrentVersion = 12;
 #endif
-	const XferVersion currentVersion = operationSalvageOpeningEnabled() ? 13 : legacyCurrentVersion;
+	const XferVersion currentVersion = legacyCurrentVersion;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 #if RETAIL_COMPATIBLE_CRC
@@ -4796,10 +4796,6 @@ void Object::xfer( Xfer *xfer )
 
     if(layoutVersion>=11)xfer->xferUnsignedInt(&m_salvageRecruitReadyFrame);
     else if(xfer->getXferMode()==XFER_LOAD)m_salvageRecruitReadyFrame=0;
-    if(version>=13 && operationSalvageOpeningEnabled())
-        xfer->xferUnsignedInt(&m_salvageCrateBonusCount);
-    else if(xfer->getXferMode()==XFER_LOAD)
-        m_salvageCrateBonusCount=0;
 
 	// Doesn't need to be saved.  These are created as needed.  jba.
 	//m_group;
@@ -4856,6 +4852,8 @@ void Object::loadPostProcess()
 		m_containedBy = TheGameLogic->findObjectByID(m_xferContainedByID);
 	else
 		m_containedBy = nullptr;
+	extern UnsignedInt operationSalvageGetVehicleCrateCount(const Object *);
+	m_salvageCrateBonusCount=operationSalvageGetVehicleCrateCount(this);
 	if(m_ai)
 		m_ai->setSalvageCrateBonusCount(m_salvageCrateBonusCount);
 

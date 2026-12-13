@@ -747,24 +747,14 @@ void Locomotor::crc( Xfer *xfer )
 void Locomotor::xfer( Xfer *xfer )
 {
 	// version
-	// TheSuperHackers @bugfix Copilot 13/12/2026 Preserve the legacy locomotor version outside Salvage.
 	const XferVersion legacyCurrentVersion = 2;
-	const XferVersion currentVersion = operationSalvageOpeningEnabled() ? 3 : legacyCurrentVersion;
+	const XferVersion currentVersion = legacyCurrentVersion;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	if (version>=2) {
 		xfer->xferUnsignedInt(&m_donutTimer);
 	}
-	if(version>=3)
-	{
-		if(operationSalvageOpeningEnabled())
-			xfer->xferReal(&m_salvageCrateSpeedScalar);
-		else if(xfer->getXferMode()==XFER_LOAD)
-			m_salvageCrateSpeedScalar=1.0f;
-	}
-	else if(version>=4)
-		xfer->xferReal(&m_salvageCrateSpeedScalar);
 	else if(xfer->getXferMode()==XFER_LOAD)
 		m_salvageCrateSpeedScalar=1.0f;
 
