@@ -71,6 +71,14 @@ int main() {
     CrateLifetimeModel timedVehicle{true,false,false};
     timedVehicle.apply();
     assert(!timedVehicle.permanent);
+    auto collectibleCrate=[](const char *templateName,bool kindOfCrate,bool salvageOpening) {
+        return salvageOpening &&
+            (kindOfCrate || std::string(templateName)=="SalvageCrate");
+    };
+    assert(collectibleCrate("SalvageCrate",false,true));
+    assert(collectibleCrate("100DollarCrate",true,true));
+    assert(!collectibleCrate("SalvageCrate",false,false));
+    assert(!collectibleCrate("TimedVehicle",false,true));
     std::cout << "PASS: Operation Salvage collectible crates persist; normal timed objects remain unaffected\n";
 
     struct ExpertPilotModel {
