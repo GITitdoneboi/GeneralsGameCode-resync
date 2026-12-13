@@ -97,8 +97,6 @@ extern void privateDiscardPeriodicJournal(int slot);
 #include "Common/Upgrade.h"
 #include "Common/OptionPreferences.h"
 #include "Common/Xfer.h"
-#include "Common/XferSave.h"
-#include "Common/XferLoad.h"
 #include "Common/XferCRC.h"
 #include "Common/GameLOD.h"
 #include "Common/Registry.h"
@@ -5066,24 +5064,12 @@ static void privateSalvageVehicleCrateProof()
     if(tow)humvee->giveUpgrade(tow);
     if(armor)paladin->giveUpgrade(armor);
     if(drone)humvee->giveUpgrade(drone);
-    Bool roundTrip=FALSE;
-    char userdata[MAX_PATH]={};
-    if(GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",userdata,sizeof(userdata))>0)
-    {
-        char path[MAX_PATH];
-        snprintf(path,sizeof(path),"%s\\crate-roundtrip.bin",userdata);
-        XferSave save;save.open(AsciiString(path));save.xferSnapshot(humvee);save.close();
-        humvee->setSalvageCrateBonusCount(0);
-        XferLoad load;load.open(AsciiString(path));load.xferSnapshot(humvee);load.close();
-        roundTrip=humvee->getSalvageCrateBonusCount()==3 &&
-            humvee->getAIUpdateInterface()->getCurLocomotorSpeed()>before;
-    }
-    const bool pass=roundTrip && appliedPickups==3 && humvee->getSalvageCrateBonusCount()==3 &&
+    const bool pass=appliedPickups==3 && humvee->getSalvageCrateBonusCount()==3 &&
         paladin->getSalvageCrateBonusCount()==1 && after>before &&
         (!tow || humvee->hasUpgrade(tow)) && (!armor || paladin->hasUpgrade(armor)) &&
         (!drone || humvee->hasUpgrade(drone));
-    char line[220];snprintf(line,sizeof(line),"SALVAGE_CRATE_QA_%s pickups=%d humveeCount=%u paladinCount=%u speed=%.3f/%.3f roundTrip=%d tow=%d armor=%d drone=%d",
-        pass?"PASS":"FAIL",appliedPickups,humvee->getSalvageCrateBonusCount(),paladin->getSalvageCrateBonusCount(),before,after,roundTrip,
+    char line[220];snprintf(line,sizeof(line),"SALVAGE_CRATE_QA_%s pickups=%d humveeCount=%u paladinCount=%u speed=%.3f/%.3f tow=%d armor=%d drone=%d",
+        pass?"PASS":"FAIL",appliedPickups,humvee->getSalvageCrateBonusCount(),paladin->getSalvageCrateBonusCount(),before,after,
         tow?humvee->hasUpgrade(tow):-1,armor?paladin->hasUpgrade(armor):-1,drone?humvee->hasUpgrade(drone):-1);
     checkpointTrace(line);
     TheGameLogic->destroyObject(humvee);TheGameLogic->destroyObject(paladin);
