@@ -679,7 +679,7 @@ static bool salvagePreviewFindSpot(const Coord3D &desired, const ThingTemplate *
 struct SalvageEnemyArmy
 {
     const char *hq,*builder,*supply,*power,*barracks,*factory,*defense,*tech,*airfield,*income;
-    const char *collector,*infantry,*rocket,*guard,*tank,*light,*hacker,*extraVehicle,*advancedVehicle;
+    const char *collector,*infantry,*rocket,*guard,*tank,*light,*hacker,*extraVehicle,*advancedVehicle,*rareVehicle;
     Int collectorsPerSupply;
 };
 static const SalvageEnemyArmy &salvageEnemyArmy(const Player *owner)
@@ -689,19 +689,19 @@ static const SalvageEnemyArmy &salvageEnemyArmy(const Player *owner)
         "AmericaBarracks","AmericaWarFactory","AmericaPatriotBattery","AmericaStrategyCenter",
         "AmericaAirfield","AmericaSupplyDropZone","AmericaVehicleChinook","AmericaInfantryRanger",
         "AmericaInfantryMissileDefender","AmericaInfantryPathfinder","AmericaTankCrusader","AmericaVehicleHumvee",nullptr,
-        "AmericaTankAvenger","AmericaVehicleTomahawk",2};
+        "AmericaTankAvenger","AmericaVehicleTomahawk","AmericaTankPaladin",2};
     static const SalvageEnemyArmy china={
         "ChinaCommandCenter","ChinaVehicleDozer","ChinaSupplyCenter","ChinaPowerPlant",
         "ChinaBarracks","ChinaWarFactory","ChinaGattlingCannon","ChinaPropagandaCenter",
         "ChinaAirfield",nullptr,"ChinaVehicleSupplyTruck","ChinaInfantryRedguard",
         "ChinaInfantryTankHunter","ChinaInfantryTankHunter","ChinaTankBattleMaster","ChinaTankGattling","ChinaInfantryHacker",
-        "ChinaTankDragon","ChinaTankOverlord",2};
+        "ChinaTankDragon","ChinaTankOverlord",nullptr,2};
     static const SalvageEnemyArmy gla={
         "GLACommandCenter","GLAInfantryWorker","GLASupplyStash",nullptr,
         "GLABarracks","GLAArmsDealer","GLAStingerSite","GLAPalace",
         nullptr,"GLABlackMarket","GLAInfantryWorker","GLAInfantryRebel",
         "GLAInfantryTunnelDefender","GLAInfantryTunnelDefender","GLATankScorpion","GLAVehicleTechnical",nullptr,
-        "GLAVehicleQuadCannon","GLAVehicleRocketBuggy",4};
+        "GLAVehicleQuadCannon","GLAVehicleRocketBuggy",nullptr,4};
     if(owner && owner->getPlayerTemplate())
     {
         const AsciiString &faction=owner->getPlayerTemplate()->getName();
@@ -10458,15 +10458,15 @@ static void operationSalvageArmyProduce(Player *owner,Int active)
 {
     const auto &army=salvageEnemyArmy(owner);
     const char *infantryTypes[3]={army.infantry,army.rocket,army.guard};
-    const char *vehicleTypes[4]={army.tank,army.light,army.extraVehicle,army.advancedVehicle};
-    const Int infantryWeights[3]={4,2,1},vehicleWeights[4]={3,3,2,1};
-    Int infantryCounts[3]={},vehicleCounts[4]={};
+    const char *vehicleTypes[5]={army.tank,army.light,army.extraVehicle,army.advancedVehicle,army.rareVehicle};
+    const Int infantryWeights[3]={4,2,1},vehicleWeights[5]={3,3,2,1,1};
+    Int infantryCounts[3]={},vehicleCounts[5]={};
     for(Object *unit=TheGameLogic->getFirstObject();unit;unit=unit->getNextObject())
         if(salvageExpansionObjectAlive(unit,owner))
         {
             for(Int i=0;i<3;++i)
                 if(salvageArmyUnitMatches(unit,infantryTypes[i])){++infantryCounts[i];break;}
-            for(Int i=0;i<4;++i)
+            for(Int i=0;i<5;++i)
                 if(salvageArmyUnitMatches(unit,vehicleTypes[i])){++vehicleCounts[i];break;}
             ProductionUpdateInterface *production=unit->getProductionUpdateInterface();
             if(production)
@@ -10477,7 +10477,7 @@ static void operationSalvageArmyProduce(Player *owner,Int active)
                     for(Int i=0;i<3;++i)
                         if(infantryTypes[i] && queued->isEquivalentTo(TheThingFactory->findTemplate(infantryTypes[i])))
                         {infantryCounts[i]+=entry->getProductionQuantityRemaining();break;}
-                    for(Int i=0;i<4;++i)
+                    for(Int i=0;i<5;++i)
                         if(vehicleTypes[i] && queued->isEquivalentTo(TheThingFactory->findTemplate(vehicleTypes[i])))
                         {vehicleCounts[i]+=entry->getProductionQuantityRemaining();break;}
                 }
@@ -10526,10 +10526,10 @@ static void operationSalvageArmyProduce(Player *owner,Int active)
         const char *const *choices=barracks?infantryTypes:vehicleTypes;
         const Int *weights=barracks?infantryWeights:vehicleWeights;
         Int *counts=barracks?infantryCounts:vehicleCounts;
-        const Int n=barracks?3:4;
-        bool tried[4]={};
+        const Int n=barracks?3:5;
+        bool tried[5]={};
         const char *plan=nullptr;
-        // TheSuperHackers @feature Copilot 13/12/2026 Balance native faction roles without bypassing production prerequisites.
+        // TheSuperHackers @feature Copilot 13/12/2026 Balance native faction roles, including rarer Paladins, without bypassing production prerequisites.
         for(Int attempt=0;attempt<n;++attempt)
         {
             Int best=-1;
@@ -11221,7 +11221,7 @@ static void operationSalvageReinforcementTick()
 		if(type.compareNoCase(army.infantry) && type.compareNoCase(army.rocket) &&
 			type.compareNoCase(army.guard) && type.compareNoCase(army.tank) &&
 			!salvageArmyUnitMatches(unit,army.light) && !salvageArmyUnitMatches(unit,army.extraVehicle) &&
-			!salvageArmyUnitMatches(unit,army.advancedVehicle))continue;
+			!salvageArmyUnitMatches(unit,army.advancedVehicle) && !salvageArmyUnitMatches(unit,army.rareVehicle))continue;
 		Int bestRoute=-1,bestNode=0;Real bestScore=1.0e20f;
 		for(Int route=0;route<(Int)salvageRoadRoutes.size();++route)
 		{

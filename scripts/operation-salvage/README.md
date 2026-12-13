@@ -323,7 +323,7 @@ construction costs, dependencies and production. Its build-site searches
 can expand around blocked locations. Newly trained Rangers, Missile Defenders,
 Crusaders and Humvees are eligible for patrol assignment after completing
 their native exit/rally orders. Hard-mode production also considers USA
-Pathfinders, Avengers and Tomahawks, China Dragon tanks and Overlords, and
+Pathfinders, Avengers, Tomahawks and less-common Paladins, China Dragon tanks and Overlords, and
 GLA Quad Cannons and Rocket Buggies. Their normal prerequisites, costs and
 production times still apply; at most two Avengers provide anti-air support.
 Routes are balanced by distance and active
