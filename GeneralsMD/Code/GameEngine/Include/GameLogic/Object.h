@@ -502,6 +502,7 @@ public:
     void setSalvageRecruitReadyFrame(UnsignedInt frame) { m_salvageRecruitReadyFrame=frame; }
     UnsignedInt getSalvageCrateBonusCount() const { return m_salvageCrateBonusCount; }
     void addSalvageCrateBonus();
+    void setSalvageCrateBonusCount(UnsignedInt count);
 	UnsignedInt getLastShotFiredFrame() const;					///< Get the frame a shot was last fired on
 	ObjectID getLastVictimID() const;						///< Get the last victim we shot at
 	Weapon* findWaypointFollowingCapableWeapon();
