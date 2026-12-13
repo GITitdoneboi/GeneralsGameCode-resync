@@ -3238,6 +3238,14 @@ void Object::scoreTheKill( const Object *victim )
 
 //-------------------------------------------------------------------------------------------------
 // TheSuperHackers @feature Copilot 13/12/2026 Stack visual and combat crate bonuses once per successful vehicle pickup.
+void Object::setSalvageCrateBonusCount(UnsignedInt count)
+{
+	m_salvageCrateBonusCount=count;
+	if(AIUpdateInterface *ai=getAIUpdateInterface())
+		ai->setSalvageCrateBonusCount(count);
+}
+
+//-------------------------------------------------------------------------------------------------
 void Object::addSalvageCrateBonus()
 {
 	if(!operationSalvageOpeningEnabled() || !isKindOf(KINDOF_VEHICLE) ||
@@ -4404,10 +4412,16 @@ void Object::xfer( Xfer *xfer )
 {
 
 	// Version 10 preserves the exact cached simulation heading.
-	// TheSuperHackers @bugfix Copilot 13/12/2026 Use one version layout across retail and modern builds.
+	// Unique common custom layout; new retail saves use the legacy retail base layout,
+	// while new non-retail saves retain the legacy non-retail layout.
 	const XferVersion currentVersion = 13;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
+#if RETAIL_COMPATIBLE_CRC
+	XferVersion layoutVersion = version > 9 ? 9 : version;
+#else
+	XferVersion layoutVersion = version > 12 ? 12 : version;
+#endif
 
 	// object ID
 	ObjectID id = getID();
@@ -4416,17 +4430,17 @@ void Object::xfer( Xfer *xfer )
 
 	DEBUG_LOG(("Xfer Object %s id=%d",getTemplate()->getName().str(),id));
 
-	if (version >= 7)
+	if (layoutVersion >= 7)
 	{
 		Matrix3D mtx = *getTransformMatrix();
         Real orientation = getOrientation();
 		xfer->xferMatrix3D(&mtx);
-        if (version >= 10) xfer->xferReal(&orientation);
+        if (layoutVersion >= 10) xfer->xferReal(&orientation);
         // Serialization must never recalculate a live object's cached angle,
         // invalidate caches, or notify containment/partition/render modules.
         if (xfer->getXferMode() == XFER_LOAD)
         {
-            if (version >= 10)
+            if (layoutVersion >= 10)
             {
                 if (!std::isfinite(orientation)) throw SC_INVALID_DATA;
                 restoreTransformMatrix(&mtx, orientation);
@@ -4474,7 +4488,7 @@ void Object::xfer( Xfer *xfer )
 	xfer->xferAsciiString( &m_name );
 
 	// status
-	if( version >= 8 )
+	if( layoutVersion >= 8 )
 	{
 		m_status.xfer( xfer );
 	}
@@ -4510,7 +4524,7 @@ void Object::xfer( Xfer *xfer )
 	// sighting info, last look - must be saved cause we save PartitionCell::m_shroudLevel
 	xfer->xferSnapshot( m_partitionLastLook );
 
-	if( version >= 9 )
+	if( layoutVersion >= 9 )
 		xfer->xferSnapshot( m_partitionRevealAllLastLook );
 
 	// sighting info, last shroud - must be saved cause we save PartitionCell::m_shroudLevel
@@ -4543,7 +4557,7 @@ void Object::xfer( Xfer *xfer )
 	m_disabledMask.xfer( xfer );
 
 	//New var added for version 2. Determines if the single use command button has been used or not.
-	if( xfer->getXferMode() == XFER_SAVE || version >= 2 )
+	if ( xfer->getXferMode() == XFER_SAVE || layoutVersion >= 2 )
 	{
 		xfer->xferBool( &m_singleUseCommandUsed );
 	}
@@ -4587,7 +4601,7 @@ void Object::xfer( Xfer *xfer )
 	// of that objects contain module will actually re-do the contain process again
 	//
 	// m_containedBy <-- do nothing with this right now
-	if( version >= 6 )
+	if ( layoutVersion >= 6 )
 	{
 		// No, the contain module is just going to friend_ reach in and set this for us.
 		// Containers more complicated than Open (like Tunnel) can't do that.  Our variable,
@@ -4764,7 +4778,7 @@ void Object::xfer( Xfer *xfer )
 	}
 
 
-	if ( version >= 3 )
+	if ( layoutVersion >= 3 )
 	{
 		xfer->xferObjectID( &m_soleHealingBenefactorID );
 		xfer->xferUnsignedInt( &m_soleHealingBenefactorExpirationFrame );
@@ -4775,7 +4789,7 @@ void Object::xfer( Xfer *xfer )
 		m_soleHealingBenefactorExpirationFrame = 0;
 	}
 
-    if(version>=11)xfer->xferUnsignedInt(&m_salvageRecruitReadyFrame);
+    if(layoutVersion>=11)xfer->xferUnsignedInt(&m_salvageRecruitReadyFrame);
     else if(xfer->getXferMode()==XFER_LOAD)m_salvageRecruitReadyFrame=0;
     if(version>=13 && operationSalvageOpeningEnabled())
         xfer->xferUnsignedInt(&m_salvageCrateBonusCount);
@@ -4802,7 +4816,7 @@ void Object::xfer( Xfer *xfer )
 	//m_hasDiedAlready;
 #endif
 
-	if (version >= 4)
+	if (layoutVersion >= 4)
 	{
 		// xfer the weaponSetFlags FIRST, since we need 'em to restore the weaponSet properly. (srj)
 		m_curWeaponSetFlags.xfer( xfer );
@@ -4819,7 +4833,7 @@ void Object::xfer( Xfer *xfer )
 		xfer->xferBool(&m_modulesReady);
 	}
 
-	if (version >= 5)
+	if (layoutVersion >= 5)
 	{
 		xfer->xferBool(&m_isReceivingDifficultyBonus);
 	}

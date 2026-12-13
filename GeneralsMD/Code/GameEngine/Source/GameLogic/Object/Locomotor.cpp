@@ -748,14 +748,14 @@ void Locomotor::xfer( Xfer *xfer )
 {
 	// version
 	// TheSuperHackers @bugfix Copilot 13/12/2026 Use one locomotor version layout across retail and modern builds.
-	const XferVersion currentVersion = 5;
+	const XferVersion currentVersion = 3;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	if (version>=2) {
 		xfer->xferUnsignedInt(&m_donutTimer);
 	}
-	if(version>=5)
+	if(version>=3)
 	{
 		if(operationSalvageOpeningEnabled())
 			xfer->xferReal(&m_salvageCrateSpeedScalar);
