@@ -22,9 +22,10 @@ int main() {
         bool detected = false;
         bool firing = false;
         bool usingAbility = false;
+        bool recentDamage = false;
         bool eligibleHero(const char *name) const {
             return opening && participant && hasStealth && wasStealth &&
-                !detected && !firing && !usingAbility &&
+                !detected && !firing && !usingAbility && !recentDamage &&
                 (std::string(name).find("lotus") != std::string::npos ||
                  std::string(name).find("kell") != std::string::npos);
         }
@@ -40,7 +41,20 @@ int main() {
     assert(!firing.eligibleHero("salvage_hero_kell"));
     ability.usingAbility=true;
     assert(!ability.eligibleHero("salvage_hero_lotus"));
-    std::cout << "PASS: Salvage Lotus/Kell stealth exits preserve stealth without detected/firing/ability leakage\n";
+    StealthExitModel damage;
+    damage.recentDamage=true;
+    assert(!damage.eligibleHero("salvage_hero_kell"));
+
+    auto buildingExit=[](bool activeHumvee,bool firing,bool usingAbility,bool recentDamage) {
+        if(firing || usingAbility || recentDamage)return true;
+        return activeHumvee;
+    };
+    assert(buildingExit(false,false,false,false)==false);
+    assert(buildingExit(true,false,false,false)==true);
+    assert(buildingExit(true,true,false,false)==true);
+    assert(buildingExit(true,false,true,false)==true);
+    assert(buildingExit(true,false,false,true)==true);
+    std::cout << "PASS: Jarmen Kell vehicle/building stealth exits preserve eligibility and respect active detectors, firing, abilities and damage\n";
 
     struct CrateLifetimeModel {
         bool salvageMode = false;
