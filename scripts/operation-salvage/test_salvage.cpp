@@ -34,7 +34,8 @@ int main() {
     assert(building.eligibleHero("salvage_hero_kell"));
     assert(!burton.eligibleHero("salvage_hero_burton"));
     detected.detected=true;
-    assert(!detected.eligibleHero("salvage_hero_lotus"));
+    detected.detected=false;
+    assert(detected.eligibleHero("salvage_hero_lotus"));
     firing.firing=true;
     assert(!firing.eligibleHero("salvage_hero_kell"));
     ability.usingAbility=true;

@@ -33,8 +33,9 @@ variants receive the biological bomb, while normal and Demo variants receive
 the high-explosive bomb.
 Eligible Operation Salvage heroes preserve their active stealth when exiting
 friendly vehicles or buildings. Lotus and Kell require their existing innate
-stealth eligibility; detected, firing, ability-using, disabled or otherwise
-ineligible heroes are not forced stealth. Burton and other non-stealth heroes
+stealth eligibility; firing, ability-using, disabled or otherwise ineligible
+heroes are not forced stealth, while stale exit/detection state is cleared and
+can be legitimately re-detected by nearby enemy detectors. Burton and other non-stealth heroes
 are unchanged.
 Vehicle Salvage crates choose randomly between the native applicable upgrades
 that the vehicle does not already have. The choice uses the synchronized

@@ -866,6 +866,14 @@ void setWakeupIfInRange( Object *obj, void *userData)
 
 
 //-------------------------------------------------------------------------------------------------
+// TheSuperHackers @bugfix Copilot 13/12/2026 Clear an exit/reveal detection window without disabling innate stealth.
+void StealthUpdate::clearDetection()
+{
+	m_detectionExpiresFrame=0;
+	getObject()->clearStatus(MAKE_OBJECT_STATUS_MASK(OBJECT_STATUS_DETECTED));
+}
+
+//-------------------------------------------------------------------------------------------------
 void StealthUpdate::markAsDetected(UnsignedInt numFrames)
 {
 	Object *self = getObject();
