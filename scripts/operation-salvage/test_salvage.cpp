@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <iostream>
 #include <random>
 #include <string>
@@ -22,7 +23,24 @@ int main() {
     };
     assert(crateStack(1)[0]==1.10 && crateStack(1)[1]==1.10 && crateStack(1)[2]==1.10);
     assert(crateStack(10)[0]>2.59 && crateStack(10)[1]>2.59 && crateStack(10)[2]>2.59);
-    std::cout << "PASS: every crate adds 10% damage, firing rate and speed with no test cap\n";
+    const double tenPickupDelay=100.0/pow(crateStack(10)[1],1.0);
+    assert(tenPickupDelay<100.0/2.5);
+    auto droneConflict=[](const char *owned,const char *candidate) {
+        if(std::string(candidate).find("BattleDrone")!=std::string::npos)
+            return std::string(owned).find("ScoutDrone")==std::string::npos &&
+                   std::string(owned).find("HellfireDrone")==std::string::npos;
+        if(std::string(candidate).find("ScoutDrone")!=std::string::npos)
+            return std::string(owned).find("BattleDrone")==std::string::npos &&
+                   std::string(owned).find("HellfireDrone")==std::string::npos;
+        if(std::string(candidate).find("HellfireDrone")!=std::string::npos)
+            return std::string(owned).find("BattleDrone")==std::string::npos &&
+                   std::string(owned).find("ScoutDrone")==std::string::npos;
+        return true;
+    };
+    assert(droneConflict("BattleDrone","ScoutDrone")==false);
+    assert(droneConflict("ScoutDrone","HellfireDrone")==false);
+    assert(droneConflict("None","BattleDrone")==true);
+    std::cout << "PASS: every crate adds 10% damage, firing rate and speed with no test cap; native drone conflicts exclude incompatible choices\n";
 
     struct StealthExitModel {
         bool opening = true;

@@ -60,6 +60,29 @@ SalvageCrateCollide::~SalvageCrateCollide()
 }
 
 // TheSuperHackers @feature Copilot 13/12/2026 Grant a random applicable native upgrade to matching Salvage crate vehicles.
+static Bool operationSalvageDroneUpgradeCompatible(Object *vehicle,const char *name)
+{
+	if(!vehicle || !name)return FALSE;
+	static const char *const droneNames[]={
+		"Upgrade_AmericaBattleDrone",
+		"Upgrade_AmericaScoutDrone",
+		"Upgrade_AmericaHellfireDrone"};
+	for(Int i=0;i<ARRAY_SIZE(droneNames);++i)
+	{
+		if(strcmp(name,droneNames[i])==0)
+		{
+			for(Int j=0;j<ARRAY_SIZE(droneNames);++j)
+			{
+				if(j==i)continue;
+				const UpgradeTemplate *conflict=TheUpgradeCenter->findUpgrade(droneNames[j]);
+				if(conflict && vehicle->hasUpgrade(conflict))
+					return FALSE;
+			}
+		}
+	}
+	return TRUE;
+}
+
 bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle)
 {
 	if(!vehicle || !vehicle->isKindOf(KINDOF_VEHICLE) ||
@@ -159,7 +182,8 @@ bool operationSalvageApplyVehicleUpgradeCrate(Object *vehicle)
 	for(Int i=0;i<candidateCount;++i)
 	{
 		const UpgradeTemplate *upgrade=TheUpgradeCenter->findUpgrade(candidateNames[i]);
-		if(upgrade && !vehicle->hasUpgrade(upgrade))
+		if(upgrade && !vehicle->hasUpgrade(upgrade) &&
+			operationSalvageDroneUpgradeCompatible(vehicle,candidateNames[i]))
 			available[availableCount++]=upgrade;
 	}
 	if(availableCount>0)
