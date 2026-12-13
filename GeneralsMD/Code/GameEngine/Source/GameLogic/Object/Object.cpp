@@ -4412,9 +4412,14 @@ void Object::xfer( Xfer *xfer )
 {
 
 	// Version 10 preserves the exact cached simulation heading.
-	// Unique common custom layout; new retail saves use the legacy retail base layout,
-	// while new non-retail saves retain the legacy non-retail layout.
-	const XferVersion currentVersion = 13;
+	// Preserve the exact ordinary-match versions. Only active Salvage saves use
+	// the unique custom Object version 13.
+#if RETAIL_COMPATIBLE_CRC
+	const XferVersion legacyCurrentVersion = 9;
+#else
+	const XferVersion legacyCurrentVersion = 12;
+#endif
+	const XferVersion currentVersion = operationSalvageOpeningEnabled() ? 13 : legacyCurrentVersion;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 #if RETAIL_COMPATIBLE_CRC

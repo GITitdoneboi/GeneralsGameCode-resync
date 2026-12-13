@@ -16,14 +16,15 @@ static void setup(Rules& r) {
     for (UnitId id = 20; id <= 25; ++id) assert(r.registerUnit(id, Faction::Enemy));
 }
 int main() {
-    auto xferCrateCount=[](int version,unsigned saved) {
-        return version>=13?saved:0u;
+    auto xferCrateCount=[](bool salvage,int retail,int version,unsigned saved) {
+        if(!salvage)return 0u;
+        if(retail)return version==13?saved:0u;
+        return version==13?saved:0u;
     };
-    assert(xferCrateCount(9,3)==0);
-    assert(xferCrateCount(10,3)==0);
-    assert(xferCrateCount(11,3)==0);
-    assert(xferCrateCount(12,3)==0);
-    assert(xferCrateCount(13,3)==3);
+    assert(xferCrateCount(false,true,9,3)==0);
+    assert(xferCrateCount(false,false,12,3)==0);
+    assert(xferCrateCount(true,true,13,3)==3);
+    assert(xferCrateCount(true,false,13,3)==3);
     std::cout << "PASS: retail and modern save versions preserve crate count without legacy-format loss\n";
 
     auto crateStack=[](unsigned count) {

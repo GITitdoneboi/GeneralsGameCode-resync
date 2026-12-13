@@ -747,8 +747,9 @@ void Locomotor::crc( Xfer *xfer )
 void Locomotor::xfer( Xfer *xfer )
 {
 	// version
-	// TheSuperHackers @bugfix Copilot 13/12/2026 Use one locomotor version layout across retail and modern builds.
-	const XferVersion currentVersion = 3;
+	// TheSuperHackers @bugfix Copilot 13/12/2026 Preserve the legacy locomotor version outside Salvage.
+	const XferVersion legacyCurrentVersion = 2;
+	const XferVersion currentVersion = operationSalvageOpeningEnabled() ? 3 : legacyCurrentVersion;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
