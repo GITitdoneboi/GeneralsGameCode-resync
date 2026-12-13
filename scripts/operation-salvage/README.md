@@ -449,6 +449,7 @@ USA 5 expansion uses reachable, populated supply warehouses, not loose piles. Ea
 - Sniper Frenzy is a rank 3 Jarmen skill. Each human commander can train Pathfinders from an available Pathfinder-producing barracks at rank 5 without spending a promotion point.
 - The host can enable Solo Mode for exactly one human player. Promotion XP thresholds are halved, hero health is doubled, and Jarmen's purchased Anti-Tank Rounds remain active. The first two automatic recoveries within ten minutes remain free; subsequent recoveries cost $5,000 each when the aircraft launches. A failed flight does not refund its cost.
 - Armed Burton and Jarmen can return fire at visible attackers from buildings and vehicles that allow passengers to fire. Closed transports cannot fire passengers' weapons; Lotus's tranquilizer cannot be used while contained.
+- In buildings, Jarmen can switch from an automatically targeted vehicle to an attackable infantry threat while Driver Snipe reloads. Explicit player attacks and ready vehicle weapons retain priority.
 - Garrisoned infantry can automatically acquire enemies within range of an available building firing point; visibility and line-of-fire restrictions still apply.
 
 ### Results rematch and vehicle survival

@@ -10978,8 +10978,20 @@ static void operationSalvageGarrisonDefenseTick()
         }
         AIUpdateInterface *ai=hero->getAI();
         Object *current=ai->getCurrentVictim();
+        // TheSuperHackers @bugfix Copilot 13/12/2026 Keep explicit orders and let Kell defend against infantry while his automatic driver snipe reloads.
+        if(kell && building->isKindOf(KINDOF_STRUCTURE) && ai->isAttacking() &&
+           ai->getLastCommandSource()==CMD_FROM_PLAYER)continue;
+        Weapon *currentWeapon=hero->getCurrentWeapon();
+        const bool seekInfantry=kell && building->isKindOf(KINDOF_STRUCTURE) &&
+            current && !current->isEffectivelyDead() && !current->isDestroyed() &&
+            current->isKindOf(KINDOF_VEHICLE) && ai->isAttacking() &&
+            ai->getCurrentStateID()==AI_ATTACK_OBJECT && ai->getLastCommandSource()==CMD_FROM_AI &&
+            !hero->isCurWeaponLocked() &&
+            !operationSalvageAmmoActive(hero,15) &&
+            currentWeapon && currentWeapon->getDamageType()==DAMAGE_KILLPILOT &&
+            currentWeapon->getStatus()==RELOADING_CLIP && rifle->getStatus()==READY_TO_FIRE;
         if(current && ai->isAttacking() && !current->isEffectivelyDead() &&
-           hero->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,current,CMD_FROM_AI)==ATTACKRESULT_POSSIBLE)continue;
+           hero->getAbleToAttackSpecificObject(ATTACK_NEW_TARGET,current,CMD_FROM_AI)==ATTACKRESULT_POSSIBLE && !seekInfantry)continue;
         const Real range=rifle->getAttackRange(hero)+building->getGeometryInfo().getBoundingCircleRadius();
         Object *best=nullptr;Real bestDistance=range*range;bool bestAttacker=false;
         for(Object *enemy=TheGameLogic->getFirstObject();enemy;enemy=enemy->getNextObject())
@@ -10994,6 +11006,20 @@ static void operationSalvageGarrisonDefenseTick()
             const Object *victim=enemy->getAI()?enemy->getAI()->getCurrentVictim():nullptr;
             bool attacking=enemy->getAI() && (victim==building || victim==hero) && enemy->getAI()->isAttacking();
             if(!attacking && !(burton && building->isKindOf(KINDOF_STRUCTURE)))continue;
+            if(seekInfantry)
+            {
+                if(!enemy->isKindOf(KINDOF_INFANTRY) || !TheAI || !TheAI->pathfinder())continue;
+                Coord3D origin=*hero->getPosition(),bestOrigin;
+                if(building->getContain()->calcBestGarrisonPosition(&bestOrigin,enemy->getPosition()))
+                {
+                    const Coord3D *target=enemy->getPosition();
+                    const Real dx=origin.x-target->x,dy=origin.y-target->y,dz=origin.z-target->z;
+                    const Real bx=bestOrigin.x-target->x,by=bestOrigin.y-target->y,bz=bestOrigin.z-target->z;
+                    if(bx*bx+by*by+bz*bz<dx*dx+dy*dy+dz*dz)origin=bestOrigin;
+                }
+                if(!rifle->isSourceObjectWithGoalPositionWithinAttackRange(hero,&origin,enemy,enemy->getPosition()) ||
+                   TheAI->pathfinder()->isAttackViewBlockedByObstacle(hero,origin,enemy,*enemy->getPosition()))continue;
+            }
             if(!best || (attacking&&!bestAttacker) || (attacking==bestAttacker &&
                (d<bestDistance || (d==bestDistance && enemy->getID()<best->getID()))))
             {best=enemy;bestDistance=d;bestAttacker=attacking;}
