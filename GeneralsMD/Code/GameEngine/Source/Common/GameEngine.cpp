@@ -5006,6 +5006,47 @@ static void privateSalvageMultiRescueProof()
 
 // Isolated solo fixture. Use the actual ability, timer, damage path and
 // stock victory transitions, not a counterfeit result in the test code.
+// TheSuperHackers @feature Copilot 13/12/2026 Exercise native and stacked vehicle crate bonuses with real objects.
+static void privateSalvageVehicleCrateProof()
+{
+    if(!GetEnvironmentVariableA("GENERALS_RESYNC_TEST_USERDATA",nullptr,0) ||
+       !GetEnvironmentVariableA("GENERALS_SALVAGE_CRATE_QA",nullptr,0) ||
+       !operationSalvageOpeningEnabled() || TheGameLogic->getFrame()!=50)
+        return;
+    Player *owner=nullptr;
+    for(Int i=0;i<ThePlayerList->getPlayerCount();++i)
+        if(operationSalvageParticipant(ThePlayerList->getNthPlayer(i))){owner=ThePlayerList->getNthPlayer(i);break;}
+    if(!owner){checkpointTrace("SALVAGE_CRATE_QA_FAIL owner");return;}
+    Object *humvee=nullptr,*paladin=nullptr;
+    const ThingTemplate *h=TheThingFactory->findTemplate("AmericaVehicleHumvee");
+    const ThingTemplate *p=TheThingFactory->findTemplate("AmericaTankPaladin");
+    if(!h || !p){checkpointTrace("SALVAGE_CRATE_QA_FAIL templates");return;}
+    humvee=TheThingFactory->newObject(h,owner->getDefaultTeam());
+    paladin=TheThingFactory->newObject(p,owner->getDefaultTeam());
+    if(!humvee || !paladin){checkpointTrace("SALVAGE_CRATE_QA_FAIL spawn");return;}
+    for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
+        if(o->isKindOf(KINDOF_HERO)&&operationSalvageParticipant(o->getControllingPlayer()))
+        {humvee->setPosition(o->getPosition());break;}
+    humvee->addSalvageCrateBonus();humvee->addSalvageCrateBonus();
+    const Real before=humvee->getAIUpdateInterface()?humvee->getAIUpdateInterface()->getCurLocomotorSpeed():0;
+    humvee->addSalvageCrateBonus();
+    const Real after=humvee->getAIUpdateInterface()?humvee->getAIUpdateInterface()->getCurLocomotorSpeed():0;
+    const UpgradeTemplate *tow=TheUpgradeCenter->findUpgrade("Upgrade_AmericaTOWMissile");
+    const UpgradeTemplate *armor=TheUpgradeCenter->findUpgrade("Upgrade_AmericaCompositeArmor");
+    const UpgradeTemplate *drone=TheUpgradeCenter->findUpgrade("Upgrade_AmericaBattleDrone");
+    if(tow)humvee->giveUpgrade(tow);
+    if(armor)paladin->giveUpgrade(armor);
+    if(drone)humvee->giveUpgrade(drone);
+    const bool pass=humvee->getSalvageCrateBonusCount()==3 && after>before &&
+        (!tow || humvee->hasUpgrade(tow)) && (!armor || paladin->hasUpgrade(armor)) &&
+        (!drone || humvee->hasUpgrade(drone));
+    char line[220];snprintf(line,sizeof(line),"SALVAGE_CRATE_QA_%s count=%u speed=%.3f/%.3f tow=%d armor=%d drone=%d",
+        pass?"PASS":"FAIL",humvee->getSalvageCrateBonusCount(),before,after,
+        tow?humvee->hasUpgrade(tow):-1,armor?paladin->hasUpgrade(armor):-1,drone?humvee->hasUpgrade(drone):-1);
+    checkpointTrace(line);
+    TheGameLogic->destroyObject(humvee);TheGameLogic->destroyObject(paladin);
+}
+
 // TheSuperHackers @feature Copilot 11/12/2026 Exercise borrowed vehicle veterancy through real containment.
 static void privateSalvageVehicleRankProof()
 {
@@ -8126,7 +8167,7 @@ void GameEngine::update()
 			{
 				TheGameClient->step();
 			}
-            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof(); privateSalvageVehicleRankProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageSoloRescueProof(); privateSalvageMultiRescueProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
+            if(privateReconnectBootstrapProbe())return; privateIntegratedRejoinTrace(); privateIntegratedRejoinMove(); privateSalvageObservation(); privateSalvageArtilleryProof(); privateSalvageSharedProductionProof(); privateSalvagePassengerExitProof(); privateSalvageCrewProof(); privateSalvageGarrisonDefenseProof();             privateSalvageVehicleCrateProof(); privateSalvageVehicleRankProof(); privateSalvageVehicleProof(); privateSalvageRadarProof(); privateSalvageInterruptProof(); privateSalvageSoloRescueProof(); privateSalvageMultiRescueProof(); privateSalvageBaseTrace(); privateSalvageEconomyProof(); privateSalvageOpeningProof(); privateSalvageProof(); if(privateFreshResumeProbe())return;
             if(privateSalvageRestartTick())return;
             if(privateLiveRebaseProbe())return;
             extern void privateSalvageTrainTick();

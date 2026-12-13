@@ -4780,8 +4780,12 @@ void Object::xfer( Xfer *xfer )
 
     if(version>=11)xfer->xferUnsignedInt(&m_salvageRecruitReadyFrame);
     else if(xfer->getXferMode()==XFER_LOAD)m_salvageRecruitReadyFrame=0;
+#if RETAIL_COMPATIBLE_CRC
+    if(xfer->getXferMode()==XFER_LOAD)m_salvageCrateBonusCount=0;
+#else
     if(version>=12)xfer->xferUnsignedInt(&m_salvageCrateBonusCount);
     else if(xfer->getXferMode()==XFER_LOAD)m_salvageCrateBonusCount=0;
+#endif
 
 	// Doesn't need to be saved.  These are created as needed.  jba.
 	//m_group;

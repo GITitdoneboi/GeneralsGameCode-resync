@@ -687,7 +687,6 @@ Locomotor::Locomotor(const Locomotor& that)
 	m_maxLift = that.m_maxLift;
 	m_maxSpeed = that.m_maxSpeed;
 	m_salvageCrateSpeedScalar = that.m_salvageCrateSpeedScalar;
-	m_salvageCrateSpeedScalar = that.m_salvageCrateSpeedScalar;
 	m_maxAccel = that.m_maxAccel;
 	m_maxBraking = that.m_maxBraking;
 	m_maxTurnRate = that.m_maxTurnRate;
@@ -711,6 +710,7 @@ Locomotor& Locomotor::operator=(const Locomotor& that)
 		m_brakingFactor = that.m_brakingFactor;
 		m_maxLift = that.m_maxLift;
 		m_maxSpeed = that.m_maxSpeed;
+		m_salvageCrateSpeedScalar = that.m_salvageCrateSpeedScalar;
 		m_maxAccel = that.m_maxAccel;
 		m_maxBraking = that.m_maxBraking;
 		m_maxTurnRate = that.m_maxTurnRate;
@@ -753,10 +753,14 @@ void Locomotor::xfer( Xfer *xfer )
 	if (version>=2) {
 		xfer->xferUnsignedInt(&m_donutTimer);
 	}
+#if RETAIL_COMPATIBLE_CRC
+	m_salvageCrateSpeedScalar=1.0f;
+#else
 	if(version>=3)
 		xfer->xferReal(&m_salvageCrateSpeedScalar);
 	else if(xfer->getXferMode()==XFER_LOAD)
 		m_salvageCrateSpeedScalar=1.0f;
+#endif
 
 	xfer->xferCoord3D(&m_maintainPos);
 	xfer->xferReal(&m_brakingFactor);

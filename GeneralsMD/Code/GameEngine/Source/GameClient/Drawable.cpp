@@ -3969,27 +3969,12 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 	// get object from drawable
 	Object* obj = getObject();
 
-	if( obj->getExperienceTracker() == nullptr )
-	{
-		//Only objects with experience trackers can possibly have veterancy.
-		return;
-	}
-
-	VeterancyLevel level = obj->getVeterancyLevel();
-	const Image* image = s_veterancyImage[level];
-	if (!image)
-		return;
-
 	Real scale = 1.3f/CLAMP_ICON_ZOOM_FACTOR( TheTacticalView->getZoom() );
 #ifdef SCALE_ICONS_WITH_ZOOM_ML
 	Real objScale = scale * 1.55f;
 #else
 	Real objScale = 1.0f;
 #endif
-
-
-	Real vetBoxWidth  = image->getImageWidth()*objScale;
-	Real vetBoxHeight = image->getImageHeight()*objScale;
 
 	//
 	// take the center position of the object, go down to it's bottom extent, and project
@@ -4008,15 +3993,28 @@ void Drawable::drawVeterancy( const IRegion2D *healthBarRegion )
 
 	screenCenter.x += healthBoxWidth * scale * 0.5f;
 
-	// draw the image
-	TheDisplay->drawImage(image, screenCenter.x + 1, screenCenter.y + 1, screenCenter.x + 1 + vetBoxWidth, screenCenter.y + 1 + vetBoxHeight);
+	Real crateBaseX=screenCenter.x+1;
+	if(obj->getExperienceTracker())
+	{
+		VeterancyLevel level=obj->getVeterancyLevel();
+		const Image *image=s_veterancyImage[level];
+		if(image)
+		{
+			Real vetBoxWidth=image->getImageWidth()*objScale;
+			Real vetBoxHeight=image->getImageHeight()*objScale;
+			TheDisplay->drawImage(image, screenCenter.x + 1, screenCenter.y + 1, screenCenter.x + 1 + vetBoxWidth, screenCenter.y + 1 + vetBoxHeight);
+			crateBaseX+=vetBoxWidth+2.0f;
+		}
+	}
 	// TheSuperHackers @feature Copilot 13/12/2026 Draw one visual-only crate chevron per collected Salvage crate.
 	const Image *crateImage=s_veterancyImage[LEVEL_VETERAN];
+	if(!crateImage)crateImage=s_veterancyImage[LEVEL_ELITE];
+	if(!crateImage)crateImage=s_veterancyImage[LEVEL_HEROIC];
 	const UnsignedInt crateCount=obj->getSalvageCrateBonusCount();
 	if(crateImage)
 		for(UnsignedInt i=0;i<crateCount;++i)
 		{
-			Real x=screenCenter.x+1+vetBoxWidth+(Real)i*(crateImage->getImageWidth()*objScale+2.0f);
+			Real x=crateBaseX+(Real)i*(crateImage->getImageWidth()*objScale+2.0f);
 			Real y=screenCenter.y+1;
 			Real width=crateImage->getImageWidth()*objScale;
 			Real height=crateImage->getImageHeight()*objScale;
