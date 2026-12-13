@@ -5046,6 +5046,17 @@ static void privateSalvageVehicleCrateProof()
                 }
             }
         }
+    if(crateTemplate)
+    {
+        Object *crate=TheThingFactory->newObject(crateTemplate,ThePlayerList->getNeutralPlayer()->getDefaultTeam());
+        if(crate)
+        {
+            crate->setPosition(paladin->getPosition());
+            for(BehaviorModule **module=crate->getBehaviorModules();module && *module;++module)
+                if(CollideModuleInterface *collide=(*module)->getCollide())
+                {collide->onCollide(paladin,nullptr,nullptr);break;}
+        }
+    }
     const Real after=humvee->getAIUpdateInterface()?humvee->getAIUpdateInterface()->getCurLocomotorSpeed():0;
     const UpgradeTemplate *tow=TheUpgradeCenter->findUpgrade("Upgrade_AmericaTOWMissile");
     const UpgradeTemplate *armor=TheUpgradeCenter->findUpgrade("Upgrade_AmericaCompositeArmor");
@@ -5053,11 +5064,12 @@ static void privateSalvageVehicleCrateProof()
     if(tow)humvee->giveUpgrade(tow);
     if(armor)paladin->giveUpgrade(armor);
     if(drone)humvee->giveUpgrade(drone);
-    const bool pass=appliedPickups==3 && humvee->getSalvageCrateBonusCount()==3 && after>before &&
+    const bool pass=appliedPickups==3 && humvee->getSalvageCrateBonusCount()==3 &&
+        paladin->getSalvageCrateBonusCount()==1 && after>before &&
         (!tow || humvee->hasUpgrade(tow)) && (!armor || paladin->hasUpgrade(armor)) &&
         (!drone || humvee->hasUpgrade(drone));
-    char line[220];snprintf(line,sizeof(line),"SALVAGE_CRATE_QA_%s pickups=%d count=%u speed=%.3f/%.3f tow=%d armor=%d drone=%d",
-        pass?"PASS":"FAIL",appliedPickups,humvee->getSalvageCrateBonusCount(),before,after,
+    char line[220];snprintf(line,sizeof(line),"SALVAGE_CRATE_QA_%s pickups=%d humveeCount=%u paladinCount=%u speed=%.3f/%.3f tow=%d armor=%d drone=%d",
+        pass?"PASS":"FAIL",appliedPickups,humvee->getSalvageCrateBonusCount(),paladin->getSalvageCrateBonusCount(),before,after,
         tow?humvee->hasUpgrade(tow):-1,armor?paladin->hasUpgrade(armor):-1,drone?humvee->hasUpgrade(drone):-1);
     checkpointTrace(line);
     TheGameLogic->destroyObject(humvee);TheGameLogic->destroyObject(paladin);
