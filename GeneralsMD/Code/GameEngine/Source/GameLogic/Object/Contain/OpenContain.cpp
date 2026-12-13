@@ -692,6 +692,8 @@ struct DropData
 //-------------------------------------------------------------------------------------------------
 void OpenContain::removeFromContainViaIterator( ContainedItemsList::iterator it, Bool exposeStealthUnits )
 {
+	// TheSuperHackers @feature Copilot 13/12/2026 Preserve eligible Operation Salvage heroes' stealth across vehicle and building exits.
+	static const char *const salvageStealthHeroNames[]={"salvage_hero_lotus","salvage_hero_kell"};
 
 /*
 	#ifdef RTS_DEBUG
@@ -703,6 +705,24 @@ void OpenContain::removeFromContainViaIterator( ContainedItemsList::iterator it,
 	#endif
 */
 	Object *rider = *it;
+	Bool preserveSalvageStealth = FALSE;
+	if(operationSalvageOpeningEnabled() && rider &&
+		operationSalvageParticipant(rider->getControllingPlayer()) &&
+		rider->getStealth() &&
+		rider->getStatusBits().test(OBJECT_STATUS_STEALTHED) &&
+		!rider->getStatusBits().test(OBJECT_STATUS_DETECTED) &&
+		!rider->getStatusBits().test(OBJECT_STATUS_IS_FIRING_WEAPON) &&
+		!rider->getStatusBits().test(OBJECT_STATUS_IS_USING_ABILITY))
+	{
+		for(Int i=0;i<ARRAY_SIZE(salvageStealthHeroNames);++i)
+		{
+			if(rider->getName().startsWithNoCase(salvageStealthHeroNames[i]))
+			{
+				preserveSalvageStealth=TRUE;
+				break;
+			}
+		}
+	}
 
 	// remove item from list
 	m_containList.erase(it);
@@ -711,7 +731,7 @@ void OpenContain::removeFromContainViaIterator( ContainedItemsList::iterator it,
 	{
 		DEBUG_ASSERTCRASH( m_stealthUnitsContained > 0, ("OpenContain::removeFromContainViaIterator - Removing stealth unit but stealth count is %d", m_stealthUnitsContained) );
 		m_stealthUnitsContained--;
-		if( exposeStealthUnits )
+		if( exposeStealthUnits && !preserveSalvageStealth )
 		{
 			StealthUpdate* stealth = rider->getStealth();
 			if( stealth )
@@ -750,6 +770,12 @@ void OpenContain::removeFromContainViaIterator( ContainedItemsList::iterator it,
 	// trigger an onRemovedFrom event for 'remove'
 	DEBUG_ASSERTCRASH(getObject()->getContain() == this, ("hmm, wrong container 2"));
 	rider->onRemovedFrom( getObject() );
+	if(preserveSalvageStealth)
+	{
+		StealthUpdate *stealth=rider->getStealth();
+		if(stealth && stealth->allowedToStealth(rider))
+			stealth->receiveGrant(TRUE);
+	}
 
 }
 

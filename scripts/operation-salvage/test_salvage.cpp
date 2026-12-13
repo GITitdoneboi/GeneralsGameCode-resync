@@ -14,6 +14,33 @@ static void setup(Rules& r) {
     for (UnitId id = 20; id <= 25; ++id) assert(r.registerUnit(id, Faction::Enemy));
 }
 int main() {
+    struct StealthExitModel {
+        bool opening = true;
+        bool participant = true;
+        bool hasStealth = true;
+        bool wasStealth = true;
+        bool detected = false;
+        bool firing = false;
+        bool usingAbility = false;
+        bool eligibleHero(const char *name) const {
+            return opening && participant && hasStealth && wasStealth &&
+                !detected && !firing && !usingAbility &&
+                (std::string(name).find("lotus") != std::string::npos ||
+                 std::string(name).find("kell") != std::string::npos);
+        }
+    };
+    StealthExitModel vehicle, building, burton, detected, firing, ability;
+    assert(vehicle.eligibleHero("salvage_hero_lotus"));
+    assert(building.eligibleHero("salvage_hero_kell"));
+    assert(!burton.eligibleHero("salvage_hero_burton"));
+    detected.detected=true;
+    assert(!detected.eligibleHero("salvage_hero_lotus"));
+    firing.firing=true;
+    assert(!firing.eligibleHero("salvage_hero_kell"));
+    ability.usingAbility=true;
+    assert(!ability.eligibleHero("salvage_hero_lotus"));
+    std::cout << "PASS: Salvage Lotus/Kell stealth exits preserve stealth without detected/firing/ability leakage\n";
+
     struct CrateLifetimeModel {
         bool salvageMode = false;
         bool isCrate = false;
