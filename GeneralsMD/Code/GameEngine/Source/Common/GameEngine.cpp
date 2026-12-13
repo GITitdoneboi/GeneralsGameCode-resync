@@ -5027,9 +5027,25 @@ static void privateSalvageVehicleCrateProof()
     for(Object *o=TheGameLogic->getFirstObject();o;o=o->getNextObject())
         if(o->isKindOf(KINDOF_HERO)&&operationSalvageParticipant(o->getControllingPlayer()))
         {humvee->setPosition(o->getPosition());break;}
-    humvee->addSalvageCrateBonus();humvee->addSalvageCrateBonus();
     const Real before=humvee->getAIUpdateInterface()?humvee->getAIUpdateInterface()->getCurLocomotorSpeed():0;
-    humvee->addSalvageCrateBonus();
+    const ThingTemplate *crateTemplate=TheThingFactory->findTemplate("SalvageCrate");
+    Int appliedPickups=0;
+    if(crateTemplate)
+        for(Int i=0;i<3;++i)
+        {
+            Object *crate=TheThingFactory->newObject(crateTemplate,ThePlayerList->getNeutralPlayer()->getDefaultTeam());
+            if(!crate)continue;
+            crate->setPosition(humvee->getPosition());
+            for(BehaviorModule **module=crate->getBehaviorModules();module && *module;++module)
+            {
+                if(CollideModuleInterface *collide=(*module)->getCollide())
+                {
+                    collide->onCollide(humvee,nullptr,nullptr);
+                    ++appliedPickups;
+                    break;
+                }
+            }
+        }
     const Real after=humvee->getAIUpdateInterface()?humvee->getAIUpdateInterface()->getCurLocomotorSpeed():0;
     const UpgradeTemplate *tow=TheUpgradeCenter->findUpgrade("Upgrade_AmericaTOWMissile");
     const UpgradeTemplate *armor=TheUpgradeCenter->findUpgrade("Upgrade_AmericaCompositeArmor");
@@ -5037,11 +5053,11 @@ static void privateSalvageVehicleCrateProof()
     if(tow)humvee->giveUpgrade(tow);
     if(armor)paladin->giveUpgrade(armor);
     if(drone)humvee->giveUpgrade(drone);
-    const bool pass=humvee->getSalvageCrateBonusCount()==3 && after>before &&
+    const bool pass=appliedPickups==3 && humvee->getSalvageCrateBonusCount()==3 && after>before &&
         (!tow || humvee->hasUpgrade(tow)) && (!armor || paladin->hasUpgrade(armor)) &&
         (!drone || humvee->hasUpgrade(drone));
-    char line[220];snprintf(line,sizeof(line),"SALVAGE_CRATE_QA_%s count=%u speed=%.3f/%.3f tow=%d armor=%d drone=%d",
-        pass?"PASS":"FAIL",humvee->getSalvageCrateBonusCount(),before,after,
+    char line[220];snprintf(line,sizeof(line),"SALVAGE_CRATE_QA_%s pickups=%d count=%u speed=%.3f/%.3f tow=%d armor=%d drone=%d",
+        pass?"PASS":"FAIL",appliedPickups,humvee->getSalvageCrateBonusCount(),before,after,
         tow?humvee->hasUpgrade(tow):-1,armor?paladin->hasUpgrade(armor):-1,drone?humvee->hasUpgrade(drone):-1);
     checkpointTrace(line);
     TheGameLogic->destroyObject(humvee);TheGameLogic->destroyObject(paladin);

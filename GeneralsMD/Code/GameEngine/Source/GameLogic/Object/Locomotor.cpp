@@ -746,21 +746,17 @@ void Locomotor::crc( Xfer *xfer )
 void Locomotor::xfer( Xfer *xfer )
 {
 	// version
-	const XferVersion currentVersion = 3;
+	const XferVersion currentVersion = 4;
 	XferVersion version = currentVersion;
 	xfer->xferVersion( &version, currentVersion );
 
 	if (version>=2) {
 		xfer->xferUnsignedInt(&m_donutTimer);
 	}
-#if RETAIL_COMPATIBLE_CRC
-	m_salvageCrateSpeedScalar=1.0f;
-#else
-	if(version>=3)
+	if(version>=4)
 		xfer->xferReal(&m_salvageCrateSpeedScalar);
 	else if(xfer->getXferMode()==XFER_LOAD)
 		m_salvageCrateSpeedScalar=1.0f;
-#endif
 
 	xfer->xferCoord3D(&m_maintainPos);
 	xfer->xferReal(&m_brakingFactor);
