@@ -32,9 +32,19 @@
 #include "Common/RandomValue.h"
 #include "Common/Xfer.h"
 #include "Common/Player.h"
+#include "Common/ThingTemplate.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/Module/DeletionUpdate.h"
+
+// TheSuperHackers @bugfix Copilot 13/12/2026 Operation Salvage's SalvageCrate is not marked KINDOF_CRATE.
+static Bool operationSalvageCollectibleCrate(Object *object)
+{
+	if(!object || !operationSalvageOpeningEnabled())
+		return FALSE;
+	return object->isKindOf(KINDOF_CRATE) ||
+		object->getTemplate()->getName().compareNoCase("SalvageCrate")==0;
+}
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
@@ -42,7 +52,7 @@ DeletionUpdate::DeletionUpdate( Thing *thing, const ModuleData* moduleData ) : U
 {
 	m_dieFrame = 0;
 	const DeletionUpdateModuleData* d = getDeletionUpdateModuleData();
-	if(operationSalvageOpeningEnabled() && getObject()->isKindOf(KINDOF_CRATE))
+	if(operationSalvageCollectibleCrate(getObject()))
 	{
 		makePermanent();
 		return;
@@ -159,7 +169,7 @@ void DeletionUpdate::loadPostProcess()
 
 	// extend base class
 	UpdateModule::loadPostProcess();
-	if(operationSalvageOpeningEnabled() && getObject()->isKindOf(KINDOF_CRATE))
+	if(operationSalvageCollectibleCrate(getObject()))
 		makePermanent();
 
 }
